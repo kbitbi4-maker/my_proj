@@ -1,6 +1,6 @@
 // js/api.js — Модуль сетевого взаимодействия и глобальной фоновой синхронизации
 
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzBuw9q09PeuBp1NMZ8farOHoncFDl_PHoWmekm8OrWuM9Sh68SpFQOrWEvz-uTYg-iwA/exec';
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzXzVzPri87Vu1YHfuATcDAP7Irv5cOXxJXk0bwN0AQgEXc_h9iAAGXmdWSX-ZnEOBEhA/exec';
 
 window.qrLogs = JSON.parse(localStorage.getItem('qr_db_v9')) || [];
 window.inventoryData = JSON.parse(localStorage.getItem('qr_inventory_v2')) || [];
