@@ -3,7 +3,8 @@
 // Версия 2.7 — полный код
 // ================================================================
 
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbww4XB-yCHpL4mC8UWABoRp5-adrXIr7zqQ9RQI586bCgV5CiJOKqklapq018JWaU-JWQ/exec';
+// 03.12.2026: прежний URL деплоймента удалён (404 → «Failed to fetch», строки навсегда белые).
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw4EtVpX9_BsO-0aNMFGf5o4FwJoLklswkYXkioHxDhx2_v5TCF7pZnGkssXvjLuOZG6w/exec';
 
 window.qrLogs = JSON.parse(localStorage.getItem('qr_db_v9')) || [];
 window.inventoryData = JSON.parse(localStorage.getItem('qr_inventory_v2')) || [];
