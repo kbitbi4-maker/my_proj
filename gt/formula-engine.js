@@ -110,10 +110,10 @@ class FormulaEngine {
                     const l = left[r][c] !== undefined ? left[r][c] : 0;
                     const rv = right[r][c] !== undefined ? right[r][c] : 0;
                     switch (operator) {
-                        case '+': rowResult.push(l + rv); break;
-                        case '-': rowResult.push(l - rv); break;
-                        case '*': rowResult.push(l * rv); break;
-                        case '/': rowResult.push(rv !== 0 ? l / rv : '#DIV/0!'); break;
+                        case '+': rowResult.push(this.safeAdd(l, rv)); break;
+                        case '-': rowResult.push(this.safeSubtract(l, rv)); break;
+                        case '*': rowResult.push(this.safeMultiply(l, rv)); break;
+                        case '/': rowResult.push(this.safeDivide(l, rv)); break;
                     }
                 }
                 result.push(rowResult);
@@ -129,10 +129,10 @@ class FormulaEngine {
                     const l = isLeft ? val : scalar;
                     const rv = isLeft ? scalar : val;
                     switch (operator) {
-                        case '+': return l + rv;
-                        case '-': return isLeft ? l - rv : rv - l;
-                        case '*': return l * rv;
-                        case '/': return rv !== 0 ? (isLeft ? l / rv : rv / l) : '#DIV/0!';
+                        case '+': return this.safeAdd(l, rv);
+                        case '-': return isLeft ? this.safeSubtract(l, rv) : this.safeSubtract(rv, l);
+                        case '*': return this.safeMultiply(l, rv);
+                        case '/': return isLeft ? this.safeDivide(l, rv) : this.safeDivide(rv, l);
                     }
                 });
             }
@@ -140,25 +140,80 @@ class FormulaEngine {
         });
     }
 
-    safeAdd(a, b) {
-        if (typeof a === 'string' || typeof b === 'string') {
-            return String(a) + String(b);
+    // ============================================================
+    // ЧИСЛОВОЕ ПРИВЕДЕНИЕ (как в Google Таблицах)
+    // Google отдаёт текстовые ячейки строками ("110", "1 234,56"),
+    // поэтому перед арифметикой их нужно приводить к числу
+    // ============================================================
+    toNumber(value) {
+        if (typeof value === 'number') {
+            return isFinite(value) ? value : NaN;
         }
-        return (parseFloat(a) || 0) + (parseFloat(b) || 0);
+        if (typeof value === 'boolean') {
+            return value ? 1 : 0;
+        }
+        if (value === null || value === undefined) {
+            return 0;
+        }
+        const text = String(value).trim();
+        if (text === '') {
+            return 0;
+        }
+        let normalized = text.replace(/\s/g, '').replace(/\u00A0/g, '');
+        // Русская локаль: "1 234,56" -> "1234.56"
+        if (normalized.indexOf(',') !== -1 && normalized.indexOf('.') === -1) {
+            normalized = normalized.replace(',', '.');
+        }
+        if (/^[-+]?\d+(\.\d+)?%$/.test(normalized)) {
+            return parseFloat(normalized) / 100;
+        }
+        if (/^[-+]?(\d+(\.\d*)?|\.\d+)$/.test(normalized)) {
+            return parseFloat(normalized);
+        }
+        return NaN;
+    }
+
+    toNumberOrZero(value) {
+        const num = this.toNumber(value);
+        if (!isNaN(num)) return num;
+        const parsed = parseFloat(value);
+        return isNaN(parsed) ? 0 : parsed;
+    }
+
+    toText(value) {
+        return value === null || value === undefined ? '' : String(value);
+    }
+
+    // Убирает артефакты плавающей точки: 0.1 + 0.2 -> 0.3
+    roundFloat(value) {
+        if (typeof value !== 'number' || !isFinite(value)) return value;
+        if (Math.abs(value) >= 1e15) return value;
+        return parseFloat(value.toPrecision(15));
+    }
+
+    safeAdd(a, b) {
+        const numA = this.toNumber(a);
+        const numB = this.toNumber(b);
+        // Оба значения числовые (в т.ч. текстовые числа "110") — складываем
+        if (!isNaN(numA) && !isNaN(numB)) {
+            return this.roundFloat(numA + numB);
+        }
+        // Хотя бы одно не число — прежнее поведение: конкатенация
+        return this.toText(a) + this.toText(b);
     }
 
     safeSubtract(a, b) {
-        return (parseFloat(a) || 0) - (parseFloat(b) || 0);
+        return this.roundFloat(this.toNumberOrZero(a) - this.toNumberOrZero(b));
     }
 
     safeMultiply(a, b) {
-        return (parseFloat(a) || 0) * (parseFloat(b) || 0);
+        return this.roundFloat(this.toNumberOrZero(a) * this.toNumberOrZero(b));
     }
 
     safeDivide(a, b) {
-        const bNum = parseFloat(b) || 0;
+        const bNum = this.toNumberOrZero(b);
         if (bNum === 0) return '#DIV/0!';
-        return (parseFloat(a) || 0) / bNum;
+        return this.roundFloat(this.toNumberOrZero(a) / bNum);
     }
 
     evaluateFunction(ast, sheetName) {

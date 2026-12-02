@@ -9,6 +9,69 @@ class TableClipboard {
         this.clipboardData = null;
     }
 
+    // Все выделенные области (Ctrl) в нормализованном виде
+    getSelectedRanges() {
+        if (this.selection && typeof this.selection.getRanges === 'function') {
+            return this.selection.getRanges();
+        }
+        const range = this.selection ? this.selection.selectionRange : null;
+        if (!range) return [];
+        return [{
+            minRow: Math.min(range.startRow, range.endRow),
+            maxRow: Math.max(range.startRow, range.endRow),
+            minCol: Math.min(range.startCol, range.endCol),
+            maxCol: Math.max(range.startCol, range.endCol)
+        }];
+    }
+
+    // ============================================================
+    // ЗАПИСЬ ЯЧЕЙКИ ЛОКАЛЬНО (ЗНАЧЕНИЕ + ФОРМУЛА)
+    // Держит core.formulas в согласии с core.data
+    // ============================================================
+    writeCellLocal(rowIndex, colIndex, value) {
+        const sheetName = this.core.currentSheet;
+        const currentData = this.core.data[sheetName];
+
+        while (currentData.rows.length <= rowIndex) {
+            currentData.rows.push([]);
+        }
+        if (currentData.rows[rowIndex].length < colIndex + 1) {
+            currentData.rows[rowIndex].length = colIndex + 1;
+        }
+        currentData.rows[rowIndex][colIndex] = value;
+
+        if (!this.core.formulas || !this.core.formulas[sheetName]) return;
+        const formulaRows = this.core.formulas[sheetName].rows;
+        while (formulaRows.length <= rowIndex) {
+            formulaRows.push([]);
+        }
+        if (formulaRows[rowIndex].length < colIndex + 1) {
+            formulaRows[rowIndex].length = colIndex + 1;
+        }
+        formulaRows[rowIndex][colIndex] = this.isFormulaValue(value) ? value : '';
+    }
+
+    // ============================================================
+    // ОПРЕДЕЛЕНИЕ ФОРМУЛЫ В ЗНАЧЕНИИ
+    // ============================================================
+    isFormulaValue(value) {
+        if (this.core.formulaParser && typeof this.core.formulaParser.isFormula === 'function') {
+            return this.core.formulaParser.isFormula(value);
+        }
+        return typeof value === 'string' && value.startsWith('=');
+    }
+
+    // ============================================================
+    // ВЫБОР ДЕЙСТВИЯ ДЛЯ POST (значение или формула)
+    // ============================================================
+    buildUpdatePayload(row, col, value) {
+        const sheetNumber = this.core.currentSheet.replace('sheet', '');
+        if (this.isFormulaValue(value)) {
+            return { action: 'setFormula', sheet: sheetNumber, row: row, col: col, formula: value };
+        }
+        return { action: 'updateCell', sheet: sheetNumber, row: row, col: col, value: value };
+    }
+
     // ============================================================
     // КОПИРОВАНИЕ
     // ============================================================
@@ -18,6 +81,9 @@ class TableClipboard {
             console.log('❌ Нет выделенных ячеек');
             return;
         }
+
+        const allRanges = this.getSelectedRanges();
+        const isMulti = allRanges.length > 1;
 
         console.log('📋 Начинаем копирование...');
         console.log('📋 selectionRange:', this.selection.selectionRange);
@@ -71,7 +137,11 @@ class TableClipboard {
 
         const rows = copiedData.length;
         const cols = copiedData[0]?.length || 0;
-        this.core.showToast(`✅ Скопировано: ${rows} × ${cols} ячеек (${cellCount} непустых)`);
+        if (isMulti) {
+            this.core.showToast(`⚠️ Мультивыделение: скопирован активный диапазон ${rows} × ${cols}`);
+        } else {
+            this.core.showToast(`✅ Скопировано: ${rows} × ${cols} ячеек (${cellCount} непустых)`);
+        }
         console.log('📋 clipboardData:', this.clipboardData);
     }
 
@@ -114,7 +184,6 @@ class TableClipboard {
         const targetCol = this.selection.selectedCell.col;
         const { data, rows, cols } = this.clipboardData;
 
-        const sheetNumber = this.core.currentSheet.replace('sheet', '');
         const currentData = this.core.data[this.core.currentSheet];
         const updates = [];
 
@@ -126,23 +195,13 @@ class TableClipboard {
             for (let c = 0; c < cols; c++) {
                 const colIndex = targetCol + c - 1;
                 const value = data[r]?.[c] || '';
-                if (currentData.rows[rowIndex].length < colIndex + 1) {
-                    currentData.rows[rowIndex].length = colIndex + 1;
-                }
-                currentData.rows[rowIndex][colIndex] = value;
-                updates.push({ row: targetRow + r, col: targetCol + c, value: value });
+                this.writeCellLocal(rowIndex, colIndex, value);
+                updates.push(this.buildUpdatePayload(targetRow + r, targetCol + c, value));
             }
         }
 
         try {
-            for (const update of updates) {
-                const jsonData = {
-                    action: 'updateCell',
-                    sheet: sheetNumber,
-                    row: update.row,
-                    col: update.col,
-                    value: update.value
-                };
+            for (const jsonData of updates) {
                 await fetch(this.core.apiUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain' },
@@ -162,42 +221,31 @@ class TableClipboard {
     // ОЧИСТКА
     // ============================================================
     async clearSelectedCells() {
-        if (!this.selection.selectionRange) {
+        const ranges = this.getSelectedRanges();
+        if (ranges.length === 0) {
             this.core.showToast('⚠️ Нет выделенных ячеек для очистки');
             return;
         }
 
-        const { startRow, startCol, endRow, endCol } = this.selection.selectionRange;
-        const minRow = Math.min(startRow, endRow);
-        const maxRow = Math.max(startRow, endRow);
-        const minCol = Math.min(startCol, endCol);
-        const maxCol = Math.max(startCol, endCol);
-
-        const sheetNumber = this.core.currentSheet.replace('sheet', '');
         const currentData = this.core.data[this.core.currentSheet];
         const updates = [];
 
-        for (let r = minRow; r <= maxRow; r++) {
-            const rowIndex = r - 1;
-            if (rowIndex >= currentData.rows.length) continue;
-            for (let c = minCol; c <= maxCol; c++) {
-                const colIndex = c - 1;
-                if (colIndex >= currentData.rows[rowIndex].length) continue;
-                
-                currentData.rows[rowIndex][colIndex] = '';
-                updates.push({ row: r, col: c, value: '' });
+        ranges.forEach(range => {
+            for (let r = range.minRow; r <= range.maxRow; r++) {
+                const rowIndex = r - 1;
+                if (rowIndex >= currentData.rows.length) continue;
+                for (let c = range.minCol; c <= range.maxCol; c++) {
+                    const colIndex = c - 1;
+                    if (colIndex >= currentData.rows[rowIndex].length) continue;
+
+                    this.writeCellLocal(rowIndex, colIndex, '');
+                    updates.push(this.buildUpdatePayload(r, c, ''));
+                }
             }
-        }
+        });
 
         try {
-            for (const update of updates) {
-                const jsonData = {
-                    action: 'updateCell',
-                    sheet: sheetNumber,
-                    row: update.row,
-                    col: update.col,
-                    value: ''
-                };
+            for (const jsonData of updates) {
                 await fetch(this.core.apiUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain' },
@@ -216,7 +264,8 @@ class TableClipboard {
     // ЗАМЕНА В ВЫДЕЛЕННЫХ ЯЧЕЙКАХ
     // ============================================================
     async replaceInSelection(findText, replaceText) {
-        if (!this.selection.selectionRange) {
+        const ranges = this.getSelectedRanges();
+        if (ranges.length === 0) {
             this.core.showToast('⚠️ Нет выделенных ячеек');
             return;
         }
@@ -226,33 +275,28 @@ class TableClipboard {
             return;
         }
 
-        const { startRow, startCol, endRow, endCol } = this.selection.selectionRange;
-        const minRow = Math.min(startRow, endRow);
-        const maxRow = Math.max(startRow, endRow);
-        const minCol = Math.min(startCol, endCol);
-        const maxCol = Math.max(startCol, endCol);
-
-        const sheetNumber = this.core.currentSheet.replace('sheet', '');
         const currentData = this.core.data[this.core.currentSheet];
         const updates = [];
         let replacedCount = 0;
 
-        for (let r = minRow; r <= maxRow; r++) {
-            const rowIndex = r - 1;
-            if (rowIndex >= currentData.rows.length) continue;
-            for (let c = minCol; c <= maxCol; c++) {
-                const colIndex = c - 1;
-                if (colIndex >= currentData.rows[rowIndex].length) continue;
-                
-                const currentValue = String(currentData.rows[rowIndex][colIndex] || '');
-                if (currentValue.includes(findText)) {
-                    const newValue = currentValue.replaceAll(findText, replaceText);
-                    currentData.rows[rowIndex][colIndex] = newValue;
-                    updates.push({ row: r, col: c, value: newValue });
-                    replacedCount++;
+        ranges.forEach(range => {
+            for (let r = range.minRow; r <= range.maxRow; r++) {
+                const rowIndex = r - 1;
+                if (rowIndex >= currentData.rows.length) continue;
+                for (let c = range.minCol; c <= range.maxCol; c++) {
+                    const colIndex = c - 1;
+                    if (colIndex >= currentData.rows[rowIndex].length) continue;
+
+                    const currentValue = String(currentData.rows[rowIndex][colIndex] || '');
+                    if (currentValue.includes(findText)) {
+                        const newValue = currentValue.replaceAll(findText, replaceText);
+                        this.writeCellLocal(rowIndex, colIndex, newValue);
+                        updates.push(this.buildUpdatePayload(r, c, newValue));
+                        replacedCount++;
+                    }
                 }
             }
-        }
+        });
 
         if (replacedCount === 0) {
             this.core.showToast('⚠️ Текст "' + findText + '" не найден в выделенных ячейках');
@@ -260,14 +304,7 @@ class TableClipboard {
         }
 
         try {
-            for (const update of updates) {
-                const jsonData = {
-                    action: 'updateCell',
-                    sheet: sheetNumber,
-                    row: update.row,
-                    col: update.col,
-                    value: update.value
-                };
+            for (const jsonData of updates) {
                 await fetch(this.core.apiUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain' },
@@ -286,7 +323,8 @@ class TableClipboard {
     // МАССОВОЕ ЗАПОЛНЕНИЕ
     // ============================================================
     async fillSelection(value) {
-        if (!this.selection.selectionRange) {
+        const ranges = this.getSelectedRanges();
+        if (ranges.length === 0) {
             this.core.showToast('⚠️ Нет выделенных ячеек');
             return;
         }
@@ -296,40 +334,22 @@ class TableClipboard {
             return;
         }
 
-        const { startRow, startCol, endRow, endCol } = this.selection.selectionRange;
-        const minRow = Math.min(startRow, endRow);
-        const maxRow = Math.max(startRow, endRow);
-        const minCol = Math.min(startCol, endCol);
-        const maxCol = Math.max(startCol, endCol);
-
-        const sheetNumber = this.core.currentSheet.replace('sheet', '');
         const currentData = this.core.data[this.core.currentSheet];
         const updates = [];
 
-        for (let r = minRow; r <= maxRow; r++) {
-            const rowIndex = r - 1;
-            if (rowIndex >= currentData.rows.length) {
-                currentData.rows.push([]);
-            }
-            for (let c = minCol; c <= maxCol; c++) {
-                const colIndex = c - 1;
-                if (currentData.rows[rowIndex].length < colIndex + 1) {
-                    currentData.rows[rowIndex].length = colIndex + 1;
+        ranges.forEach(range => {
+            for (let r = range.minRow; r <= range.maxRow; r++) {
+                const rowIndex = r - 1;
+                for (let c = range.minCol; c <= range.maxCol; c++) {
+                    const colIndex = c - 1;
+                    this.writeCellLocal(rowIndex, colIndex, value);
+                    updates.push(this.buildUpdatePayload(r, c, value));
                 }
-                currentData.rows[rowIndex][colIndex] = value;
-                updates.push({ row: r, col: c, value: value });
             }
-        }
+        });
 
         try {
-            for (const update of updates) {
-                const jsonData = {
-                    action: 'updateCell',
-                    sheet: sheetNumber,
-                    row: update.row,
-                    col: update.col,
-                    value: update.value
-                };
+            for (const jsonData of updates) {
                 await fetch(this.core.apiUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain' },

@@ -1,8 +1,12 @@
 // config.js - Настройки приложения
 
+// Текущий деплой Apps Script склада (единый для web_scanner и gt).
+// Пользователь может переопределить адрес: localStorage.setItem('gt_api_url', '...').
+const GT_DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbw4EtVpX9_BsO-0aNMFGf5o4FwJoLklswkYXkioHxDhx2_v5TCF7pZnGkssXvjLuOZG6w/exec';
+
 const APP_CONFIG = {
     // Google Sheets API URL (заполняется пользователем)
-    API_URL: localStorage.getItem('gt_api_url') || '',
+    API_URL: localStorage.getItem('gt_api_url') || GT_DEFAULT_API_URL,
     
     // Настройки таблицы
     SHEET_NAME: 'Лист1',

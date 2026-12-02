@@ -8,6 +8,7 @@ class TableUI {
         this.core = core;
         this.selection = selection;
         this.clipboard = clipboard;
+        window.tableUI = this;
         this.bindEvents();
     }
 
@@ -78,7 +79,6 @@ class TableUI {
         // КНОПКИ СИНХРОНИЗАЦИИ
         // ============================================================
         document.getElementById('syncBtn').addEventListener('click', () => this.core.syncData());
-        document.getElementById('refreshBtn').addEventListener('click', () => this.core.loadData());
 
         // ============================================================
         // НАВИГАЦИЯ (ДЕСКТОП)
@@ -210,6 +210,69 @@ class TableUI {
         document.getElementById('formulaCancel').addEventListener('click', () => this.cancelFormula());
 
         // ============================================================
+        // ФОРМАТ ЯЧЕЙКИ
+        // ============================================================
+        document.getElementById('cellFormatBtn').addEventListener('click', () => this.openFormatModal());
+        document.getElementById('closeFormatModal').addEventListener('click', () => {
+            document.getElementById('formatModal').classList.remove('active');
+        });
+        document.getElementById('cancelFormatBtn').addEventListener('click', () => {
+            document.getElementById('formatModal').classList.remove('active');
+        });
+        document.getElementById('applyFormatBtn').addEventListener('click', () => this.applyCellFormat());
+        document.getElementById('resetFormatBtn').addEventListener('click', () => this.resetCellFormat());
+
+        ['formatTypeSelect', 'formatDecimalsInput', 'formatThousandsCheck'].forEach(id => {
+            const control = document.getElementById(id);
+            if (!control) return;
+            control.addEventListener('change', () => this.updateFormatPreview());
+            control.addEventListener('input', () => this.updateFormatPreview());
+        });
+
+        document.getElementById('formatModal').addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                document.getElementById('formatModal').classList.remove('active');
+            }
+        });
+
+        // ============================================================
+        // ЦВЕТА ЯЧЕЙКИ
+        // ============================================================
+        document.getElementById('cellColorBtn').addEventListener('click', () => this.openColorModal());
+        document.getElementById('closeColorModal').addEventListener('click', () => {
+            document.getElementById('colorModal').classList.remove('active');
+        });
+        document.getElementById('cancelColorBtn').addEventListener('click', () => {
+            document.getElementById('colorModal').classList.remove('active');
+        });
+        document.getElementById('applyColorBtn').addEventListener('click', () => this.applyCellColor());
+        document.getElementById('resetColorBtn').addEventListener('click', () => this.resetCellColor());
+
+        ['colorBackgroundInput', 'colorFontInput'].forEach(id => {
+            const control = document.getElementById(id);
+            if (!control) return;
+            control.addEventListener('input', () => this.updateColorPreview());
+            control.addEventListener('change', () => this.updateColorPreview());
+        });
+
+        document.querySelectorAll('#backgroundPalette .color-swatch').forEach(swatch => {
+            swatch.addEventListener('click', () => {
+                document.getElementById('colorBackgroundInput').value = swatch.dataset.color || '#ffffff';
+                this.updateColorPreview();
+            });
+        });
+
+        document.getElementById('colorModal').addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                document.getElementById('colorModal').classList.remove('active');
+            }
+        });
+
+        // ============================================================
         // ПЕРЕКЛЮЧАТЕЛЬ ЛИСТОВ
         // ============================================================
         document.querySelectorAll('.sheet-tab').forEach(tab => {
@@ -295,7 +358,13 @@ class TableUI {
             if (target.classList.contains('col-header')) {
                 const colIndex = parseInt(target.dataset.colIndex);
                 if (!isNaN(colIndex)) {
-                    this.selection.selectColumn(colIndex);
+                    if (e.ctrlKey || e.metaKey) {
+                        this.selection.toggleColumn(colIndex);
+                    } else if (e.shiftKey) {
+                        this.selection.extendColumnTo(colIndex);
+                    } else {
+                        this.selection.selectColumn(colIndex);
+                    }
                 }
                 return;
             }
@@ -303,7 +372,13 @@ class TableUI {
             if (target.classList.contains('row-header') && !target.classList.contains('corner-header')) {
                 const rowIndex = parseInt(target.dataset.rowIndex);
                 if (!isNaN(rowIndex)) {
-                    this.selection.selectRow(rowIndex);
+                    if (e.ctrlKey || e.metaKey) {
+                        this.selection.toggleRow(rowIndex);
+                    } else if (e.shiftKey) {
+                        this.selection.extendRowTo(rowIndex);
+                    } else {
+                        this.selection.selectRow(rowIndex);
+                    }
                 }
                 return;
             }
@@ -323,8 +398,14 @@ class TableUI {
             const row = parseInt(cell.dataset.row);
             const col = parseInt(cell.dataset.col);
             
+            if (e.ctrlKey || e.metaKey) {
+                this.selection.isMouseDown = false;
+                this.selection.toggleCellSelection(row, col);
+                return;
+            }
+
             this.selection.isMouseDown = true;
-            
+
             if (e.shiftKey && this.selection.selectedCell) {
                 this.selection.expandSelection(row, col);
             } else {
@@ -364,6 +445,7 @@ class TableUI {
         });
 
         this.selection.updateToolbarVisibility();
+        this.refreshFormatControls();
     }
 
     // ============================================================
@@ -433,4 +515,238 @@ class TableUI {
             this.core.showToast('✅ Ячейка обновлена!');
         }
     }
+
+    // ============================================================
+    // ФОРМАТ ЯЧЕЙКИ (просмотр формата Google и изменение)
+    // ============================================================
+    getSelectionRect() {
+        const range = this.selection.selectionRange;
+        if (!range) return null;
+        return {
+            startRow: Math.min(range.startRow, range.endRow),
+            endRow: Math.max(range.startRow, range.endRow),
+            startCol: Math.min(range.startCol, range.endCol),
+            endCol: Math.max(range.startCol, range.endCol)
+        };
+    }
+
+    // Все выделенные области (Ctrl+клик); для одиночного выделения — один элемент
+    getSelectionRects() {
+        if (this.selection && typeof this.selection.getRanges === 'function') {
+            return this.selection.getRanges();
+        }
+        const rect = this.getSelectionRect();
+        return rect ? [rect] : [];
+    }
+
+    // Подпись областей для модалок: "A1:B2" или "A1:B2 + ещё 2"
+    getSelectionLabel(rects) {
+        if (!rects || rects.length === 0) return '—';
+        const rect = rects[0];
+        const startRow = rect.minRow !== undefined ? rect.minRow : rect.startRow;
+        const endRow = rect.maxRow !== undefined ? rect.maxRow : rect.endRow;
+        const startCol = rect.minCol !== undefined ? rect.minCol : rect.startCol;
+        const endCol = rect.maxCol !== undefined ? rect.maxCol : rect.endCol;
+        const label = `${this.core.getColumnLetter(Math.min(startCol, endCol) - 1)}${Math.min(startRow, endRow)}:` +
+            `${this.core.getColumnLetter(Math.max(startCol, endCol) - 1)}${Math.max(startRow, endRow)}`;
+        return rects.length > 1 ? `${label} + ещё ${rects.length - 1}` : label;
+    }
+
+    // Обновляет подпись формата в строке формул
+    refreshFormatControls() {
+        const label = document.getElementById('cellFormatLabel');
+        if (!label) return;
+
+        const cell = this.selection.selectedCell;
+        if (!cell) {
+            label.textContent = 'Авто';
+            label.title = 'Формат ячейки';
+            return;
+        }
+
+        const info = this.core.getCellFormatInfo(cell.row, cell.col);
+        const text = this.core.getFormatLabel(info.format);
+        label.textContent = text;
+        label.title = 'Формат: ' + text +
+            (info.pattern ? ' (Google: ' + info.pattern + ')' : '') +
+            '. Нажмите #, чтобы изменить.';
+    }
+
+    openFormatModal() {
+        const cell = this.selection.selectedCell;
+        if (!cell) {
+            this.core.showToast('⚠️ Сначала выделите ячейку');
+            return;
+        }
+
+        const rects = this.getSelectionRects();
+        const info = this.core.getCellFormatInfo(cell.row, cell.col);
+        const format = info.format || { type: 'general', decimals: 0, thousands: false };
+
+        document.getElementById('formatTypeSelect').value = format.type || 'general';
+        document.getElementById('formatDecimalsInput').value = format.decimals || 0;
+        document.getElementById('formatThousandsCheck').checked = !!format.thousands;
+        document.getElementById('formatPatternInfo').textContent = info.pattern
+            ? info.pattern
+            : 'по умолчанию (Авто)';
+        document.getElementById('formatRangeInfo').textContent = this.getSelectionLabel(rects);
+
+        this.updateFormatPreview();
+        document.getElementById('formatModal').classList.add('active');
+        setTimeout(() => {
+            document.getElementById('formatTypeSelect').focus();
+        }, 100);
+    }
+
+    // Предпросмотр результата форматирования
+    updateFormatPreview() {
+        const type = document.getElementById('formatTypeSelect').value;
+        const decimals = Math.max(0, Math.min(10, parseInt(document.getElementById('formatDecimalsInput').value, 10) || 0));
+        const thousands = document.getElementById('formatThousandsCheck').checked;
+        const format = { type: type, decimals: decimals, thousands: thousands };
+
+        let sample = 1234.5678;
+        if (type === 'date' || type === 'time' || type === 'datetime') {
+            sample = new Date();
+        }
+
+        const cell = this.selection.selectedCell;
+        if (cell) {
+            const row = this.core.data[this.core.currentSheet].rows[cell.row - 1];
+            let raw = row ? row[cell.col - 1] : '';
+            if (raw === undefined || raw === null) raw = '';
+            if (raw !== '' && this.core.formulaParser && this.core.formulaParser.isFormula(raw)) {
+                raw = this.core.engine.evaluate(raw, this.core.currentSheet);
+            }
+            if (raw !== '' && raw !== undefined && raw !== null) {
+                if (type === 'date' || type === 'time' || type === 'datetime') {
+                    const date = this.core.parseCellDate(raw);
+                    if (date) sample = date;
+                } else {
+                    const number = this.core.toNumberValue(raw);
+                    if (number !== null) sample = number;
+                }
+            }
+        }
+
+        const previewValue = this.core.formatCellValue(sample, format);
+        document.getElementById('formatPreview').textContent =
+            previewValue === '' || previewValue === null || previewValue === undefined
+                ? '—'
+                : String(previewValue);
+    }
+
+    async applyCellFormat() {
+        const rects = this.getSelectionRects();
+        if (rects.length === 0) {
+            this.core.showToast('⚠️ Сначала выделите ячейки');
+            return;
+        }
+
+        const format = {
+            type: document.getElementById('formatTypeSelect').value,
+            decimals: Math.max(0, Math.min(10, parseInt(document.getElementById('formatDecimalsInput').value, 10) || 0)),
+            thousands: document.getElementById('formatThousandsCheck').checked
+        };
+
+        document.getElementById('formatModal').classList.remove('active');
+        const result = await this.core.setSelectionFormat(rects, format);
+
+        if (result === 'google') {
+            this.core.showToast('✅ Формат применён и сохранён в Google');
+        } else if (result === 'general') {
+            this.core.showToast('✅ Формат сброшен: значения как в Google');
+        } else {
+            this.core.showToast('✅ Формат применён (локально)');
+        }
+        this.refreshFormatControls();
+    }
+
+    resetCellFormat() {
+        const rects = this.getSelectionRects();
+        if (rects.length === 0) {
+            this.core.showToast('⚠️ Сначала выделите ячейки');
+            return;
+        }
+
+        this.core.clearSelectionFormat(rects);
+        document.getElementById('formatModal').classList.remove('active');
+        this.refreshFormatControls();
+        this.core.showToast('✅ Формат сброшен: как в Google');
+    }
+
+    // ============================================================
+    // ЦВЕТА ЯЧЕЙКИ (заливка + цвет текста)
+    // ============================================================
+    openColorModal() {
+        const cell = this.selection.selectedCell;
+        if (!cell) {
+            this.core.showToast('⚠️ Сначала выделите ячейку');
+            return;
+        }
+
+        const rects = this.getSelectionRects();
+        const info = this.core.getCellColorInfo(cell.row, cell.col);
+
+        document.getElementById('colorBackgroundInput').value = info.background || '#ffffff';
+        document.getElementById('colorFontInput').value = info.fontColor || '#000000';
+        document.getElementById('colorCurrentInfo').textContent =
+            (info.background ? 'заливка ' + info.background : 'заливка по умолчанию') + ', ' +
+            (info.fontColor ? 'текст ' + info.fontColor : 'текст по умолчанию');
+        document.getElementById('colorRangeInfo').textContent = this.getSelectionLabel(rects);
+
+        this.updateColorPreview();
+        document.getElementById('colorModal').classList.add('active');
+        setTimeout(() => {
+            document.getElementById('colorBackgroundInput').focus();
+        }, 100);
+    }
+
+    // Предпросмотр выбранных цветов
+    updateColorPreview() {
+        const background = document.getElementById('colorBackgroundInput').value || '#ffffff';
+        const fontColor = document.getElementById('colorFontInput').value || '#000000';
+        const preview = document.getElementById('colorPreview');
+        preview.style.background = background;
+        preview.style.color = fontColor;
+
+        document.querySelectorAll('#backgroundPalette .color-swatch').forEach(swatch => {
+            const swatchColor = (swatch.dataset.color || '').toLowerCase();
+            swatch.classList.toggle('selected', swatchColor === background.toLowerCase());
+        });
+    }
+
+    async applyCellColor() {
+        const rects = this.getSelectionRects();
+        if (rects.length === 0) {
+            this.core.showToast('⚠️ Сначала выделите ячейки');
+            return;
+        }
+
+        const colors = {
+            background: document.getElementById('colorBackgroundInput').value,
+            fontColor: document.getElementById('colorFontInput').value
+        };
+
+        document.getElementById('colorModal').classList.remove('active');
+        const result = await this.core.setSelectionColor(rects, colors);
+        this.core.showToast(result === 'google'
+            ? '✅ Цвет применён и сохранён в Google'
+            : '✅ Цвет применён (локально)');
+    }
+
+    async resetCellColor() {
+        const rects = this.getSelectionRects();
+        if (rects.length === 0) {
+            this.core.showToast('⚠️ Сначала выделите ячейки');
+            return;
+        }
+
+        document.getElementById('colorModal').classList.remove('active');
+        const result = await this.core.clearSelectionColor(rects);
+        this.core.showToast(result === 'google'
+            ? '✅ Цвета сброшены и в Google'
+            : '✅ Цвета сброшены (локально)');
+    }
+
 }

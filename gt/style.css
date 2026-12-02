@@ -26,6 +26,42 @@ body{background:#ffffff;height:100vh;overflow:hidden;display:flex;flex-direction
 #formulaConfirm{color:#1a73e8}
 #formulaCancel{color:#d93025}
 
+/* ФОРМАТ ЯЧЕЙКИ */
+.cell-format-label{background:#e8f0fe;border:1px solid #c6dafc;border-radius:4px;padding:2px 8px;font-size:11px;color:#1a73e8;font-weight:500;white-space:nowrap;user-select:none;cursor:default;max-width:130px;overflow:hidden;text-overflow:ellipsis}
+.modal-close{position:absolute;top:10px;right:16px;font-size:24px;cursor:pointer;color:#999}
+.modal-close:hover{color:#d93025}
+.format-range-info{font-size:12px;color:#5f6368;margin-bottom:8px}
+.format-preview{background:#f8f9fa;border:1px dashed #dadce0;border-radius:6px;padding:12px;text-align:center;font-size:18px;color:#202124;margin-bottom:16px;min-height:46px;word-break:break-all}
+.format-checkbox label{display:flex;align-items:center;gap:8px;font-weight:400;font-size:13px;color:#202124}
+.format-checkbox input[type="checkbox"]{width:16px;height:16px;padding:0;margin:0;flex-shrink:0}
+.format-info-row{display:flex;gap:6px;align-items:center;font-size:12px;color:#5f6368;margin-bottom:16px;flex-wrap:wrap}
+.format-info-label{font-weight:500}
+.format-info-row code{background:#f1f3f4;border-radius:4px;padding:2px 6px;font-family:'Courier New',monospace;font-size:12px;color:#202124;word-break:break-all}
+.format-modal .modal-buttons{flex-wrap:wrap}
+#applyFormatBtn{background:#1a73e8;color:white}
+#applyFormatBtn:hover{background:#1557b0}
+#resetFormatBtn{background:#f1f3f4;color:#333}
+#resetFormatBtn:hover{background:#e0e0e0}
+#cancelFormatBtn{background:#f1f3f4;color:#333}
+#cancelFormatBtn:hover{background:#e0e0e0}
+
+/* ЦВЕТА ЯЧЕЕК */
+.color-preview{background:#ffffff;border:1px solid #dadce0;border-radius:6px;padding:14px;text-align:center;font-size:15px;color:#000000;margin-bottom:16px;min-height:46px;word-break:break-all}
+.color-picker-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.color-picker-row input[type="color"]{width:48px;height:34px;padding:2px;border:1px solid #dadce0;border-radius:4px;background:#ffffff;cursor:pointer;flex-shrink:0}
+.color-hint{font-size:11px;color:#5f6368}
+.color-palette{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.color-swatch{width:26px;height:26px;border:1px solid #dadce0;border-radius:4px;cursor:pointer;padding:0;transition:transform 0.15s,box-shadow 0.15s}
+.color-swatch:hover{transform:scale(1.1);box-shadow:0 1px 4px rgba(0,0,0,0.25)}
+.color-swatch.selected{outline:2px solid #1a73e8;outline-offset:1px}
+.color-modal .modal-buttons{flex-wrap:wrap}
+#applyColorBtn{background:#1a73e8;color:white}
+#applyColorBtn:hover{background:#1557b0}
+#resetColorBtn{background:#f1f3f4;color:#333}
+#resetColorBtn:hover{background:#e0e0e0}
+#cancelColorBtn{background:#f1f3f4;color:#333}
+#cancelColorBtn:hover{background:#e0e0e0}
+
 /* ПАНЕЛЬ ИНСТРУМЕНТОВ (ДЕСКТОП) */
 .selection-toolbar{display:none;background:#f8f9fa;border-bottom:1px solid #dadce0;padding:6px 16px;gap:10px;align-items:center;flex-wrap:wrap;flex-shrink:0}
 .selection-toolbar.visible{display:flex}
@@ -76,6 +112,8 @@ body{background:#ffffff;height:100vh;overflow:hidden;display:flex;flex-direction
 /* ЯЧЕЙКИ */
 .data-cell{padding:6px 8px;border-right:1px solid #e8eaed;border-bottom:1px solid #e8eaed;word-wrap:break-word;white-space:normal;overflow-wrap:break-word;cursor:cell;min-height:28px;vertical-align:top;background:transparent;font-size:13px;color:#202124;position:relative}
 .data-cell:hover{background:rgba(0,0,0,0.04)}
+/* Числовые форматы выравниваем по правому краю, как в Google Таблицах */
+.data-cell[data-format="number"],.data-cell[data-format="currency"],.data-cell[data-format="percent"],.data-cell[data-format="date"],.data-cell[data-format="time"],.data-cell[data-format="datetime"]{text-align:right}
 
 /* ВЫДЕЛЕНИЕ */
 .data-cell.range-selected{background-color:#e8f0fe!important}
@@ -163,6 +201,7 @@ body{background:#ffffff;height:100vh;overflow:hidden;display:flex;flex-direction
 .sync-status{display:none}
 .formula-bar{padding:2px 8px;min-height:36px}
 .cell-reference{font-size:12px;min-width:40px;padding:0 6px}
+.cell-format-label{display:none}
 #formulaInput{font-size:12px}
 .formula-actions button{font-size:14px;padding:6px 8px;min-height:36px}
 

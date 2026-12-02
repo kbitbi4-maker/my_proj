@@ -19,12 +19,9 @@
             <span class="sheet-name" id="sheetNameDisplay">Лист 1</span>
         </div>
         <div class="header-right">
-            <button class="sync-btn" id="syncBtn" title="Синхронизация">
-                <i class="fas fa-cloud-upload-alt"></i>
-                <span class="sync-status">Синхр.</span>
-            </button>
-            <button class="refresh-btn" id="refreshBtn" title="Обновить">
+            <button class="sync-btn" id="syncBtn" title="Синхронизация с Google (данные, форматы, цвета)">
                 <i class="fas fa-sync-alt"></i>
+                <span class="sync-status">Синхр.</span>
             </button>
         </div>
     </header>
@@ -32,11 +29,14 @@
     <!-- СТРОКА ФОРМУЛ -->
     <div class="formula-bar">
         <div class="cell-reference" id="cellReference">A1</div>
+        <div class="cell-format-label" id="cellFormatLabel" title="Формат ячейки">Авто</div>
         <div class="formula-input">
             <span class="fx-label">fx</span>
             <input type="text" id="formulaInput" placeholder="Введите значение или формулу">
         </div>
         <div class="formula-actions">
+            <button id="cellFormatBtn" title="Формат ячейки (#)"><i class="fas fa-hashtag"></i></button>
+            <button id="cellColorBtn" title="Цвет ячейки"><i class="fas fa-palette"></i></button>
             <button id="formulaConfirm" title="Подтвердить">✓</button>
             <button id="formulaCancel" title="Отменить">✗</button>
         </div>
@@ -204,6 +204,95 @@
             <div class="modal-buttons">
                 <button id="saveCellBtn">Сохранить</button>
                 <button id="cancelCellBtn">Отмена</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛКА ФОРМАТА ЯЧЕЙКИ -->
+    <div class="modal" id="formatModal">
+        <div class="modal-content format-modal">
+            <span class="modal-close" id="closeFormatModal">&times;</span>
+            <h3>Формат ячейки</h3>
+            <div class="format-range-info" id="formatRangeInfo">A1</div>
+            <div class="format-preview" id="formatPreview">1 234,57</div>
+            <div class="form-group">
+                <label for="formatTypeSelect">Тип формата:</label>
+                <select id="formatTypeSelect">
+                    <option value="general">Авто (как в Google)</option>
+                    <option value="number">Число</option>
+                    <option value="currency">Валюта (₽)</option>
+                    <option value="percent">Процент</option>
+                    <option value="date">Дата (ДД.ММ.ГГГГ)</option>
+                    <option value="time">Время (ЧЧ:ММ)</option>
+                    <option value="datetime">Дата и время</option>
+                    <option value="text">Текст</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="formatDecimalsInput">Знаков после запятой:</label>
+                <input type="number" id="formatDecimalsInput" min="0" max="10" step="1" value="2">
+            </div>
+            <div class="form-group format-checkbox">
+                <label><input type="checkbox" id="formatThousandsCheck"> Разделять тысячи пробелом (1 234)</label>
+            </div>
+            <div class="format-info-row">
+                <span class="format-info-label">Формат из Google:</span>
+                <code id="formatPatternInfo">—</code>
+            </div>
+            <div class="modal-buttons">
+                <button id="applyFormatBtn">Применить</button>
+                <button id="resetFormatBtn">Сбросить к Google</button>
+                <button id="cancelFormatBtn">Отмена</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛКА ЦВЕТА ЯЧЕЙКИ -->
+    <div class="modal" id="colorModal">
+        <div class="modal-content color-modal">
+            <span class="modal-close" id="closeColorModal">&times;</span>
+            <h3>Цвет ячейки</h3>
+            <div class="format-range-info" id="colorRangeInfo">A1</div>
+            <div class="color-preview" id="colorPreview">Пример текста</div>
+
+            <div class="form-group">
+                <label for="colorBackgroundInput">Заливка:</label>
+                <div class="color-picker-row">
+                    <input type="color" id="colorBackgroundInput" value="#ffffff">
+                    <span class="color-hint">Выберите цвет или образец ниже</span>
+                </div>
+                <div class="color-palette" id="backgroundPalette">
+                    <button type="button" class="color-swatch" data-color="#ffffff" title="Без заливки" style="background:#ffffff"></button>
+                    <button type="button" class="color-swatch" data-color="#f1f3f4" title="#f1f3f4" style="background:#f1f3f4"></button>
+                    <button type="button" class="color-swatch" data-color="#f4cccc" title="#f4cccc" style="background:#f4cccc"></button>
+                    <button type="button" class="color-swatch" data-color="#fce5cd" title="#fce5cd" style="background:#fce5cd"></button>
+                    <button type="button" class="color-swatch" data-color="#fff2cc" title="#fff2cc" style="background:#fff2cc"></button>
+                    <button type="button" class="color-swatch" data-color="#d9ead3" title="#d9ead3" style="background:#d9ead3"></button>
+                    <button type="button" class="color-swatch" data-color="#cfe2f3" title="#cfe2f3" style="background:#cfe2f3"></button>
+                    <button type="button" class="color-swatch" data-color="#d0e0e3" title="#d0e0e3" style="background:#d0e0e3"></button>
+                    <button type="button" class="color-swatch" data-color="#d9d2e9" title="#d9d2e9" style="background:#d9d2e9"></button>
+                    <button type="button" class="color-swatch" data-color="#ead1dc" title="#ead1dc" style="background:#ead1dc"></button>
+                    <button type="button" class="color-swatch" data-color="#e8f0fe" title="#e8f0fe" style="background:#e8f0fe"></button>
+                    <button type="button" class="color-swatch" data-color="#f28b82" title="#f28b82" style="background:#f28b82"></button>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="colorFontInput">Цвет текста:</label>
+                <div class="color-picker-row">
+                    <input type="color" id="colorFontInput" value="#000000">
+                </div>
+            </div>
+
+            <div class="format-info-row">
+                <span class="format-info-label">Цвета из Google:</span>
+                <code id="colorCurrentInfo">—</code>
+            </div>
+
+            <div class="modal-buttons">
+                <button id="applyColorBtn">Применить</button>
+                <button id="resetColorBtn">Сбросить цвета</button>
+                <button id="cancelColorBtn">Отмена</button>
             </div>
         </div>
     </div>

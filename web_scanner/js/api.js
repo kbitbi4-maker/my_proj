@@ -1,6 +1,8 @@
 // js/api.js — Модуль сетевого взаимодействия и глобальной фоновой синхронизации
 
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzXzVzPri87Vu1YHfuATcDAP7Irv5cOXxJXk0bwN0AQgEXc_h9iAAGXmdWSX-ZnEOBEhA/exec';
+// Текущий деплой скрипта склада (обновлён вместе с WRB API: cmd=ping/colors/tags/rows_update).
+// Старые URL деплоймента удалены — отвечали 404.
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw4EtVpX9_BsO-0aNMFGf5o4FwJoLklswkYXkioHxDhx2_v5TCF7pZnGkssXvjLuOZG6w/exec';
 
 window.qrLogs = JSON.parse(localStorage.getItem('qr_db_v9')) || [];
 window.inventoryData = JSON.parse(localStorage.getItem('qr_inventory_v2')) || [];

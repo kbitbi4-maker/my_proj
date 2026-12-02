@@ -5,7 +5,7 @@
 
 class TableCore {
     constructor() {
-        this.apiUrl = localStorage.getItem('gt_api_url') || '';
+        this.apiUrl = localStorage.getItem('gt_api_url') || GT_DEFAULT_API_URL;
         this.data = { 
             sheet1: { rows: [] },
             sheet2: { rows: [] },
@@ -22,6 +22,27 @@ class TableCore {
         
         this.columnWidths = JSON.parse(localStorage.getItem('gt_column_widths') || '{}');
         this.rowHeights = JSON.parse(localStorage.getItem('gt_row_heights') || '{}');
+
+        // ---- ФОРМАТЫ ЯЧЕЕК ----
+        // Локальные (пользовательские) форматы: { sheet1: { "3_7": {type,decimals,thousands} } }
+        try {
+            this.cellFormats = JSON.parse(localStorage.getItem('gt_cell_formats') || '{}');
+        } catch (e) {
+            this.cellFormats = {};
+        }
+        if (!this.cellFormats || typeof this.cellFormats !== 'object') {
+            this.cellFormats = {};
+        }
+        // Форматы из Google (getNumberFormats), только для просмотра/отображения
+        this.remoteFormats = { sheet1: {}, sheet2: {}, sheet3: {}, sheet4: {} };
+        // Кэш разбора строк формата Google
+        this.formatParseCache = {};
+
+        // ---- ЦВЕТА ЯЧЕЕК ----
+        // Локальные цвета (оптимистичное отображение до синхронизации): { sheet1: { "3_7": {background,fontColor} } }
+        this.cellColors = {};
+        // Цвета из Google (backgrounds/fontColors), источник истины при синхронизации
+        this.remoteColors = { sheet1: {}, sheet2: {}, sheet3: {}, sheet4: {} };
         
         // ---- ДВИЖОК ФОРМУЛ ----
         if (typeof FormulaParser !== 'undefined') {
@@ -69,6 +90,8 @@ class TableCore {
                 if (!data) continue;
                 
                 const sheetName = 'sheet' + key;
+                this.remoteFormats[sheetName] = {};
+                this.remoteColors[sheetName] = {};
                 
                 // ---- ВАРИАНТ 1: { values: [...], formulas: [...] } ----
                 if (data.values && Array.isArray(data.values)) {
@@ -84,6 +107,10 @@ class TableCore {
                             }
                         }
                     }
+                    // Форматы из Google (если Apps Script возвращает formats/numberFormats)
+                    this.remoteFormats[sheetName] = this.parseFormatsPayload(data.formats || data.numberFormats);
+                    // Цвета из Google
+                    this.remoteColors[sheetName] = this.parseColorsPayload(data.backgrounds, data.fontColors);
                     loaded = true;
                     console.log(`✅ Лист ${key} загружен: ${data.values.length} строк, ${data.formulas ? data.formulas.length : 0} формул`);
                     continue;
@@ -99,6 +126,26 @@ class TableCore {
                 }
             }
 
+            // ---- ВАРИАНТ 3: пакет склада {stock, logs, balance, diff} ----
+            // Текущий Apps Script (вместе с WRB API) отдаёт именно такой пакет:
+            // stock → лист 1, logs → лист 2, balance → лист 3, diff → лист 4.
+            if (!loaded) {
+                const packageMap = { '1': 'stock', '2': 'logs', '3': 'balance', '4': 'diff' };
+                for (const key of ['1', '2', '3', '4']) {
+                    const packed = result[packageMap[key]];
+                    if (!packed) continue;
+                    const rows = Array.isArray(packed) ? packed : (packed.values || null);
+                    if (!rows) continue;
+                    const sheetName = 'sheet' + key;
+                    this.data[sheetName] = { rows: rows };
+                    this.formulas[sheetName] = { rows: [] };
+                    this.remoteFormats[sheetName] = {};
+                    this.remoteColors[sheetName] = {};
+                    loaded = true;
+                    console.log(`✅ Лист ${key} загружен из пакета (${packageMap[key]}): ${rows.length} строк`);
+                }
+            }
+
             if (!loaded) {
                 // Проверяем старый формат sheet1, sheet2, ...
                 for (const key of ['sheet1', 'sheet2', 'sheet3', 'sheet4']) {
@@ -106,6 +153,7 @@ class TableCore {
                     if (data && Array.isArray(data)) {
                         this.data[key] = { rows: data };
                         this.formulas[key] = { rows: [] };
+                        this.remoteFormats[key] = {};
                         loaded = true;
                         console.log(`✅ ${key} загружен (старый формат): ${data.length} строк`);
                     }
@@ -115,6 +163,10 @@ class TableCore {
             if (!loaded) {
                 throw new Error('Не удалось распарсить данные. Получены ключи: ' + Object.keys(result).join(', '));
             }
+
+            // Возвращаем текст формул в данные, чтобы значения считались на лету
+            this.cellColors = {};
+            ['sheet1', 'sheet2', 'sheet3', 'sheet4'].forEach(key => this.mergeFormulasIntoData(key));
 
             if (this.engine) {
                 this.engine.setData(this.data);
@@ -147,6 +199,53 @@ class TableCore {
             }
             return false;
         }
+    }
+
+    // ============================================================
+    // НАЛОЖЕНИЕ ФОРМУЛ НА ЗНАЧЕНИЯ
+    // API отдаёт значения (посчитанные Google) и формулы раздельно;
+    // для пересчёта на лету текст формулы должен лежать в data.rows
+    // ============================================================
+    mergeFormulasIntoData(sheetName) {
+        const dataSheet = this.data[sheetName];
+        const formulaSheet = this.formulas[sheetName];
+        if (!dataSheet || !formulaSheet) return;
+
+        const dataRows = dataSheet.rows || [];
+        const formulaRows = formulaSheet.rows || [];
+
+        for (let r = 0; r < formulaRows.length && r < dataRows.length; r++) {
+            const formulaRow = formulaRows[r] || [];
+            const dataRow = dataRows[r];
+            if (!dataRow) continue;
+
+            for (let c = 0; c < formulaRow.length; c++) {
+                const formula = formulaRow[c];
+                if (!formula) continue;
+                if (!this.formulaParser) continue;
+                if (!this.formulaParser.isFormula(formula)) continue;
+                // Формулы, которые движок не умеет считать, не накладываем:
+                // остаётся значение, посчитанное Google (без #ERROR на экране)
+                if (this.hasParseError(this.formulaParser.parse(formula))) continue;
+                dataRow[c] = formula;
+            }
+        }
+    }
+
+    // ============================================================
+    // ПРОВЕРКА AST НА ОШИБКИ ПАРСИНГА
+    // ============================================================
+    hasParseError(node) {
+        if (!node || typeof node !== 'object') return false;
+        if (node.type === 'error') return true;
+        if (Array.isArray(node.args)) {
+            for (const arg of node.args) {
+                if (this.hasParseError(arg)) return true;
+            }
+        }
+        if (node.left && this.hasParseError(node.left)) return true;
+        if (node.right && this.hasParseError(node.right)) return true;
+        return false;
     }
 
     // ============================================================
@@ -251,13 +350,24 @@ class TableCore {
                             displayValue = '#ERROR';
                         }
                     }
-                    
+
+                    // ---- ФОРМАТ ЯЧЕЙКИ (просмотр формата Google / локальный) ----
+                    const cellFormat = this.getCellFormat(actualRow, actualCol);
+                    const formatType = cellFormat ? cellFormat.type : 'general';
+                    const formattedValue = this.formatCellValue(displayValue, cellFormat);
+                    const formatTitle = cellFormat ? ` title="Формат: ${this.getFormatLabel(cellFormat)}"` : '';
+
+                    // ---- ЦВЕТА ЯЧЕЙКИ (заливка + цвет текста) ----
+                    const cellColor = this.getCellColor(actualRow, actualCol);
+                    const colorStyle = this.buildCellColorStyle(cellColor);
+
                     bodyHtml += `<td data-row="${actualRow}" data-col="${actualCol}" 
-                                   class="data-cell"
+                                   data-format="${formatType}"
+                                   class="data-cell"${formatTitle}
                                    style="min-width:${width}px; max-width:${width}px; 
                                           word-wrap: break-word; white-space: normal; 
                                           padding: 6px 8px; cursor: cell; user-select: none;
-                                          position: relative;">${displayValue}</td>`;
+                                          position: relative;${colorStyle}">${formattedValue}</td>`;
                 }
                 bodyHtml += '</tr>';
             });
@@ -322,6 +432,620 @@ class TableCore {
                 this.columnWidths[sheetKey][index] = width;
             });
         }
+    }
+
+    // ============================================================
+    // ФОРМАТЫ ЯЧЕЕК
+    // Просмотр формата из Google (getNumberFormats) и локальное
+    // изменение формата с попыткой сохранить его в Google (setFormat)
+    // ============================================================
+
+    // Формат конкретной ячейки: локальный -> Google -> null (Авто)
+    getCellFormat(row, col) {
+        return this.getCellFormatInfo(row, col).format;
+    }
+
+    getCellFormatInfo(row, col) {
+        const sheet = this.currentSheet;
+        const key = row + '_' + col;
+        const local = this.cellFormats[sheet] ? this.cellFormats[sheet][key] : null;
+        const pattern = (this.remoteFormats[sheet] && this.remoteFormats[sheet][key]) || '';
+        if (local) {
+            return { format: local, local: local, pattern: pattern, source: 'local' };
+        }
+        if (pattern) {
+            return { format: this.parseNumberFormat(pattern), local: null, pattern: pattern, source: 'google' };
+        }
+        return { format: null, local: null, pattern: '', source: 'default' };
+    }
+
+    // Человекочитаемое название формата
+    getFormatLabel(format) {
+        if (!format || !format.type || format.type === 'general') return 'Авто';
+        const names = {
+            number: 'Число',
+            currency: 'Валюта',
+            percent: 'Процент',
+            date: 'Дата',
+            time: 'Время',
+            datetime: 'Дата и время',
+            text: 'Текст'
+        };
+        let label = names[format.type] || 'Авто';
+        const decimals = parseInt(format.decimals, 10) || 0;
+        if ((format.type === 'number' || format.type === 'currency' || format.type === 'percent') && decimals > 0) {
+            label += ', ' + decimals + ' зн.';
+        }
+        return label;
+    }
+
+    // Форматы из ответа GET: 2D-массив (getNumberFormats) или объект "A1"/"3_7" -> шаблон
+    parseFormatsPayload(payload) {
+        const map = {};
+        if (!payload) return map;
+
+        if (Array.isArray(payload)) {
+            for (let r = 0; r < payload.length; r++) {
+                const row = payload[r];
+                if (!Array.isArray(row)) continue;
+                for (let c = 0; c < row.length; c++) {
+                    const pattern = row[c];
+                    if (this.isCellFormatDefault(pattern)) continue;
+                    map[(r + 1) + '_' + (c + 1)] = pattern;
+                }
+            }
+            return map;
+        }
+
+        if (typeof payload === 'object') {
+            Object.keys(payload).forEach(key => {
+                const pattern = payload[key];
+                if (this.isCellFormatDefault(pattern)) return;
+                const normalized = this.parseFormatKey(key);
+                if (normalized) map[normalized] = pattern;
+            });
+        }
+        return map;
+    }
+
+    // Приводит ключ формата к виду "строка_колонка"
+    parseFormatKey(key) {
+        const text = String(key || '').trim();
+        if (/^\d+_\d+$/.test(text)) return text;
+        const match = /^([A-Za-z]+)(\d+)$/.exec(text);
+        if (!match) return null;
+        const colIndex = this.getColumnIndex(match[1].toUpperCase());
+        if (colIndex < 0) return null;
+        return match[2] + '_' + (colIndex + 1);
+    }
+
+    // Формат по умолчанию (Google отдаёт "0.############" для Авто)
+    isCellFormatDefault(pattern) {
+        if (!pattern || typeof pattern !== 'string') return true;
+        const text = pattern.trim();
+        return text === '' || text === 'General' || text === '0.############';
+    }
+
+    // Разбор шаблона Google ("#,##0.00", "0%", "DD.MM.YYYY", "@") в тип формата
+    parseNumberFormat(pattern) {
+        if (!pattern || typeof pattern !== 'string') {
+            return { type: 'general', decimals: 0, thousands: false };
+        }
+        if (this.formatParseCache[pattern]) {
+            return this.formatParseCache[pattern];
+        }
+
+        const section = pattern.split(';')[0] || '';
+        const cleaned = section.replace(/"[^"]*"/g, '');
+        let format;
+
+        if (section.indexOf('@') !== -1) {
+            format = { type: 'text', decimals: 0, thousands: false };
+        } else if (section.indexOf('%') !== -1) {
+            format = { type: 'percent', decimals: this.countFormatDecimals(section), thousands: false };
+        } else if (/[dy]/i.test(cleaned) || /[hs]/i.test(cleaned)) {
+            const hasDate = /[dy]/i.test(cleaned);
+            const hasTime = /[hs]/i.test(cleaned);
+            format = {
+                type: hasDate && hasTime ? 'datetime' : (hasDate ? 'date' : 'time'),
+                decimals: 0,
+                thousands: false
+            };
+        } else {
+            const isCurrency = /[₽$€£¥₸]|руб|usd|eur|byn|kzt|грн/i.test(section);
+            const decimals = this.countFormatDecimals(section);
+            const thousands = /#,##0/.test(section);
+            format = {
+                type: isCurrency ? 'currency' : 'number',
+                decimals: decimals,
+                thousands: thousands
+            };
+        }
+
+        this.formatParseCache[pattern] = format;
+        return format;
+    }
+
+    // Количество знаков после запятой в шаблоне
+    countFormatDecimals(pattern) {
+        const section = String(pattern || '').split(';')[0].replace(/"[^"]*"/g, '');
+        const match = section.match(/\.([0#]+)/);
+        return match ? match[1].length : 0;
+    }
+
+    // Обратное преобразование: формат сайта -> шаблон Google
+    buildNumberFormat(format) {
+        const type = format && format.type ? format.type : 'general';
+        const decimals = Math.max(0, Math.min(10, parseInt(format && format.decimals, 10) || 0));
+        const zeros = decimals > 0 ? '.' + '0'.repeat(decimals) : '';
+        const integerPart = format && format.thousands ? '#,##0' : '0';
+        switch (type) {
+            case 'number': return integerPart + zeros;
+            case 'currency': return integerPart + zeros + ' "₽"';
+            case 'percent': return '0' + zeros + '%';
+            case 'date': return 'DD.MM.YYYY';
+            case 'time': return 'HH:MM';
+            case 'datetime': return 'DD.MM.YYYY HH:MM';
+            case 'text': return '@';
+            default: return '0.############';
+        }
+    }
+
+    // Форматирование значения для отображения в ячейке
+    formatCellValue(value, format) {
+        if (value === null || value === undefined) return '';
+        if (!format || !format.type || format.type === 'general') return value;
+
+        const text = String(value);
+        if (text === '') return '';
+        if (/^#(REF|VALUE|DIV\/0|NUM|NAME|N\/A|ERROR)/.test(text)) return text;
+        if (format.type === 'text') return text;
+
+        const decimals = Math.max(0, Math.min(10, parseInt(format.decimals, 10) || 0));
+
+        if (format.type === 'date' || format.type === 'time' || format.type === 'datetime') {
+            const date = this.parseCellDate(value);
+            if (!date) return text;
+            return this.formatDateValue(date, format.type);
+        }
+
+        const number = this.toNumberValue(value);
+        if (number === null) {
+            // Текст в числовом формате Google показывает без изменений
+            return text;
+        }
+
+        const options = {
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals,
+            useGrouping: format.thousands ? true : false
+        };
+
+        switch (format.type) {
+            case 'currency':
+                return number.toLocaleString('ru-RU', options) + ' ₽';
+            case 'percent': {
+                const percentValue = parseFloat((number * 100).toFixed(Math.min(decimals + 2, 12)));
+                return percentValue.toLocaleString('ru-RU', options) + '%';
+            }
+            case 'number':
+            default:
+                return number.toLocaleString('ru-RU', options);
+        }
+    }
+
+    // Число из значения ячейки или null, если это не число
+    toNumberValue(value) {
+        if (typeof value === 'number') {
+            return isFinite(value) ? value : null;
+        }
+        if (typeof value === 'boolean') {
+            return value ? 1 : 0;
+        }
+        if (value === null || value === undefined) return null;
+        const text = String(value).trim();
+        if (text === '') return null;
+        let normalized = text.replace(/\s/g, '').replace(/\u00A0/g, '');
+        if (normalized.indexOf(',') !== -1 && normalized.indexOf('.') === -1) {
+            normalized = normalized.replace(',', '.');
+        }
+        if (/^[-+]?\d+(\.\d+)?%$/.test(normalized)) {
+            return parseFloat(normalized) / 100;
+        }
+        if (!/^[-+]?(\d+(\.\d*)?|\.\d+)$/.test(normalized)) {
+            return null;
+        }
+        const number = parseFloat(normalized);
+        return isNaN(number) ? null : number;
+    }
+
+    // Дата из значения ячейки (ISO-строка Google, ДД.ММ.ГГГГ или серийный номер)
+    parseCellDate(value) {
+        if (value instanceof Date) {
+            return isNaN(value.getTime()) ? null : value;
+        }
+        if (typeof value === 'number' && isFinite(value)) {
+            const serialDate = new Date(Date.UTC(1899, 11, 30) + Math.round(value * 86400000));
+            return isNaN(serialDate.getTime()) ? null : serialDate;
+        }
+        const text = String(value === null || value === undefined ? '' : value).trim();
+        if (!text) return null;
+
+        let match = /^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(text);
+        if (match) {
+            const date = new Date(
+                Number(match[3]), Number(match[2]) - 1, Number(match[1]),
+                Number(match[4] || 0), Number(match[5] || 0), Number(match[6] || 0)
+            );
+            return isNaN(date.getTime()) ? null : date;
+        }
+
+        match = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?/.exec(text);
+        if (match) {
+            const date = new Date(
+                Number(match[1]), Number(match[2]) - 1, Number(match[3]),
+                Number(match[4] || 0), Number(match[5] || 0), Number(match[6] || 0)
+            );
+            return isNaN(date.getTime()) ? null : date;
+        }
+
+        const parsed = new Date(text);
+        return isNaN(parsed.getTime()) ? null : parsed;
+    }
+
+    formatDateValue(date, type) {
+        const pad = (num) => String(num).padStart(2, '0');
+        const datePart = pad(date.getDate()) + '.' + pad(date.getMonth() + 1) + '.' + date.getFullYear();
+        const timePart = pad(date.getHours()) + ':' + pad(date.getMinutes());
+        if (type === 'date') return datePart;
+        if (type === 'time') return timePart;
+        return datePart + ' ' + timePart;
+    }
+
+    // Приводит диапазон(ы) к массиву прямоугольников
+    toRectList(rects) {
+        if (!rects) return [];
+        if (Array.isArray(rects)) return rects.filter(Boolean);
+        return [rects];
+    }
+
+    // Границы прямоугольника (1-based); принимает и {startRow...}, и {minRow...}
+    getRectBounds(rect) {
+        const startRow = rect.minRow !== undefined ? rect.minRow : rect.startRow;
+        const endRow = rect.maxRow !== undefined ? rect.maxRow : rect.endRow;
+        const startCol = rect.minCol !== undefined ? rect.minCol : rect.startCol;
+        const endCol = rect.maxCol !== undefined ? rect.maxCol : rect.endCol;
+        return {
+            startRow: Math.min(startRow, endRow),
+            endRow: Math.max(startRow, endRow),
+            startCol: Math.min(startCol, endCol),
+            endCol: Math.max(startCol, endCol)
+        };
+    }
+
+    // Применение формата к диапазону(ам): локально + попытка сохранить в Google
+    async setSelectionFormat(range, format) {
+        const rects = this.toRectList(range);
+        if (rects.length === 0) return 'local';
+
+        const sheet = this.currentSheet;
+        const type = format && format.type ? format.type : 'general';
+
+        // "Авто": убираем локальный формат, показываем формат Google
+        if (type === 'general') {
+            this.clearSelectionFormat(rects);
+            return 'general';
+        }
+
+        const cleanFormat = {
+            type: type,
+            decimals: Math.max(0, Math.min(10, parseInt(format && format.decimals, 10) || 0)),
+            thousands: !!(format && format.thousands)
+        };
+
+        if (!this.cellFormats[sheet]) this.cellFormats[sheet] = {};
+        rects.forEach(rect => {
+            const bounds = this.getRectBounds(rect);
+            for (let r = bounds.startRow; r <= bounds.endRow; r++) {
+                for (let c = bounds.startCol; c <= bounds.endCol; c++) {
+                    this.cellFormats[sheet][r + '_' + c] = Object.assign({}, cleanFormat);
+                }
+            }
+        });
+        this.persistCellFormats();
+        this.renderTable();
+
+        // Сохраняем в Google (если Apps Script поддерживает action "setFormat")
+        if (!this.apiUrl) return 'local';
+
+        const numberFormat = this.buildNumberFormat(cleanFormat);
+        let allSaved = true;
+
+        for (const rect of rects) {
+            const bounds = this.getRectBounds(rect);
+            try {
+                const response = await fetch(this.apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain' },
+                    body: JSON.stringify({
+                        action: 'setFormat',
+                        sheet: sheet.replace('sheet', ''),
+                        row: bounds.startRow,
+                        col: bounds.startCol,
+                        endRow: bounds.endRow,
+                        endCol: bounds.endCol,
+                        numberFormat: numberFormat
+                    })
+                });
+                const text = await response.text();
+                let result = null;
+                try { result = JSON.parse(text); } catch (e) { result = null; }
+                if (!result || result.success !== true) {
+                    throw new Error(result && result.error ? result.error : 'Apps Script не поддерживает setFormat');
+                }
+                if (!this.remoteFormats[sheet]) this.remoteFormats[sheet] = {};
+                for (let r = bounds.startRow; r <= bounds.endRow; r++) {
+                    for (let c = bounds.startCol; c <= bounds.endCol; c++) {
+                        this.remoteFormats[sheet][r + '_' + c] = numberFormat;
+                    }
+                }
+            } catch (error) {
+                allSaved = false;
+                console.warn('⚠️ Формат сохранён только локально:', error.message);
+            }
+        }
+
+        return allSaved ? 'google' : 'local';
+    }
+
+    // Сброс локального формата диапазона(ов) (снова формат Google)
+    clearSelectionFormat(range) {
+        const rects = this.toRectList(range);
+        if (rects.length === 0) return;
+
+        const sheet = this.currentSheet;
+        const formats = this.cellFormats[sheet];
+
+        if (formats) {
+            rects.forEach(rect => {
+                const bounds = this.getRectBounds(rect);
+                for (let r = bounds.startRow; r <= bounds.endRow; r++) {
+                    for (let c = bounds.startCol; c <= bounds.endCol; c++) {
+                        delete formats[r + '_' + c];
+                    }
+                }
+            });
+        }
+        this.persistCellFormats();
+        this.renderTable();
+    }
+
+    persistCellFormats() {
+        localStorage.setItem('gt_cell_formats', JSON.stringify(this.cellFormats));
+    }
+
+    // ============================================================
+    // ЦВЕТА ЯЧЕЕК (заливка + цвет текста)
+    // GET отдаёт sparse-карты backgrounds/fontColors, POST setColor
+    // ============================================================
+
+    // Карта цветов из ответа GET: объект "3_7"/"A1" -> цвет ИЛИ 2D-массив
+    parseColorsPayload(backgrounds, fontColors) {
+        const map = {};
+
+        const applyPayload = (payload, field, fallback) => {
+            if (!payload) return;
+
+            if (Array.isArray(payload)) {
+                for (let r = 0; r < payload.length; r++) {
+                    const row = payload[r];
+                    if (!Array.isArray(row)) continue;
+                    for (let c = 0; c < row.length; c++) {
+                        const color = this.normalizeCellColor(row[c]);
+                        if (!color || color === fallback) continue;
+                        const key = (r + 1) + '_' + (c + 1);
+                        if (!map[key]) map[key] = {};
+                        map[key][field] = color;
+                    }
+                }
+                return;
+            }
+
+            if (typeof payload === 'object') {
+                Object.keys(payload).forEach(key => {
+                    const color = this.normalizeCellColor(payload[key]);
+                    if (!color || color === fallback) return;
+                    const normalized = this.parseFormatKey(key);
+                    if (!normalized) return;
+                    if (!map[normalized]) map[normalized] = {};
+                    map[normalized][field] = color;
+                });
+            }
+        };
+
+        applyPayload(backgrounds, 'background', '#ffffff');
+        applyPayload(fontColors, 'fontColor', '#000000');
+        return map;
+    }
+
+    // Нормализация цвета к виду "#rrggbb"
+    normalizeCellColor(value) {
+        if (!value || typeof value !== 'string') return '';
+        const text = value.trim().toLowerCase();
+        if (/^#[0-9a-f]{3}$/.test(text)) {
+            return '#' + text.charAt(1) + text.charAt(1) +
+                   text.charAt(2) + text.charAt(2) +
+                   text.charAt(3) + text.charAt(3);
+        }
+        if (/^#[0-9a-f]{6}$/.test(text)) return text;
+        if (/^#[0-9a-f]{8}$/.test(text)) return text.substring(0, 7);
+        return '';
+    }
+
+    // Цвет ячейки: Google -> локальный (локальный приоритетнее до синхронизации)
+    getCellColor(row, col) {
+        return this.getCellColorInfo(row, col).color;
+    }
+
+    getCellColorInfo(row, col) {
+        const sheet = this.currentSheet;
+        const key = row + '_' + col;
+        const remote = (this.remoteColors[sheet] && this.remoteColors[sheet][key]) || null;
+        const local = (this.cellColors[sheet] && this.cellColors[sheet][key]) || null;
+        const color = Object.assign({}, remote || {}, local || {});
+        return {
+            color: color,
+            background: color.background || '',
+            fontColor: color.fontColor || '',
+            source: local ? 'local' : (remote ? 'google' : 'default')
+        };
+    }
+
+    // Инлайн-стиль для ячейки по её цветам
+    buildCellColorStyle(color) {
+        const parts = [];
+        if (color && color.background) parts.push('background-color:' + color.background);
+        if (color && color.fontColor) parts.push('color:' + color.fontColor);
+        return parts.length > 0 ? ' ' + parts.join('; ') + ';' : '';
+    }
+
+    // Применение цветов к диапазону(ам): локально + POST setColor
+    async setSelectionColor(range, colors) {
+        const rects = this.toRectList(range);
+        if (rects.length === 0) return 'local';
+
+        const sheet = this.currentSheet;
+        const background = this.normalizeCellColor(colors && colors.background);
+        const fontColor = this.normalizeCellColor(colors && colors.fontColor);
+
+        if (!background && !fontColor) return 'local';
+
+        if (!this.cellColors[sheet]) this.cellColors[sheet] = {};
+        rects.forEach(rect => {
+            const bounds = this.getRectBounds(rect);
+            for (let r = bounds.startRow; r <= bounds.endRow; r++) {
+                for (let c = bounds.startCol; c <= bounds.endCol; c++) {
+                    const key = r + '_' + c;
+                    const current = this.cellColors[sheet][key] || {};
+                    this.cellColors[sheet][key] = {
+                        background: background || current.background,
+                        fontColor: fontColor || current.fontColor
+                    };
+                }
+            }
+        });
+        this.renderTable();
+
+        if (!this.apiUrl) return 'local';
+
+        let allSaved = true;
+
+        for (const rect of rects) {
+            const bounds = this.getRectBounds(rect);
+            try {
+                const response = await fetch(this.apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain' },
+                    body: JSON.stringify({
+                        action: 'setColor',
+                        sheet: sheet.replace('sheet', ''),
+                        row: bounds.startRow,
+                        col: bounds.startCol,
+                        endRow: bounds.endRow,
+                        endCol: bounds.endCol,
+                        background: background || undefined,
+                        fontColor: fontColor || undefined
+                    })
+                });
+                const text = await response.text();
+                let result = null;
+                try { result = JSON.parse(text); } catch (e) { result = null; }
+                if (!result || result.success !== true) {
+                    throw new Error(result && result.error ? result.error : 'Apps Script не поддерживает setColor');
+                }
+
+                if (!this.remoteColors[sheet]) this.remoteColors[sheet] = {};
+                for (let r = bounds.startRow; r <= bounds.endRow; r++) {
+                    for (let c = bounds.startCol; c <= bounds.endCol; c++) {
+                        const key = r + '_' + c;
+                        const current = this.remoteColors[sheet][key] || {};
+                        this.remoteColors[sheet][key] = {
+                            background: background || current.background,
+                            fontColor: fontColor || current.fontColor
+                        };
+                    }
+                }
+            } catch (error) {
+                allSaved = false;
+                console.warn('⚠️ Цвет сохранён только локально:', error.message);
+            }
+        }
+
+        return allSaved ? 'google' : 'local';
+    }
+
+    // Сброс цветов диапазона(ов) (к цвету по умолчанию)
+    async clearSelectionColor(range) {
+        const rects = this.toRectList(range);
+        if (rects.length === 0) return 'local';
+
+        const sheet = this.currentSheet;
+        const dropKey = (key) => {
+            if (this.cellColors[sheet]) delete this.cellColors[sheet][key];
+            if (this.remoteColors[sheet]) delete this.remoteColors[sheet][key];
+        };
+
+        rects.forEach(rect => {
+            const bounds = this.getRectBounds(rect);
+            for (let r = bounds.startRow; r <= bounds.endRow; r++) {
+                for (let c = bounds.startCol; c <= bounds.endCol; c++) {
+                    dropKey(r + '_' + c);
+                }
+            }
+        });
+        this.renderTable();
+
+        if (!this.apiUrl) return 'local';
+
+        let allSaved = true;
+
+        for (const rect of rects) {
+            const bounds = this.getRectBounds(rect);
+            try {
+                const response = await fetch(this.apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain' },
+                    body: JSON.stringify({
+                        action: 'setColor',
+                        sheet: sheet.replace('sheet', ''),
+                        row: bounds.startRow,
+                        col: bounds.startCol,
+                        endRow: bounds.endRow,
+                        endCol: bounds.endCol,
+                        background: 'none',
+                        fontColor: 'none'
+                    })
+                });
+                const text = await response.text();
+                let result = null;
+                try { result = JSON.parse(text); } catch (e) { result = null; }
+                if (!result || result.success !== true) {
+                    throw new Error(result && result.error ? result.error : 'Apps Script не поддерживает setColor');
+                }
+
+                if (!this.remoteColors[sheet]) this.remoteColors[sheet] = {};
+                for (let r = bounds.startRow; r <= bounds.endRow; r++) {
+                    for (let c = bounds.startCol; c <= bounds.endCol; c++) {
+                        delete this.remoteColors[sheet][r + '_' + c];
+                    }
+                }
+            } catch (error) {
+                allSaved = false;
+                console.warn('⚠️ Сброс цвета не сохранён в Google:', error.message);
+            }
+        }
+
+        return allSaved ? 'google' : 'local';
     }
 
     // ============================================================
@@ -466,11 +1190,17 @@ class TableCore {
                     col: col,
                     formula: value
                 };
-                await fetch(this.apiUrl, {
+                const response = await fetch(this.apiUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/plain' },
                     body: JSON.stringify(jsonData)
                 });
+                const text = await response.text();
+                let result = null;
+                try { result = JSON.parse(text); } catch (e) { result = null; }
+                if (result && result.success === false) {
+                    throw new Error(result.error || 'Неизвестная ошибка');
+                }
             } else {
                 const jsonData = {
                     action: 'updateCell',
