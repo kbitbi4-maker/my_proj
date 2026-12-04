@@ -80,6 +80,21 @@ class TableUI {
         // ============================================================
         document.getElementById('syncBtn').addEventListener('click', () => this.core.syncData());
 
+        // Повторить загрузку после ошибки (кнопка в панели ошибки)
+        const retryLoadBtn = document.getElementById('retryLoadBtn');
+        if (retryLoadBtn) {
+            retryLoadBtn.addEventListener('click', () => this.core.loadData());
+        }
+
+        // Мобильная сеть: связь вернулась или вкладка снова активна — догружаем данные,
+        // если прошлая загрузка не удалась (частая причина «пустой таблицы» на телефоне)
+        window.addEventListener('online', () => {
+            if (this.core.needsReload()) this.core.loadData();
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && this.core.needsReload()) this.core.loadData();
+        });
+
         // ============================================================
         // НАВИГАЦИЯ (ДЕСКТОП)
         // ============================================================
@@ -300,16 +315,38 @@ class TableUI {
         // НАСТРОЙКИ
         // ============================================================
         document.getElementById('saveSettingsBtn').addEventListener('click', () => {
-            const url = document.getElementById('apiUrl').value.trim();
-            if (url) {
-                this.core.apiUrl = url;
-                localStorage.setItem('gt_api_url', url);
-                alert('✅ Настройки сохранены!');
-                this.core.loadData();
-            } else {
+            const input = document.getElementById('apiUrl');
+            const url = this.normalizeApiUrl(input.value);
+            if (!url) {
                 alert('❌ Введите корректный URL');
+                return;
             }
+
+            // Адрес веб-приложения Apps Script заканчивается на /exec (или /dev)
+            const looksLikeWebApp = /\/exec(\?|$)|\/dev(\?|$)/i.test(url);
+            if (!looksLikeWebApp &&
+                !confirm('Адрес не похож на веб-приложение Apps Script (обычно заканчивается на /exec).\nСохранить всё равно?')) {
+                return;
+            }
+
+            input.value = url;
+            this.core.apiUrl = url;
+            localStorage.setItem('gt_api_url', url);
+            this.core.showToast('✅ Адрес сохранён, загружаю данные…');
+            this.core.loadData();
         });
+
+        // «Сбросить адрес» — вернуть текущий деплой, если в телефоне остался старый
+        const resetApiBtn = document.getElementById('resetApiUrlBtn');
+        if (resetApiBtn) {
+            resetApiBtn.addEventListener('click', () => {
+                this.core.apiUrl = GT_DEFAULT_API_URL;
+                localStorage.setItem('gt_api_url', GT_DEFAULT_API_URL);
+                document.getElementById('apiUrl').value = GT_DEFAULT_API_URL;
+                this.core.showToast('✅ Адрес сброшен на текущий деплой');
+                this.core.loadData();
+            });
+        }
 
         if (this.core.apiUrl) {
             document.getElementById('apiUrl').value = this.core.apiUrl;
@@ -451,6 +488,15 @@ class TableUI {
     // ============================================================
     // ПЕРЕКЛЮЧЕНИЕ СТРАНИЦ
     // ============================================================
+    // Приведение адреса API к рабочему виду (пробелы, забытый https:// и /exec)
+    normalizeApiUrl(value) {
+        let url = String(value || '').replace(/\s+/g, '');
+        if (!url) return '';
+        if (/^script\.google\.com\//i.test(url)) url = 'https://' + url;
+        if (/^https?:\/\/script\.google\.com\/macros\/s\/[^/?#]+$/i.test(url)) url += '/exec';
+        return url;
+    }
+
     switchPage(page) {
         document.querySelectorAll('.main-nav li').forEach(el => el.classList.remove('active'));
         document.querySelectorAll('.nav-btn').forEach(el => el.classList.remove('active'));

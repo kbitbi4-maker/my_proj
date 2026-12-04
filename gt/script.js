@@ -19,10 +19,19 @@ const ui = new TableUI(core, selection, clipboard);
 // ЗАГРУЗКА ДАННЫХ (с проверкой на наличие URL и инициализацию)
 function initializeApp() {
     if (core.apiUrl) {
+        // Сначала мгновенно показываем последние удачные данные из кэша
+        // (на мобильной сети Google может отвечать 10–60 с), затем обновляем их.
+        let restored = false;
+        try {
+            restored = core.restoreCachedData();
+        } catch (e) {
+            console.warn('⚠️ Кэш данных не восстановлен:', e.message);
+        }
+
         // Небольшая задержка для гарантии, что все обработчики привязаны
         setTimeout(() => {
             core.loadData();
-        }, 50);
+        }, restored ? 0 : 50);
     } else {
         const loading = document.getElementById('loadingIndicator');
         if (loading) {

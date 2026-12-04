@@ -3,6 +3,14 @@
 // Данные, API, рендеринг, управление размерами, формулы
 // ============================================================
 
+// ---- НАСТРОЙКИ ЗАГРУЗКИ (мобильная сеть) ----
+// Apps Script отвечает редиректом на script.googleusercontent.com; на мобильной
+// сети этот прыжок иногда отваливается — поэтому несколько попыток с паузой.
+const GT_LOAD_ATTEMPTS = 4;                     // всего попыток
+const GT_LOAD_TIMEOUT_MS = 45000;               // таймаут одной попытки, мс
+const GT_LOAD_RETRY_DELAYS = [800, 2000, 4000]; // паузы перед повторами, мс
+const GT_CACHE_KEY = 'gt_cache_v1';             // последние удачные данные
+
 class TableCore {
     constructor() {
         this.apiUrl = localStorage.getItem('gt_api_url') || GT_DEFAULT_API_URL;
@@ -19,6 +27,14 @@ class TableCore {
             sheet4: { rows: [] }
         };
         this.currentSheet = 'sheet1';
+
+        // ---- СОСТОЯНИЕ ЗАГРУЗКИ (повторы, кэш, защита от параллельных запросов) ----
+        this.loadPromise = null;      // текущая загрузка: повторные нажатия не плодят запросы
+        this.loadAttempt = 0;         // номер текущей попытки
+        this.lastLoadOk = null;       // null — ещё не грузили, true/false — результат
+        this.lastLoadInfo = null;     // {ms, attempts, bytes, at|error}
+        this.lastPayloadBytes = 0;    // размер последнего ответа, КБ
+        this.cachedAt = 0;            // когда сохранён кэш данных
         
         this.columnWidths = JSON.parse(localStorage.getItem('gt_column_widths') || '{}');
         this.rowHeights = JSON.parse(localStorage.getItem('gt_row_heights') || '{}');
@@ -58,147 +74,242 @@ class TableCore {
 
     // ============================================================
     // ЗАГРУЗКА ДАННЫХ (С ПАРСИНГОМ ЗНАЧЕНИЙ И ФОРМУЛ)
+    // Мобильная сеть: Apps Script отвечает редиректом на
+    // script.googleusercontent.com, и этот «прыжок» на телефоне часто
+    // отваливается по таймауту. Поэтому: таймаут на попытку, повторы
+    // с паузой, прогресс в секундах и кэш последних удачных данных.
     // ============================================================
     async loadData() {
         if (!this.apiUrl) {
             alert('❌ Сначала настройте API URL в разделе "Настройки"');
-            return;
+            return false;
         }
 
+        // Одна загрузка за раз: повторные нажатия «Синхр.» не плодят запросы к Google
+        if (this.loadPromise) return this.loadPromise;
+
+        this.loadPromise = this.performLoad().finally(() => {
+            this.loadPromise = null;
+        });
+        return this.loadPromise;
+    }
+
+    // Одна загрузка: попытки, прогресс, кэш, отчёт об ошибке
+    async performLoad() {
         const loading = document.getElementById('loadingIndicator');
-        if (loading) {
-            loading.style.display = 'flex';
-            loading.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Загрузка данных...';
-        }
+        const errorBox = document.getElementById('loadErrorBox');
+        const startedAt = Date.now();
+
+        if (errorBox) errorBox.hidden = true;
+        if (loading) loading.style.display = 'flex';
+        this.loadAttempt = 0;
+
+        // Тикающий прогресс: «Загрузка… 12 с» — иначе на телефоне кажется, что зависло
+        const ticker = setInterval(() => {
+            if (this.loadAttempt <= 1) this.showLoadProgress(loading, this.loadAttempt, startedAt);
+        }, 500);
 
         try {
-            const response = await fetch(this.apiUrl);
-            if (!response.ok) throw new Error(`HTTP ошибка: ${response.status}`);
+            const result = await this.requestPayload(loading, startedAt);
 
-            const text = await response.text();
-            let result;
-            try { result = JSON.parse(text); } 
-            catch (e) { throw new Error(`Невалидный JSON: ${text.substring(0, 100)}...`); }
+            this.applyPayload(result);
+            this.afterLoad();
+            this.cacheLastPayload(result);
 
-            console.log('📊 Структура ответа:', Object.keys(result));
+            const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+            this.lastLoadOk = true;
+            this.lastLoadInfo = {
+                ms: Date.now() - startedAt,
+                attempts: this.loadAttempt,
+                bytes: this.lastPayloadBytes,
+                at: Date.now()
+            };
 
-            const sheetKeys = ["1", "2", "3", "4"];
-            let loaded = false;
-
-            for (const key of sheetKeys) {
-                const data = result[key];
-                if (!data) continue;
-                
-                const sheetName = 'sheet' + key;
-                this.remoteFormats[sheetName] = {};
-                this.remoteColors[sheetName] = {};
-                
-                // ---- ВАРИАНТ 1: { values: [...], formulas: [...] } ----
-                if (data.values && Array.isArray(data.values)) {
-                    this.data[sheetName] = { rows: data.values };
-                    
-                    // Сохраняем формулы
-                    this.formulas[sheetName] = { rows: [] };
-                    if (data.formulas && Array.isArray(data.formulas)) {
-                        for (let r = 0; r < data.formulas.length; r++) {
-                            this.formulas[sheetName].rows[r] = [];
-                            for (let c = 0; c < data.formulas[r].length; c++) {
-                                this.formulas[sheetName].rows[r][c] = data.formulas[r][c] || '';
-                            }
-                        }
-                    }
-                    // Форматы из Google (если Apps Script возвращает formats/numberFormats)
-                    this.remoteFormats[sheetName] = this.parseFormatsPayload(data.formats || data.numberFormats);
-                    // Цвета из Google
-                    this.remoteColors[sheetName] = this.parseColorsPayload(data.backgrounds, data.fontColors);
-                    loaded = true;
-                    console.log(`✅ Лист ${key} загружен: ${data.values.length} строк, ${data.formulas ? data.formulas.length : 0} формул`);
-                    continue;
-                }
-                
-                // ---- ВАРИАНТ 2: просто массив (старый формат) ----
-                if (Array.isArray(data)) {
-                    this.data[sheetName] = { rows: data };
-                    this.formulas[sheetName] = { rows: [] };
-                    loaded = true;
-                    console.log(`✅ Лист ${key} загружен (только значения): ${data.length} строк`);
-                    continue;
-                }
-            }
-
-            // ---- ВАРИАНТ 3: пакет склада {stock, logs, balance, diff} ----
-            // Текущий Apps Script (вместе с WRB API) отдаёт именно такой пакет:
-            // stock → лист 1, logs → лист 2, balance → лист 3, diff → лист 4.
-            if (!loaded) {
-                const packageMap = { '1': 'stock', '2': 'logs', '3': 'balance', '4': 'diff' };
-                for (const key of ['1', '2', '3', '4']) {
-                    const packed = result[packageMap[key]];
-                    if (!packed) continue;
-                    const rows = Array.isArray(packed) ? packed : (packed.values || null);
-                    if (!rows) continue;
-                    const sheetName = 'sheet' + key;
-                    this.data[sheetName] = { rows: rows };
-                    this.formulas[sheetName] = { rows: [] };
-                    this.remoteFormats[sheetName] = {};
-                    this.remoteColors[sheetName] = {};
-                    loaded = true;
-                    console.log(`✅ Лист ${key} загружен из пакета (${packageMap[key]}): ${rows.length} строк`);
-                }
-            }
-
-            if (!loaded) {
-                // Проверяем старый формат sheet1, sheet2, ...
-                for (const key of ['sheet1', 'sheet2', 'sheet3', 'sheet4']) {
-                    const data = result[key];
-                    if (data && Array.isArray(data)) {
-                        this.data[key] = { rows: data };
-                        this.formulas[key] = { rows: [] };
-                        this.remoteFormats[key] = {};
-                        loaded = true;
-                        console.log(`✅ ${key} загружен (старый формат): ${data.length} строк`);
-                    }
-                }
-            }
-
-            if (!loaded) {
-                throw new Error('Не удалось распарсить данные. Получены ключи: ' + Object.keys(result).join(', '));
-            }
-
-            // Возвращаем текст формул в данные, чтобы значения считались на лету
-            this.cellColors = {};
-            ['sheet1', 'sheet2', 'sheet3', 'sheet4'].forEach(key => this.mergeFormulasIntoData(key));
-
-            if (this.engine) {
-                this.engine.setData(this.data);
-            }
-            if (this.sync) {
-                this.sync.clearStatuses();
-            }
-
-            this.renderTable();
-            this.updateStats();
-            this.updateOverview();
             if (loading) loading.style.display = 'none';
-
-            if (this.data[this.currentSheet].rows.length > 0) {
-                if (window.tableSelection && typeof window.tableSelection.selectCell === 'function') {
-                    window.tableSelection.selectCell(1, 1);
-                }
-            }
+            this.showToast(`✅ Данные загружены: ${this.countRows()} строк за ${seconds} с`);
             return true;
 
         } catch (error) {
+            this.lastLoadOk = false;
+            this.lastLoadInfo = {
+                ms: Date.now() - startedAt,
+                attempts: this.loadAttempt,
+                error: String(error && error.message ? error.message : error)
+            };
+
+            const details = `${Math.round((Date.now() - startedAt) / 1000)} с · `
+                + `попыток: ${this.loadAttempt} из ${GT_LOAD_ATTEMPTS}`
+                + (this.lastPayloadBytes ? ` · ответ: ${this.lastPayloadBytes} КБ` : '')
+                + ` · ${String(this.apiUrl).substring(0, 64)}…`;
+
             console.error('❌ Ошибка загрузки:', error);
-            if (loading) {
-                loading.innerHTML = `
-                    <i class="fas fa-exclamation-triangle" style="color: #f44336;"></i>
-                    <span>❌ Ошибка: ${error.message}</span>
-                    <br><small style="color:#666;font-size:12px;">Проверьте консоль (F12) для деталей</small>
-                `;
-                loading.style.display = 'flex';
-            }
+            this.showLoadError(loading, this.humanizeError(error), details);
             return false;
+
+        } finally {
+            clearInterval(ticker);
         }
+    }
+
+    // Запрос с повторами: одна неудача ещё не приговор (мобильная сеть, блокировки)
+    async requestPayload(loading, startedAt) {
+        let lastError = null;
+
+        for (let attempt = 1; attempt <= GT_LOAD_ATTEMPTS; attempt++) {
+            this.loadAttempt = attempt;
+
+            if (attempt > 1) {
+                const delay = GT_LOAD_RETRY_DELAYS[Math.min(attempt - 2, GT_LOAD_RETRY_DELAYS.length - 1)];
+                this.showLoadProgress(loading, attempt, startedAt, lastError);
+                await this.sleep(delay);
+            } else {
+                this.showLoadProgress(loading, attempt, startedAt);
+            }
+
+            try {
+                const text = await this.requestText(this.buildRequestUrl(attempt), GT_LOAD_TIMEOUT_MS);
+                return this.parsePayloadText(text);
+            } catch (error) {
+                lastError = error;
+                console.warn(`⚠️ Попытка ${attempt}/${GT_LOAD_ATTEMPTS}: ${error.message}`);
+            }
+        }
+
+        throw lastError || new Error('Не удалось загрузить данные');
+    }
+
+    // Адрес запроса: первая попытка — ровно как раньше (контракт с Apps Script),
+    // чётные повторы — с меткой времени, чтобы браузер не отдал закэшированный редирект
+    buildRequestUrl(attempt) {
+        const url = String(this.apiUrl || '').trim();
+        if (attempt % 2 === 1) return url;
+        const separator = url.indexOf('?') === -1 ? '?' : '&';
+        return url + separator + '_gt=' + Date.now();
+    }
+
+    // fetch + чтение тела под ОДНИМ таймаутом (иначе тело может «висеть» минутами)
+    async requestText(url, timeoutMs) {
+        const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+        try {
+            const options = {
+                method: 'GET',
+                cache: 'no-store',
+                redirect: 'follow',
+                credentials: 'omit'
+            };
+            if (controller) options.signal = controller.signal;
+
+            const response = await fetch(url, options);
+            if (!response.ok) {
+                const httpError = new Error(`HTTP ${response.status} ${response.statusText || ''}`.trim());
+                httpError.status = response.status;
+                throw httpError;
+            }
+
+            const text = await response.text();
+            this.lastPayloadBytes = Math.round(text.length / 1024);
+
+            if (!text || !text.trim()) throw new Error('Google вернул пустой ответ');
+            if (text.trim().charAt(0) === '<') {
+                throw new Error('Google вернул HTML-страницу вместо данных');
+            }
+            return text;
+
+        } catch (error) {
+            if (error && error.name === 'AbortError') {
+                const timeoutError = new Error(`Google не ответил за ${Math.round(timeoutMs / 1000)} с`);
+                timeoutError.timeout = true;
+                throw timeoutError;
+            }
+            throw error;
+
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
+    // JSON-разбор ответа + отказ бэкенда (result.error)
+    parsePayloadText(text) {
+        let result;
+        try {
+            result = JSON.parse(text);
+        } catch (e) {
+            throw new Error(`Невалидный JSON: ${text.substring(0, 100)}...`);
+        }
+        if (result && result.error && result.success !== true) {
+            throw new Error('Ответ Google: ' + result.error);
+        }
+        return result;
+    }
+
+    sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    // Прогресс загрузки: секунды и номер попытки, чтобы не казалось, что «зависло»
+    showLoadProgress(loading, attempt, startedAt, lastError) {
+        if (!loading) return;
+        const seconds = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+        const current = Math.min(Math.max(attempt || 1, 1), GT_LOAD_ATTEMPTS);
+        let retry = '';
+        if (current > 1 && lastError) {
+            const reason = this.escapeHtml(this.humanizeError(lastError));
+            retry = `<br><small style="color:#b26a00;">повтор ${current}/${GT_LOAD_ATTEMPTS}: ${reason}</small>`;
+        }
+        loading.style.display = 'flex';
+        loading.innerHTML = `<i class="fas fa-spinner fa-spin"></i>
+            <span>Загрузка данных… ${seconds} с (попытка ${current}/${GT_LOAD_ATTEMPTS})${retry}</span>`;
+    }
+
+    // Ошибка загрузки: панель с причиной и кнопкой «Повторить»
+    showLoadError(loading, message, details) {
+        if (loading) loading.style.display = 'none';
+
+        const box = document.getElementById('loadErrorBox');
+        const text = document.getElementById('loadErrorText');
+        const detailsEl = document.getElementById('loadErrorDetails');
+        if (box && text) {
+            text.textContent = message;
+            if (detailsEl) detailsEl.textContent = details || '';
+            box.hidden = false;
+            return;
+        }
+
+        // Резервный вариант, если разметки с панелью нет
+        if (loading) {
+            loading.innerHTML = `
+                <i class="fas fa-exclamation-triangle" style="color: #f44336;"></i>
+                <span>❌ Ошибка: ${this.escapeHtml(message)}</span>
+                <br><small style="color:#666;font-size:12px;">${this.escapeHtml(details || '')}</small>
+            `;
+            loading.style.display = 'flex';
+        }
+    }
+
+    // Понятная причина вместо «Failed to fetch»
+    humanizeError(error) {
+        if (!error) return 'неизвестная ошибка';
+        const text = String(error.message || error);
+        if (error.timeout) return text;
+        if (/Failed to fetch|NetworkError|Load failed|Network request failed|ERR_/i.test(text)) {
+            return 'нет связи с Google — сеть или блокировка';
+        }
+        if (/HTTP 404/.test(text)) return 'адрес деплоя не найден (404) — нажмите «Сбросить адрес»';
+        if (/HTTP 40[13]/.test(text)) return 'нет доступа к деплою (в Apps Script: «Кто имеет доступ: все»)';
+        if (/HTML-страницу/.test(text)) return 'Google вернул страницу входа вместо данных';
+        if (/HTTP 5\d\d/.test(text)) return 'ошибка на стороне Google — повторите позже';
+        if (/Невалидный JSON/.test(text)) return 'ответ Google не JSON — проверьте адрес деплоя';
+        return text;
+    }
+
+    escapeHtml(value) {
+        return String(value === null || value === undefined ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
     }
 
     // ============================================================
@@ -248,25 +359,194 @@ class TableCore {
         return false;
     }
 
+    // Разбор ответа API в this.data/this.formulas (все исторические форматы)
+    applyPayload(result) {
+        console.log('📊 Структура ответа:', Object.keys(result));
+
+        const sheetKeys = ["1", "2", "3", "4"];
+        let loaded = false;
+
+        for (const key of sheetKeys) {
+            const data = result[key];
+            if (!data) continue;
+
+            const sheetName = 'sheet' + key;
+            this.remoteFormats[sheetName] = {};
+            this.remoteColors[sheetName] = {};
+
+            // ---- ВАРИАНТ 1: { values: [...], formulas: [...] } ----
+            if (data.values && Array.isArray(data.values)) {
+                this.data[sheetName] = { rows: data.values };
+
+                // Сохраняем формулы
+                this.formulas[sheetName] = { rows: [] };
+                if (data.formulas && Array.isArray(data.formulas)) {
+                    for (let r = 0; r < data.formulas.length; r++) {
+                        this.formulas[sheetName].rows[r] = [];
+                        for (let c = 0; c < data.formulas[r].length; c++) {
+                            this.formulas[sheetName].rows[r][c] = data.formulas[r][c] || '';
+                        }
+                    }
+                }
+                // Форматы из Google (если Apps Script возвращает formats/numberFormats)
+                this.remoteFormats[sheetName] = this.parseFormatsPayload(data.formats || data.numberFormats);
+                // Цвета из Google
+                this.remoteColors[sheetName] = this.parseColorsPayload(data.backgrounds, data.fontColors);
+                loaded = true;
+                console.log(`✅ Лист ${key} загружен: ${data.values.length} строк, ${data.formulas ? data.formulas.length : 0} формул`);
+                continue;
+            }
+
+            // ---- ВАРИАНТ 2: просто массив (старый формат) ----
+            if (Array.isArray(data)) {
+                this.data[sheetName] = { rows: data };
+                this.formulas[sheetName] = { rows: [] };
+                loaded = true;
+                console.log(`✅ Лист ${key} загружен (только значения): ${data.length} строк`);
+                continue;
+            }
+        }
+
+        // ---- ВАРИАНТ 3: пакет склада {stock, logs, balance, diff} ----
+        // Текущий Apps Script (вместе с WRB API) отдаёт именно такой пакет:
+        // stock → лист 1, logs → лист 2, balance → лист 3, diff → лист 4.
+        if (!loaded) {
+            const packageMap = { '1': 'stock', '2': 'logs', '3': 'balance', '4': 'diff' };
+            for (const key of ['1', '2', '3', '4']) {
+                const packed = result[packageMap[key]];
+                if (!packed) continue;
+                const rows = Array.isArray(packed) ? packed : (packed.values || null);
+                if (!rows) continue;
+                const sheetName = 'sheet' + key;
+                this.data[sheetName] = { rows: rows };
+                this.formulas[sheetName] = { rows: [] };
+                this.remoteFormats[sheetName] = {};
+                this.remoteColors[sheetName] = {};
+                loaded = true;
+                console.log(`✅ Лист ${key} загружен из пакета (${packageMap[key]}): ${rows.length} строк`);
+            }
+        }
+
+        if (!loaded) {
+            // Проверяем старый формат sheet1, sheet2, ...
+            for (const key of ['sheet1', 'sheet2', 'sheet3', 'sheet4']) {
+                const data = result[key];
+                if (data && Array.isArray(data)) {
+                    this.data[key] = { rows: data };
+                    this.formulas[key] = { rows: [] };
+                    this.remoteFormats[key] = {};
+                    loaded = true;
+                    console.log(`✅ ${key} загружен (старый формат): ${data.length} строк`);
+                }
+            }
+        }
+
+        if (!loaded) {
+            throw new Error('Не удалось распарсить данные. Получены ключи: ' + Object.keys(result).join(', '));
+        }
+        return true;
+    }
+
+    // Постобработка после применения данных: формулы, отрисовка, статистика
+    afterLoad() {
+        // Возвращаем текст формул в данные, чтобы значения считались на лету
+        this.cellColors = {};
+        ['sheet1', 'sheet2', 'sheet3', 'sheet4'].forEach(key => this.mergeFormulasIntoData(key));
+
+        if (this.engine) {
+            this.engine.setData(this.data);
+        }
+        if (this.sync) {
+            this.sync.clearStatuses();
+        }
+
+        this.renderTable();
+        this.updateStats();
+        this.updateOverview();
+
+        if (this.data[this.currentSheet].rows.length > 0) {
+            if (window.tableSelection && typeof window.tableSelection.selectCell === 'function') {
+                window.tableSelection.selectCell(1, 1);
+            }
+        }
+    }
+
+    // Сколько всего строк во всех листах (для тоста и отчёта)
+    countRows() {
+        let total = 0;
+        ['sheet1', 'sheet2', 'sheet3', 'sheet4'].forEach(key => {
+            total += (this.data[key] && this.data[key].rows ? this.data[key].rows.length : 0);
+        });
+        return total;
+    }
+
+    // ============================================================
+    // КЭШ ПОСЛЕДНИХ УДАЧНЫХ ДАННЫХ
+    // На телефоне приложение открывается сразу с данными, даже если
+    // Google сейчас недоступен; свежие данные догружаются следом.
+    // ============================================================
+    cacheLastPayload(result) {
+        this.cachedAt = Date.now();
+        try {
+            localStorage.setItem(GT_CACHE_KEY, JSON.stringify({ ts: this.cachedAt, payload: result }));
+        } catch (e) {
+            console.warn('⚠️ Кэш данных не сохранён:', e.message);
+        }
+    }
+
+    restoreCachedData() {
+        let cached = null;
+        try {
+            cached = JSON.parse(localStorage.getItem(GT_CACHE_KEY) || 'null');
+        } catch (e) {
+            cached = null;
+        }
+        if (!cached || !cached.payload) return false;
+
+        try {
+            this.applyPayload(cached.payload);
+        } catch (e) {
+            console.warn('⚠️ Кэш данных не подошёл:', e.message);
+            return false;
+        }
+
+        this.afterLoad();
+        this.cachedAt = cached.ts || 0;
+
+        const lastSync = document.getElementById('lastSync');
+        if (lastSync && this.cachedAt) {
+            lastSync.textContent = `Данные из кэша от ${new Date(this.cachedAt).toLocaleString()}`;
+        }
+        return true;
+    }
+
+    // Нужна ли автозагрузка (после возврата сети/активации вкладки)
+    needsReload() {
+        return this.lastLoadOk === false && !this.loadPromise;
+    }
+
     // ============================================================
     // СИНХРОНИЗАЦИЯ
     // ============================================================
     async syncData() {
         const btn = document.getElementById('syncBtn');
-        const icon = btn.querySelector('i');
-        const status = btn.querySelector('.sync-status');
-        
-        icon.classList.add('fa-spin');
-        status.textContent = 'Синхр...';
-        btn.disabled = true;
+        const icon = btn ? btn.querySelector('i') : null;
+        const status = btn ? btn.querySelector('.sync-status') : null;
 
-        await this.loadData();
+        if (btn) btn.disabled = true;
+        if (icon) icon.classList.add('fa-spin');
+        if (status) status.textContent = 'Синхр...';
 
-        icon.classList.remove('fa-spin');
-        status.textContent = 'Синхр.';
-        btn.disabled = false;
-        btn.style.background = 'rgba(76, 175, 80, 0.4)';
-        setTimeout(() => { btn.style.background = ''; }, 1000);
+        const ok = await this.loadData();
+
+        if (icon) icon.classList.remove('fa-spin');
+        if (status) status.textContent = 'Синхр.';
+        if (btn) {
+            btn.disabled = false;
+            btn.style.background = ok ? 'rgba(76, 175, 80, 0.4)' : 'rgba(244, 67, 54, 0.5)';
+            setTimeout(() => { btn.style.background = ''; }, ok ? 1000 : 2500);
+        }
+        return ok;
     }
 
     // ============================================================

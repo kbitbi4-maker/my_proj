@@ -305,3 +305,12 @@ body{background:#ffffff;height:100vh;overflow:hidden;display:flex;flex-direction
 @keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 @keyframes fadeOut{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(10px)}}
 .data-cell::selection{background:#c6d9f0}
+
+/* ---- ПАНЕЛЬ ОШИБКИ ЗАГРУЗКИ (мобильная сеть: нет связи с Google) ---- */
+.load-error{display:flex;align-items:center;gap:10px;padding:10px 14px;margin:8px 12px;border:1px solid #f4c7c3;background:#fdecea;border-radius:8px;font-size:13px;color:#8a1c1c}
+.load-error[hidden]{display:none}
+.load-error>i{font-size:18px;flex:0 0 auto}
+.load-error-text{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}
+.load-error-text strong{font-weight:600}
+.load-error-text small{color:#7a2a2a;opacity:.85;word-break:break-word}
+.load-error .btn-apply{flex:0 0 auto;white-space:nowrap}
