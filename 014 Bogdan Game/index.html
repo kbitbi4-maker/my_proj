@@ -64,7 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '1.9.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '2.3.1';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   const GRAVITY = 1900, MOVE_SPEED = 190;   // MOVE_SPEED — БАЗОВАЯ скорость бега (перк «Лёгкий бег» даёт % от неё)
   const BITE_DUR = 0.16;
@@ -355,6 +355,20 @@
   ];
   const MUSH_PAL = { W: '#f6f2e6', R: '#d9434f', S: '#e6d3a8', K: '#2a1a12' };
 
+  // Тропический шершень (джунгли): колючий летун, жало S торчит справа
+  const HORNET_ROWS = [
+    '..WW....WW..',
+    '.WWWW..WWWW.',
+    '..BBBBBBBB..',
+    'KBBKBBBBBB..',
+    'BBBKBBBBBKSS',
+    '..BBBBBBBB..',
+    '...BBBBBB...',
+    '....K..K....',
+    '...K....K...'
+  ];
+  const HORNET_PAL = { B: '#e8b23a', K: '#2a1a08', W: '#fff2b0', S: '#fffbe0' };
+
   // Босс 1 — Жаба-Владыка
   const TOAD_ROWS = [
     '...Y..YY..Y...........',
@@ -424,6 +438,21 @@
     '....YY..YY......'
   ];
   const VULTURE_PAL = { B: '#2e2636', Y: '#e8c24a', R: '#ff6a3a' };
+  // Костяная гиена: поджарая, с гривой M и клыком W — быстрый выпад, но топчется
+  const HYENA_ROWS = [
+    '..M...M.......',
+    '.BBBBBBB......',
+    'KBBKBBBBBBB...',
+    '.WBBBBBBBBBB..',
+    '..BBBBBBBBBB..',
+    '..MBBBBBBBB...',
+    '..BBBBBBBBB...',
+    '..BBB..BBBB...',
+    '..B.B..B..B...',
+    '..B.B..B..B...',
+    '..K.K..K..K...'
+  ];
+  const HYENA_PAL = { B: '#c8b48a', M: '#8a6a3a', K: '#2a2418', W: '#fff6d8' };
 
   // Босс 2 — Костяной Титан
   const TITAN_ROWS = [
@@ -493,6 +522,22 @@
     '...K....K...'
   ];
   const WASP_PAL = { W: '#cfeaff', B: '#6a8fe0', K: '#16243d', S: '#eaf6ff' };   // S — жало
+  // Ледяной пингвин: клюв-выпад Y, белое брюхо — топтать можно
+  const PENGUIN_ROWS = [
+    '...BBBBBB...',
+    '..BBBBBBBB..',
+    '..BBKBBKBB..',
+    '.YBBBBBBBB..',
+    '..BBWWWWBB..',
+    '..BWWWWWWB..',
+    '..BWWWWWWB..',
+    '..BWWWWWWB..',
+    '..BBWWWWBB..',
+    '...BBBBBB...',
+    '...Y....Y...',
+    '..YY....YY..'
+  ];
+  const PENGUIN_PAL = { B: '#2c4a6e', W: '#eaf8ff', Y: '#ffb347', K: '#12283c' };
 
   // Босс 3 — Ледяной Дракон
   const WYRM_ROWS = [
@@ -544,6 +589,18 @@
     '..B......B....'
   ];
   const MAGMA_BAT_PAL = { W: '#ff8a3a', B: '#8a2a4a', K: '#2a0a18' };
+  // Огненный саламандр: стрелок лавы — плюётся углями (proj 'ember')
+  const SALAMANDER_ROWS = [
+    '.....D..D...',
+    '..BBBBBBBB.B',
+    '.BKEBBBBBB.B',
+    '.BBBBBBBBB..',
+    '.BBDDBBBBB..',
+    '..BDB..BDB..',
+    '..BDB..BDB..',
+    '..K.K..K.K..'
+  ];
+  const SALAMANDER_PAL = { B: '#ff7a2a', D: '#a8321a', K: '#3a1208', E: '#ffe14a' };
   const IFRIT_ROWS = [
     '...Y.....Y.....Y........',
     '..YYYY..YYY...YYYY......',
@@ -593,6 +650,19 @@
     'C..C.C..C..C'
   ];
   const DUNE_CRAB_PAL = { C: '#c98a3a', K: '#3a2410' };
+  // Барханный ястреб: летун пустыни, не колючий (можно топтать)
+  const DUNE_HAWK_ROWS = [
+    '.W..........W.',
+    '.WW........WW.',
+    '.WWW..WW..WWW.',
+    '..WWWBBBBWWW..',
+    '...BBKBBKBB...',
+    'Y..BBBBBBBB...',
+    '....BBBBBB....',
+    '.....BBBB.....',
+    '....Y....Y....'
+  ];
+  const DUNE_HAWK_PAL = { B: '#d9a04a', W: '#8a5a24', Y: '#ffe14a', K: '#2a1a08' };
   const COLOSSUS_ROWS = [
     '.....SSSSSSSSSS.........',
     '...SSSSSSSSSSSSSS.......',
@@ -643,6 +713,20 @@
     '...DDD..DDD...'
   ];
   const TREANT_PAL = { L: '#3d8a3a', D: '#6b4a2a', K: '#2a1a10' };
+  // Лесной светляк: летун со светящимся брюшком G, не колючий
+  const FIREFLY_ROWS = [
+    '..K......K..',
+    '.W........W.',
+    'WWW......WWW',
+    '.BBBBBBBBB..',
+    '.BKBBBBBB...',
+    '..BBBBBBGG..',
+    '..BBBBBGGG..',
+    '...GGGGGG...',
+    '....GGGG....',
+    '...K....K...'
+  ];
+  const FIREFLY_PAL = { B: '#2f4a2a', G: '#a8e08a', W: '#e2ffcc', K: '#14240f' };
   const ELDER_ROWS = [
     '..LLL..LLLLLL..LLL......',
     '.LLLLLLLLLLLLLLLLLL.....',
@@ -693,6 +777,22 @@
     '...YY..YY.....'
   ];
   const EAGLE_PAL = { W: '#5a5a72', K: '#1a1a24', Y: '#e8b23a', S: '#c9c9e0' };
+  // Горный камнемёт: стрелок камнями (proj 'rock')
+  const ROCKLING_ROWS = [
+    '...RRRRRR...',
+    '..RRRRRRRR..',
+    '..RKKRRKKR..',
+    '..RRRRRRRR..',
+    '..RDKKKKDR..',
+    '..RRRRRRRR..',
+    '.DRRRRRRRRD.',
+    '.RRRRRRRRRR.',
+    '.RRRRRRRRRR.',
+    '.RR.RRRR.RR.',
+    '.RR.RRRR.RR.',
+    '..D.D..D.D..'
+  ];
+  const ROCKLING_PAL = { R: '#9aa8b8', D: '#5b6678', K: '#222a36' };
   const ROCKBOSS_ROWS = [
     '.....RRRRRR...........',
     '....RRRRRRRR..........',
@@ -751,6 +851,19 @@
     '..A......A..'
   ];
   const ACID_SLUG_PAL = { A: '#9ee03a', K: '#1a2a08', L: '#d9ff7a' };
+  // Кислотный жук: рывковик-таран с рогом (поэтому чуть шире — 13 колонок)
+  const ACID_BEETLE_ROWS = [
+    '.KK..........',
+    '.KSSSSSSSS...',
+    '.SSKSSSSSSS..',
+    'SSSSSSSSSSSS.',
+    '.SSLLSSLLSS..',
+    '.SSSSSSSSSS..',
+    '..K.K...K.K..',
+    '..K.K...K.K..',
+    '...K.....K...'
+  ];
+  const ACID_BEETLE_PAL = { S: '#5fae2a', L: '#d9ff7a', K: '#1a2a08' };
   const TOXIC_FLY_ROWS = [
     'S.S.SSSSSS.S',
     '.WWWWWWWWWW.',
@@ -812,6 +925,20 @@
     '..G..GG..G..'
   ];
   const GHOST_PAL = { G: '#9fd4ff', K: '#16284a' };
+  // Лунный валун: катится тараном, глаза светятся E — топтать можно
+  const MOON_BOULDER_ROWS = [
+    '...RRRRRR...',
+    '..RRRRRRRR..',
+    '.RRKRRRRKRR.',
+    '.RRRRRRRRRR.',
+    'RRERRRRRERRR',
+    'RRRRRRRRRRRR',
+    '.RRKRRRRKRR.',
+    '.RRRRRRRRRR.',
+    '..DRRRRRRD..',
+    '...DDDDDD...'
+  ];
+  const MOON_BOULDER_PAL = { R: '#9a9fb8', D: '#6a6f8a', K: '#2a2e46', E: '#7dfbff' };
   // Лунный жнец: в левой руке лунный жезл (навершие-полумесяц), за спиной (справа)
   // развевается красный плащ, лицо в капюшоне — нахмуренные брови, узкие глаза, клыкастая пасть.
   const REAPER_ROWS = [
@@ -853,6 +980,22 @@
     '..SS..SS....'
   ];
   const ANDROID_PAL = { S: '#9fb4c8', K: '#ff4a3a' };
+  // Робот-погрузчик: манипулятор Y слева бьёт выпадом, гусеницы D — топтать можно
+  const LOADER_BOT_ROWS = [
+    '..SSSSSS....',
+    '..SKSSKS....',
+    '..SSSSSS....',
+    '...SSSS.....',
+    'YY.SSSSSS...',
+    'Y.SSSSSSSS..',
+    'Y.SDDDDDDS..',
+    '..SSSSSSSS..',
+    '..SSSSSSSS..',
+    '.DDDDDDDDDD.',
+    '.DKDKDKDKDK.',
+    '.DDDDDDDDDD.'
+  ];
+  const LOADER_BOT_PAL = { S: '#9fb4c8', K: '#ff4a3a', Y: '#ffd24a', D: '#3a4a60' };
   const DRONE_ROWS = [
     '.SSSSSSSSSSSS.',
     'SSKKSSSSSSKKSS',
@@ -1067,36 +1210,46 @@
     slime: buildSprite(SLIME_ROWS, SLIME_PAL),
     hedgehog: buildSprite(HEDGEHOG_ROWS, HEDGEHOG_PAL),
     mushroom: buildSprite(MUSH_ROWS, MUSH_PAL),
+    hornet: buildSprite(HORNET_ROWS, HORNET_PAL),
     toad: buildSprite(TOAD_ROWS, TOAD_PAL, BOSS_SCALE),
     scorpion: buildSprite(SCORPION_ROWS, SCORPION_PAL),
     skeleton: buildSprite(SKELETON_ROWS, SKELETON_PAL),
     vulture: buildSprite(VULTURE_ROWS, VULTURE_PAL),
+    hyena: buildSprite(HYENA_ROWS, HYENA_PAL),
     titan: buildSprite(TITAN_ROWS, TITAN_PAL, BOSS_SCALE),
     wolf: buildSprite(WOLF_ROWS, WOLF_PAL),
     golem: buildSprite(GOLEM_ROWS, GOLEM_PAL),
     wasp: buildSprite(WASP_ROWS, WASP_PAL),
+    penguin: buildSprite(PENGUIN_ROWS, PENGUIN_PAL),
     wyrm: buildSprite(WYRM_ROWS, WYRM_PAL, BOSS_SCALE),
     // новые биомы
     lavaImp: buildSprite(LAVA_IMP_ROWS, LAVA_IMP_PAL),
     magmaBat: buildSprite(MAGMA_BAT_ROWS, MAGMA_BAT_PAL),
+    salamander: buildSprite(SALAMANDER_ROWS, SALAMANDER_PAL),
     ifrit: buildSprite(IFRIT_ROWS, IFRIT_PAL, BOSS_SCALE),
     sandWorm: buildSprite(SAND_WORM_ROWS, SAND_WORM_PAL),
     duneCrab: buildSprite(DUNE_CRAB_ROWS, DUNE_CRAB_PAL),
+    duneHawk: buildSprite(DUNE_HAWK_ROWS, DUNE_HAWK_PAL),
     colossus: buildSprite(COLOSSUS_ROWS, COLOSSUS_PAL, BOSS_SCALE),
     fspider: buildSprite(FSPIDER_ROWS, FSPIDER_PAL),
     treant: buildSprite(TREANT_ROWS, TREANT_PAL),
+    firefly: buildSprite(FIREFLY_ROWS, FIREFLY_PAL),
     elder: buildSprite(ELDER_ROWS, ELDER_PAL, BOSS_SCALE),
     troll: buildSprite(TROLL_ROWS, TROLL_PAL),
     eagle: buildSprite(EAGLE_ROWS, EAGLE_PAL),
+    rockling: buildSprite(ROCKLING_ROWS, ROCKLING_PAL),
     skyrage: buildSprite(SKYRAGE_ROWS, SKYRAGE_PAL, BOSS_SCALE),
     acidSlug: buildSprite(ACID_SLUG_ROWS, ACID_SLUG_PAL),
     toxicFly: buildSprite(TOXIC_FLY_ROWS, TOXIC_FLY_PAL),
+    acidBeetle: buildSprite(ACID_BEETLE_ROWS, ACID_BEETLE_PAL),
     hydra: buildSprite(HYDRA_ROWS, HYDRA_PAL, BOSS_SCALE),
     moonAlien: buildSprite(MOON_ALIEN_ROWS, MOON_ALIEN_PAL),
     ghost: buildSprite(GHOST_ROWS, GHOST_PAL),
+    moonBoulder: buildSprite(MOON_BOULDER_ROWS, MOON_BOULDER_PAL),
     reaper: buildSprite(REAPER_ROWS, REAPER_PAL, BOSS_SCALE),
     android: buildSprite(ANDROID_ROWS, ANDROID_PAL),
     drone: buildSprite(DRONE_ROWS, DRONE_PAL),
+    loaderBot: buildSprite(LOADER_BOT_ROWS, LOADER_BOT_PAL),
     shipai: buildSprite(SHIPAI_ROWS, SHIPAI_PAL, BOSS_SCALE),
     bone: buildSprite(BONE_ROWS, { W: '#efeadb' }),
     shard: buildSprite(SHARD_ROWS, { C: '#a8e0ff', L: '#eaf8ff' }),
@@ -1108,6 +1261,7 @@
     laser: buildSprite(LASER_ROWS, { R: '#ff4a6a', L: '#7dfbff' }),
     bolt: buildSprite(BOLT_ROWS, { C: '#7dfbff', W: '#ffffff' }),          // бластер дрона (корабль)
     moonBolt: buildSprite(BOLT_ROWS, { C: '#c8a8ff', W: '#ffffff' }),     // бластер пришельца (луна)
+    rock: buildSprite(SHARD_ROWS, { C: '#8a98ab', L: '#d6e0ec' }),          // камень горного камнемёта
     iconTeeth: buildSprite(ICON_TEETH, { W: '#f3f6ff' }),
     iconSpeed: buildSprite(ICON_SPEED, { Y: '#ffd84a' }),
     iconArmor: buildSprite(ICON_ARMOR, { S: '#7fa8d8', W: '#eaf3ff' }),
@@ -1580,43 +1734,43 @@
   // terrain — палитра рельефа (ярусов и обрывов) биома (kind: grass/sand/rock/ice/lava/moon/ship);
   // hazard.pad — чем засыпаны широкие озёра: 'lily' кувшинки, 'floe' льдины, 'stone' камни над лавой.
   const WORLDS = [
-    { name: 'Изумрудные джунгли', pool: ['slime', 'slime', 'hedgehog', 'mushroom', 'mushroom'],
+    { name: 'Изумрудные джунгли', pool: ['slime', 'slime', 'hedgehog', 'mushroom', 'mushroom', 'hornet'],
       boss: 'toad', weather: 'pollen', bg: bgJungle, ground: groundJungle, weatherColor: '#f2f7a8', music: 'jungle',
       terrain: { kind: 'grass', top: '#55b65c', top2: '#6bcc70', edge: '#3c9148', body: '#6b4a2a', body2: '#52381e', dark: '#3a2814' },
       hazard: { name: 'БОЛОТО', kind: 'liquid', pad: 'lily', deep: '#0f2a18', body: '#2f8a4c', surf: '#7ed1a0', bubb: '#c8f5d0', edge: '#2a1c12', pebbles: true } },
-    { name: 'Костяная пустошь', pool: ['scorpion', 'skeleton', 'vulture', 'scorpion', 'skeleton'],
+    { name: 'Костяная пустошь', pool: ['scorpion', 'skeleton', 'vulture', 'scorpion', 'skeleton', 'hyena'],
       boss: 'titan', weather: 'dust', bg: bgDesert, ground: groundDesert, weatherColor: '#ffd9a0', music: 'desert',
       terrain: { kind: 'sand', top: '#e6b877', top2: '#f7dca8', edge: '#d9a860', body: '#7a5228', body2: '#9a6a3a', dark: '#5a3a1c' },
       hazard: { name: 'ЗЫБУЧИЕ ПЕСКИ', kind: 'sand', deep: '#7a4f1e', body: '#c08a44', surf: '#f2d08a', bubb: '#ffe8b8', edge: '#a8743a' } },
-    { name: 'Ледяные пики', pool: ['wolf', 'golem', 'wasp', 'wolf', 'golem'],
+    { name: 'Ледяные пики', pool: ['wolf', 'golem', 'wasp', 'wolf', 'golem', 'penguin'],
       boss: 'wyrm', weather: 'snow', bg: bgIce, ground: groundIce, weatherColor: '#ffffff', music: 'ice',
       terrain: { kind: 'ice', top: '#e6f4ff', top2: '#ffffff', edge: '#bfe8ff', body: '#8fb6dc', body2: '#6d93bb', dark: '#4a6f9c' },
       hazard: { name: 'ЛЕДЯНАЯ ПОЛЫНЬЯ', kind: 'liquid', pad: 'floe', deep: '#08182e', body: '#2c5a8c', surf: '#bfe8ff', bubb: '#eaf8ff', edge: '#cfe6ff' } },
-    { name: 'Лавовое жерло', pool: ['lavaImp', 'lavaImp', 'magmaBat', 'lavaImp'],
+    { name: 'Лавовое жерло', pool: ['lavaImp', 'lavaImp', 'magmaBat', 'lavaImp', 'salamander'],
       boss: 'ifrit', weather: 'embers', bg: bgVolcano, ground: groundVolcano, weatherColor: '#ffb347', music: 'volcano',
       terrain: { kind: 'lava', top: '#5a3030', top2: '#7a4038', edge: '#ff6a2a', body: '#2e1a1a', body2: '#241414', dark: '#160c0c' },
       hazard: { name: 'ЛАВОВАЯ ЛУЖА', kind: 'liquid', pad: 'stone', deep: '#1a0806', body: '#ff5a1a', surf: '#ffd24a', bubb: '#fff0a0', edge: '#4a2c22' } },
-    { name: 'Барханы', pool: ['sandWorm', 'scorpion', 'sandWorm'],
+    { name: 'Барханы', pool: ['sandWorm', 'scorpion', 'sandWorm', 'duneHawk'],
       boss: 'colossus', weather: 'sand', bg: bgBarhan, ground: groundBarhan, weatherColor: '#ffe0a0', music: 'barhan',
       terrain: { kind: 'sand', top: '#f2c878', top2: '#ffe4a8', edge: '#f0c070', body: '#966a2e', body2: '#b8843c', dark: '#6e4c20' },
       hazard: { name: 'ЗЫБУЧИЕ ПЕСКИ', kind: 'sand', deep: '#805420', body: '#cc964c', surf: '#f6d896', bubb: '#fff0c0', edge: '#b07c3a' } },
-    { name: 'Гиблый лес', pool: ['fspider', 'treant', 'fspider', 'treant'],
+    { name: 'Гиблый лес', pool: ['fspider', 'treant', 'fspider', 'treant', 'firefly'],
       boss: 'elder', weather: 'leaves', bg: bgForest, ground: groundForest, weatherColor: '#a8e08a', music: 'forest',
       terrain: { kind: 'grass', top: '#4a7a34', top2: '#5f9442', edge: '#35592a', body: '#4a3a24', body2: '#35291a', dark: '#241b10' },
       hazard: { name: 'ЛЕСНОЕ ОЗЕРО', kind: 'liquid', pad: 'lily', deep: '#0e2418', body: '#1e5a4a', surf: '#63c0a0', bubb: '#b6f0e0', edge: '#2a3a22', pebbles: true } },
-    { name: 'Каменные кряжи', pool: ['troll', 'eagle', 'troll'],
+    { name: 'Каменные кряжи', pool: ['troll', 'eagle', 'troll', 'rockling'],
       boss: 'skyrage', weather: 'rocks', bg: bgMountain, ground: groundMountain, weatherColor: '#dbe8f4', music: 'mountain',
       terrain: { kind: 'rock', top: '#8a98ab', top2: '#b6c4d4', edge: '#a8b6c8', body: '#5b6678', body2: '#48536a', dark: '#333c4e' },
       hazard: { name: 'ГОРНАЯ ПРОПАСТЬ', kind: 'chasm', bgc: '#a9c1d8', deep: '#5b7496', edge: '#7a8698' } },
-    { name: 'Кислотные топи', pool: ['acidSlug', 'toxicFly', 'acidSlug', 'toxicFly'],
+    { name: 'Кислотные топи', pool: ['acidSlug', 'toxicFly', 'acidSlug', 'toxicFly', 'acidBeetle'],
       boss: 'hydra', weather: 'acid', bg: bgAcid, ground: groundAcid, weatherColor: '#c8ff6a', music: 'acid',
       terrain: { kind: 'grass', top: '#7a9a34', top2: '#9abd4a', edge: '#55692a', body: '#3c4a1c', body2: '#2c3814', dark: '#1c240c' },
       hazard: { name: 'КИСЛОТНОЕ ОЗЕРО', kind: 'liquid', pad: 'lily', deep: '#14200a', body: '#7ac42a', surf: '#d9ff7a', bubb: '#f2ffb0', edge: '#37481a' } },
-    { name: 'Лунные пустоши', pool: ['moonAlien', 'ghost', 'moonAlien'],
+    { name: 'Лунные пустоши', pool: ['moonAlien', 'ghost', 'moonAlien', 'moonBoulder'],
       boss: 'reaper', weather: 'stars', bg: bgMoon, ground: groundMoon, weatherColor: '#e8f0ff', music: 'moon',
       terrain: { kind: 'moon', top: '#9a9fb8', top2: '#b6bbd0', edge: '#7e83a0', body: '#6a6f8a', body2: '#565b74', dark: '#3a3e56' },
       hazard: { name: 'ЛУННЫЙ КРАТЕР', kind: 'chasm', bgc: '#1e2340', deep: '#0d1124', edge: '#8a90a8', stars: true } },
-    { name: 'Космический корабль', pool: ['android', 'drone', 'moonAlien', 'android', 'drone'],
+    { name: 'Космический корабль', pool: ['android', 'drone', 'moonAlien', 'android', 'drone', 'loaderBot'],
       boss: 'shipai', weather: 'stars', bg: bgShip, ground: groundShip, weatherColor: '#7dfbff', music: 'ship',
       terrain: { kind: 'ship', top: '#6a80a4', top2: '#8fa8cc', edge: '#7dfbff', body: '#33486a', body2: '#243450', dark: '#141d30' },
       hazard: { name: 'ПРОБОИНА В КОРПУСЕ', kind: 'chasm', bgc: '#243450', deep: '#141d30', edge: '#6a80a4', stars: true } }
@@ -1648,9 +1802,10 @@
   // Бесконечная процедурная генерация: миры идут случайно (иногда два одинаковых подряд),
   // HP/урон/темп монстров и боссов растут от уровня к уровню, игрок растёт вместе с ними.
   const LEVELS = [];
-  function makeLevel(i, prevWi) {
+  function makeLevel(i, prevWi, forceWi) {
     let wi;
-    if (i === 0) wi = 0;                                     // старт — джунгли
+    if (forceWi != null) wi = forceWi;                       // биом задан хостом (клиент сетевой игры)
+    else if (i === 0) wi = 0;                                // старт — джунгли
     else do { wi = rndInt(0, WORLDS.length - 1); } while (wi === prevWi && Math.random() < 0.6);
     const w = WORLDS[wi];
     return {
@@ -1704,6 +1859,8 @@
     mushroom: { name: 'Гриб-кусун',     spr: SPR.mushroom, hp: 20, dmg: 7,  speed: 68,  heal: 5,  ai: 'hop',    color: '#d9434f',
                 shoot: { range: 320, tele: 0.45, cd: 2.8, speed: 190, proj: 'spore' },
                 desc: 'Плюётся спорами — их можно отбить укусом.' },
+    hornet:   { name: 'Тропический шершень', spr: SPR.hornet, hp: 18, dmg: 10, speed: 150, heal: 6, ai: 'fly', color: '#e8c24a', spiky: true,
+                desc: 'Колючий, пикирует с воздуха — уклоняйся или бей на подлёте.' },
     scorpion: { name: 'Скорпион',       spr: SPR.scorpion, hp: 20, dmg: 7,  speed: 158, heal: 6,  ai: 'ground', color: '#b8462a', spiky: true,
                 charge: { range: 190, tele: 0.5, dur: 0.36, speed: 300, cd: 2.4 },
                 desc: 'Колючий, делает рывок после замаха «!».' },
@@ -1712,6 +1869,8 @@
                 desc: 'Мечет кости — их можно отбить укусом.' },
     vulture:  { name: 'Гриф-падальщик', spr: SPR.vulture,  hp: 16, dmg: 9,  speed: 128, heal: 6,  ai: 'fly',    color: '#e8c24a',
                 desc: 'Пикирует с воздуха вниз или по диагонали.' },
+    hyena:    { name: 'Костяная гиена', spr: SPR.hyena, hp: 24, dmg: 10, speed: 156, heal: 6, ai: 'ground', color: '#c8b48a',
+                desc: 'Быстрая: кусает выпадом, но её можно топтать.' },
     wolf:     { name: 'Ледяной волк',   spr: SPR.wolf,     hp: 26, dmg: 9,  speed: 168, heal: 6,  ai: 'ground', color: '#5f9bd6',
                 charge: { range: 210, tele: 0.4, dur: 0.32, speed: 340, cd: 2.0 },
                 desc: 'Быстрый рывок после короткого замаха.' },
@@ -1720,44 +1879,64 @@
                 desc: 'Кидает ледяные осколки — отбиваются укусом.' },
     wasp:     { name: 'Ледяная оса',    spr: SPR.wasp,     hp: 18, dmg: 10, speed: 148, heal: 6,  ai: 'fly',    color: '#6a8fe0', spiky: true,
                 desc: 'Колючая, пикирует с воздуха на дино.' },
+    penguin:  { name: 'Ледяной пингвин', spr: SPR.penguin, hp: 22, dmg: 9, speed: 118, heal: 6, ai: 'ground', color: '#bfe8ff',
+                desc: 'Вышагивает и клюёт выпадом — топтать можно.' },
     // --- новые биомы ---
     lavaImp:  { name: 'Лавовый бесёнок', spr: SPR.lavaImp, hp: 26, dmg: 10, speed: 120, heal: 6, ai: 'ground', color: '#e0522a',
                 charge: { range: 200, tele: 0.42, dur: 0.34, speed: 330, cd: 2.1 },
                 desc: 'Рывок после короткого замаха «!».' },
     magmaBat: { name: 'Огненная летучка', spr: SPR.magmaBat, hp: 18, dmg: 10, speed: 150, heal: 6, ai: 'fly', color: '#ff8a3a',
                 desc: 'Летает и пикирует на дино сверху.' },
+    salamander: { name: 'Огненный саламандр', spr: SPR.salamander, hp: 24, dmg: 10, speed: 86, heal: 7, ai: 'ground', color: '#ff7a2a',
+                shoot: { range: 330, tele: 0.42, cd: 2.6, speed: 210, proj: 'ember' },
+                desc: 'Плюётся углями с расстояния — отбиваются укусом.' },
     sandWorm: { name: 'Барханный червь', spr: SPR.sandWorm, hp: 30, dmg: 10, speed: 74, heal: 7, ai: 'hop', color: '#d9a04a',
                 shoot: { range: 330, tele: 0.42, cd: 2.5, speed: 210, proj: 'sand' },
                 desc: 'Плюётся песком с расстояния — отбивается укусом.' },
     duneCrab: { name: 'Песчаный краб',  spr: SPR.duneCrab, hp: 26, dmg: 9,  speed: 112, heal: 6, ai: 'ground', color: '#c98a3a', spiky: true,
                 charge: { range: 170, tele: 0.5, dur: 0.34, speed: 290, cd: 2.3 },
                 desc: 'Колючий, таранит рывком после замаха.' },
+    duneHawk: { name: 'Барханный ястреб', spr: SPR.duneHawk, hp: 20, dmg: 10, speed: 152, heal: 6, ai: 'fly', color: '#d9a04a',
+                desc: 'Парит и пикирует сверху — не колючий, можно топтать.' },
     fspider:  { name: 'Лесной паук',    spr: SPR.fspider,  hp: 24, dmg: 9,  speed: 150, heal: 6, ai: 'ground', color: '#3d7a4a',
                 charge: { range: 200, tele: 0.38, dur: 0.3, speed: 350, cd: 1.9 },
                 desc: 'Быстрый рывок после короткого замаха.' },
     treant:   { name: 'Древень',        spr: SPR.treant,   hp: 40, dmg: 12, speed: 62,  heal: 8, ai: 'ground', color: '#6b4a2a', spiky: true,
                 desc: 'Колючий великан: медленный, но живучий.' },
+    firefly:  { name: 'Лесной светляк', spr: SPR.firefly, hp: 18, dmg: 9, speed: 138, heal: 6, ai: 'fly', color: '#a8e08a',
+                desc: 'Светится и пикирует с воздуха — не колючий, можно топтать.' },
     troll:    { name: 'Горный тролль',  spr: SPR.troll,    hp: 36, dmg: 12, speed: 96,  heal: 8, ai: 'ground', color: '#8a8a96',
                 charge: { range: 200, tele: 0.55, dur: 0.38, speed: 300, cd: 2.4 },
                 desc: 'Тяжёлый рывок с долгим замахом.' },
     eagle:    { name: 'Горный орёл',    spr: SPR.eagle,    hp: 20, dmg: 10, speed: 146, heal: 6, ai: 'fly', color: '#5a5a72', spiky: true,
                 desc: 'Колючий, пикирует с неба на дино.' },
+    rockling: { name: 'Горный камнемёт', spr: SPR.rockling, hp: 26, dmg: 10, speed: 80, heal: 7, ai: 'ground', color: '#9aa8b8',
+                shoot: { range: 340, tele: 0.45, cd: 2.7, speed: 200, proj: 'rock' },
+                desc: 'Мечет камни с расстояния — отбиваются укусом.' },
     acidSlug: { name: 'Кислотный слизень', spr: SPR.acidSlug, hp: 28, dmg: 9, speed: 72, heal: 7, ai: 'ground', color: '#9ee03a',
                 shoot: { range: 320, tele: 0.45, cd: 2.4, speed: 200, proj: 'acid' },
                 desc: 'Плюётся кислотой — отбивается укусом.' },
     toxicFly: { name: 'Токсичная мушка', spr: SPR.toxicFly, hp: 18, dmg: 11, speed: 152, heal: 6, ai: 'fly', color: '#7ae05a', spiky: true,
                 desc: 'Колючая и быстрая, атакует с воздуха.' },
+    acidBeetle: { name: 'Кислотный жук', spr: SPR.acidBeetle, hp: 26, dmg: 10, speed: 112, heal: 7, ai: 'ground', color: '#9ee03a',
+                charge: { range: 190, tele: 0.46, dur: 0.34, speed: 310, cd: 2.2 },
+                desc: 'Таранный рывок после замаха «!» — уклоняйся или топчи.' },
     moonAlien: { name: 'Лунный пришелец', spr: SPR.moonAlien, hp: 26, dmg: 10, speed: 78, heal: 7, ai: 'hop', color: '#b6a6e8',
                 shoot: { range: 340, tele: 0.4, cd: 2.3, speed: 230, proj: 'moonBolt' },
                 desc: 'Стреляет лазером — укусом НЕ отбить, уклоняйся.' },
     ghost:    { name: 'Селеновый дух',  spr: SPR.ghost,    hp: 20, dmg: 11, speed: 140, heal: 6, ai: 'fly', color: '#9fd4ff',
                 desc: 'Летает и пикирует, не колючий.' },
+    moonBoulder: { name: 'Лунный валун', spr: SPR.moonBoulder, hp: 30, dmg: 10, speed: 96, heal: 7, ai: 'ground', color: '#9a9fb8',
+                charge: { range: 210, tele: 0.5, dur: 0.36, speed: 320, cd: 2.3 },
+                desc: 'Каменный валун-таран: разгоняется после замаха, можно топтать.' },
     android:  { name: 'Андроид-страж',  spr: SPR.android,  hp: 34, dmg: 11, speed: 104, heal: 7, ai: 'ground', color: '#9fb4c8',
                 charge: { range: 210, tele: 0.4, dur: 0.32, speed: 340, cd: 2.0 },
                 desc: 'Крепкий страж: рывок после замаха.' },
     drone:    { name: 'Корабельный дрон', spr: SPR.drone,  hp: 22, dmg: 10, speed: 140, heal: 6, ai: 'fly', color: '#6a7a90',
                 shoot: { range: 320, tele: 0.4, cd: 2.2, speed: 240, proj: 'bolt' },
-                desc: 'Летает и бьёт лазером — укусом НЕ отбить.' }
+                desc: 'Летает и бьёт лазером — укусом НЕ отбить.' },
+    loaderBot: { name: 'Робот-погрузчик', spr: SPR.loaderBot, hp: 30, dmg: 11, speed: 110, heal: 7, ai: 'ground', color: '#9fb4c8',
+                desc: 'Сервисный робот: бьёт манипулятором-выпадом, можно топтать.' }
   };
 
   // У боссов HP x2 и урон x0.5 (бой дольше), а в фазах 2 и 3 — супер-атаки:
@@ -1941,8 +2120,8 @@
   // Пересчёт характеристик игрока от БАЗЫ героя: +30% урона/бит, -18% перезарядки, +10% бега за каждый
   // перк, -15% получаемого урона, +0.9 HP/с реген и +5% урона за уровень — всё считается от базы,
   // поэтому стаки растут линейно и не ломают баланс.
-  function recalcStats() {
-    const p = player, c = p.perkCounts || {}, lv = game.level || 0;
+  function recalcStats(tp) {
+    const p = tp || player, c = p.perkCounts || {}, lv = game.level || 0;
     p.biteDmg = p.baseDmg * (1 + 0.30 * (c.dmg || 0)) * (1 + 0.05 * lv);
     p.biteCdMax = p.baseCd * Math.max(0.25, 1 - 0.18 * (c.speed || 0));
     p.moveSpeed = p.baseMove * (1 + 0.10 * (c.run || 0));
@@ -2060,24 +2239,31 @@
   })();
 
   /* ===================== ИГРОК И СОСТОЯНИЕ ===================== */
-  const player = {
-    x: 160, y: GROUND_Y - DINO_H, vx: 0, vy: 0, knockVx: 0,
-    facing: 1, onGround: true,
-    hp: 100, maxHp: 100,
-    iframes: 0, hurtFlash: 0,
-    char: CHARS[0],                      // выбранный герой (дино/жаба)
-    baseDmg: 10, baseCd: 0.45, baseMove: MOVE_SPEED, baseDps: 10 / 0.45,   // БАЗА героя (от неё — перки и уровни)
-    moveSpeed: MOVE_SPEED,               // скорость бега = база + «Лёгкий бег»
-    biteT: 0, biteCd: 0, biteCdMax: 0.45, biteDmg: 10, biteId: 0,
-    combo: 0, comboT: 0,                 // шаг комбо (1..3) и таймер окна комбо
-    hopAir: false,                       // жаба в воздухе после мелкого прыжочка (из него можно в длинный прыжок)
-    dmgMult: 1, regen: 0,
-    dashT: 0, dashVx: 0, dashCharges: DASH_CHARGES, dashRe: 0,   // дэш: 3 заряда, общий КД
-    stompGrace: 0,                       // короткая неуязвимость после топтания (чтобы касание не било)
-    surf: null, dropT: 0, dropFrom: null, downHeld: false,   // опора под ногами (земля/настил/кувшинка) и «спрыгнуть» (▼)
-    sinkT: 0, sinkH: null,               // погружение в зыбучий песок
-    animT: 0, jumpBuf: 0, perkCounts: {}
-  };
+  // Герой (дино/жаба). Фабрика нужна для второго героя в сетевой игре (net.p2 / зеркало напарника)
+  function newPlayer(ch) {
+    ch = ch || CHARS[0];
+    return {
+      x: 160, y: GROUND_Y - DINO_H, vx: 0, vy: 0, knockVx: 0,
+      facing: 1, onGround: true,
+      hp: 100, maxHp: 100,
+      iframes: 0, hurtFlash: 0,
+      char: ch,                          // выбранный герой (дино/жаба)
+      baseDmg: ch.dmg, baseCd: ch.cd, baseMove: ch.speed, baseDps: ch.dmg / ch.cd,   // БАЗА героя (от неё — перки и уровни)
+      moveSpeed: ch.speed,               // скорость бега = база + «Лёгкий бег»
+      jumpV: -790 * Math.sqrt(ch.jump || 1),   // скорость прыжка героя (у жабы выше на 30%)
+      biteT: 0, biteCd: 0, biteCdMax: ch.cd, biteDmg: ch.dmg, biteId: 0,
+      combo: 0, comboT: 0,               // шаг комбо (1..3) и таймер окна комбо
+      hopAir: false,                     // жаба в воздухе после мелкого прыжочка (из него можно в длинный прыжок)
+      dmgMult: 1, regen: 0,
+      dashT: 0, dashVx: 0, dashCharges: DASH_CHARGES, dashRe: 0,   // дэш: 3 заряда, общий КД
+      stompGrace: 0,                     // короткая неуязвимость после топтания (чтобы касание не било)
+      surf: null, dropT: 0, dropFrom: null, downHeld: false,   // опора под ногами (земля/настил/кувшинка) и «спрыгнуть» (▼)
+      sinkT: 0, sinkH: null,             // погружение в зыбучий песок
+      animT: 0, jumpBuf: 0, perkCounts: {},
+      down: false, downT: 0              // пал в кооперативе — встанет у напарника через RESPAWN_T
+    };
+  }
+  let player = newPlayer(CHARS[0]);
 
   const PLAYER_HB = { ox: 14, oy: 8, w: 34, h: 52 };
 
@@ -2118,15 +2304,19 @@
   function dpsScale() {
     return Math.max(1, (player.biteDmg / player.biteCdMax) / (player.baseDps || PLAYER_BASE_DPS));
   }
-  function killsNeeded() {
+  function killsNeedCalc() {
     return Math.max(KILLS_PER_LEVEL, Math.round(KILLS_PER_LEVEL * dpsScale()));
+  }
+  // В кооперативе порог босса фиксируется на уровне (game.needKills): не зависит от того, кто добил врага
+  function killsNeeded() {
+    return (net.coop && game.needKills) ? game.needKills : killsNeedCalc();
   }
   // Босс в таране (супер-атака 'ram'): урон считает супер-атака, а не обычное касание
   function bossRamming(e) {
     return !!(e.boss && e.state === 'super' && game.superAtk && game.superAtk.kind === 'ram');
   }
 
-  const keys = Object.create(null);
+  let keys = Object.create(null);      // let: хост подменяет объект клавиш на ввод второго героя (netStepP2)
   let perkRects = [], charRects = [];
   const GEAR = { x: W - 46, y: 36, w: 32, h: 32 };   // кнопка паузы/сложности
   let diffRects = [], pauseRects = [];
@@ -2140,26 +2330,44 @@
     btns: []                // хит-зоны кнопок в логических координатах (заполняет touchButtons)
   };
 
+  // ---- Автопилот героя «БОТ» (кнопка в HUD справа под шестерёнкой паузы или клавиша B в бою) ----
+  // В любой момент боя управление героя переходит ИИ (тот же, что у бота-напарника), повторное нажатие — обратно игроку.
+  // В кооперативе бот ведёт героя хоста за напарником, второй игрок продолжает играть; перк и рестарт бот тоже берёт на себя.
+  const BOT_BTN = { x: W - 94, y: 86, w: 80, h: 26 };
+  const autoBot = { on: false, mem: null, inp: { k: 0, j: 0, dash: 0 }, keys: Object.create(null) };
+  function autoBotToggle() {
+    autoBot.on = !autoBot.on;
+    autoBot.mem = autoBot.on ? { dashWait: 0, jumpDir: 0, stuck: 0, lastX: 0, down: false } : null;
+    autoBot.inp.k = 0; autoBot.inp.j = 0; autoBot.inp.dash = 0;
+    if (autoBot.on) { clearTouch(); for (const k in keys) keys[k] = false; }   // отпускаем зажатые клавиши/кнопки
+    if (game.state === 'play') sfx.perk();
+  }
+
   /* ===================== ЛОГИКА ИГРЫ ===================== */
-  function resetPlayer() {
-    const ch = charDef();
-    applyCharMetrics(ch.jump, ch.speed);            // ярусы/разрывы/дэш-зоны под прыжок выбранного героя
-    player.char = ch;
-    player.baseDmg = ch.dmg; player.baseCd = ch.cd; player.baseMove = ch.speed;
-    player.baseDps = ch.dmg / ch.cd;
-    player.moveSpeed = ch.speed;
-    player.x = 160; player.y = GROUND_Y - DINO_H;
-    player.vx = 0; player.vy = 0; player.knockVx = 0;
-    player.facing = 1; player.onGround = true;
-    player.hp = 100; player.maxHp = 100;
-    player.iframes = 0; player.hurtFlash = 0;
-    player.biteT = 0; player.biteCd = 0; player.biteCdMax = ch.cd;
-    player.biteDmg = ch.dmg; player.biteId = 0;
-    player.combo = 0; player.comboT = 0; player.hopAir = false;
-    player.dmgMult = 1; player.regen = 0;
-    player.dashT = 0; player.dashVx = 0; player.dashCharges = DASH_CHARGES; player.dashRe = 0;
-    player.animT = 0; player.jumpBuf = 0; player.perkCounts = {};
-    player.surf = null; player.dropT = 0; player.dropFrom = null; player.downHeld = false; player.sinkT = 0; player.sinkH = null;
+  function resetPlayer(tp) {
+    const p = tp || player;                          // tp — второй герой в сетевой игре
+    const ch = tp && tp.char ? tp.char : charDef();
+    // Метрики мира (ярусы/разрывы/дэш-зоны) — только для основного игрока; в кооперативе
+    // рельеф строится под дино (jumpMul=1), чтобы его прошёл и герой с более высоким прыжком
+    if (!tp) applyCharMetrics(net.coop ? 1 : ch.jump, ch.speed);
+    p.char = ch;
+    p.baseDmg = ch.dmg; p.baseCd = ch.cd; p.baseMove = ch.speed;
+    p.baseDps = ch.dmg / ch.cd;
+    p.moveSpeed = ch.speed;
+    p.jumpV = -790 * Math.sqrt(ch.jump || 1);
+    p.x = 160; p.y = GROUND_Y - DINO_H;
+    p.vx = 0; p.vy = 0; p.knockVx = 0;
+    p.facing = 1; p.onGround = true;
+    p.hp = 100; p.maxHp = 100;
+    p.iframes = 0; p.hurtFlash = 0;
+    p.biteT = 0; p.biteCd = 0; p.biteCdMax = ch.cd;
+    p.biteDmg = ch.dmg; p.biteId = 0;
+    p.combo = 0; p.comboT = 0; p.hopAir = false;
+    p.dmgMult = 1; p.regen = 0;
+    p.dashT = 0; p.dashVx = 0; p.dashCharges = DASH_CHARGES; p.dashRe = 0;
+    p.animT = 0; p.jumpBuf = 0; p.perkCounts = {};
+    p.surf = null; p.dropT = 0; p.dropFrom = null; p.downHeld = false; p.sinkT = 0; p.sinkH = null;
+    p.down = false; p.downT = 0;
   }
 
   // ---- Опасный ландшафт и ярусы рельефа: детерминированная генерация вокруг камеры ----
@@ -2576,14 +2784,22 @@
     game.camX = player.x + DINO_W / 2 - W / 2;
     game.camYo = 0; game.flat = null; game.floorY = GROUND_Y;
     recalcStats();                               // урон/перезарядка/бег — от базы героя, перков и уровня
+    if (net.coop) {                              // кооператив: порог босса от хоста, второй герой — на старт
+      game.needKills = killsNeedCalc();
+      const p2 = net.p2;
+      if (p2) {
+        p2.x = 240; p2.y = GROUND_Y - DINO_H; p2.vx = 0; p2.vy = 0; p2.onGround = true; p2.surf = null;
+        p2.down = false; p2.downT = 0; p2.sinkT = 0; p2.sinkH = null; p2.facing = 1;
+      }
+    }
     genReset();                                  // новый уровень — новый многослойный мир
     ensureWorld(game.camX + W + 1200);
     game.banner = { text: 'УРОВЕНЬ ' + (i + 1), sub: LEVELS[i].name.toUpperCase(), t: 0, dur: 2.4 };
   }
 
-  function startRun() {
+  function startRun(keepLevels) {
     resetPlayer();
-    genLevels();                                 // новый забег — новая последовательность миров
+    if (!keepLevels) genLevels();                // новый забег — новая последовательность миров (клиент сети берёт биомы хоста)
     game.state = 'play';
     game.runTime = 0; game.endT = 0; game.totalKills = 0; game.damageTaken = 0;
     game.particles = [];
@@ -2591,6 +2807,7 @@
     game.tongues = [];
     game.camX = player.x + DINO_W / 2 - W / 2;   // дино всегда в центре экрана
     startLevel(0);
+    if (net.coop) netRunInit();                  // кооператив: второй герой и команда 'go' клиенту (только хост)
   }
 
   function spawnEnemy(typeId) {
@@ -2624,7 +2841,7 @@
       type: typeId, def: def, spr: spr, color: def.color,
       x: hx - spr.w / 2,
       y: hy - spr.h - (flying ? 80 : 0),
-      hp: Math.max(1, Math.round(def.hp * lv.hpMul * dm.hp)),
+      hp: Math.max(1, Math.round(def.hp * lv.hpMul * dm.hp * netCoopHp())),   // в кооперативе +75% за 2-го игрока
       dmg: Math.max(2, Math.round(def.dmg * lv.dmgMul * dm.dmg)),
       speed: def.speed * rnd(0.92, 1.1),
       heal: Math.max(1, Math.round(def.heal / ds)),
@@ -2640,6 +2857,7 @@
       aggro: false, patrolL: 0, patrolR: 0, patrolDir: -1   // патруль (как в Марио) и агр
     };
     e.maxHp = e.hp;
+    e.netId = ++net.uid;                         // id врага для снапшотов сетевой игры
     const ec = e.x + spr.w / 2;
     const fr = freeRange(ec, spr.w / 2 + 8, hy);  // свой участок патруля (в пределах своей поверхности)
     e.patrolL = fr.l; e.patrolR = fr.r;
@@ -2654,7 +2872,7 @@
     const def = BOSSES[lv.boss];
     const dm = diffMuls();
     const spr = def.spr;
-    const hp = Math.max(1, Math.round(def.hp * lv.hpMul * dm.hp));
+    const hp = Math.max(1, Math.round(def.hp * lv.hpMul * dm.hp * netCoopHp()));   // +75% за 2-го игрока
     const dmg = Math.max(2, Math.round(def.dmg * lv.dmgMul * dm.dmg));
     const b = {
       boss: true, def: def, spr: spr, color: def.color,
@@ -2668,12 +2886,14 @@
       fly: !!def.fly, vuln: 0, dvx: 0, dvy: 0,   // летающий босс, таймер уязвимости (можно топтать), вектор пике
       superNext: 0, superDone: {}          // супер-атаки: очередь на фазу и отметка «отыграна»
     };
+    b.netId = ++net.uid;
     game.enemies.push(b);
     game.boss = b;
   }
 
   function updatePlayer(dt) {
     const p = player;
+    if (p.down) return;                           // пал в кооперативе — ждёт возрождения у напарника
     if (p.iframes > 0) p.iframes -= dt;
     if (p.stompGrace > 0) p.stompGrace -= dt;
     if (p.hurtFlash > 0) p.hurtFlash -= dt;
@@ -2738,7 +2958,7 @@
     } else if (p.jumpBuf > 0) {
       p.jumpBuf -= dt;
       // жаба прыгает и из мелкого прыжочка — это её длинный прыжок (высота ×1.3)
-      if (p.onGround || (ch.hop && p.hopAir)) { p.vy = JUMP_V; p.onGround = false; p.hopAir = false; p.jumpBuf = 0; sfx.jump(); }
+      if (p.onGround || (ch.hop && p.hopAir)) { p.vy = p.jumpV || JUMP_V; p.onGround = false; p.hopAir = false; p.jumpBuf = 0; sfx.jump(); }
     }
     // Жаба не бегает: пока зажато направление — мелкие прыжочки, «прыжок» — длинный
     if (ch.hop && p.onGround && ax !== 0 && p.jumpBuf <= 0 && p.dashT <= 0) {
@@ -2814,9 +3034,14 @@
   function pitDeath(sand) {
     const p = player;
     if (game.state !== 'play') return;
+    if (!net.sim) {                              // клиент сети: гибель подтвердит хост (снапшот)
+      if (net.coop && !p.down) { p.down = true; p.downT = RESPAWN_T; p.hp = 0; sfx.die(); game.shake = 0.7; }
+      return;
+    }
     p.hp = 0;
     game.deathByPit = true;
     game.deathBySand = !!sand;
+    if (net.coop) { netDown(p); return; }        // кооператив: павший встаёт у напарника, оба пали — проигрыш
     game.state = 'dead';
     game.endT = 0;
     game.shake = 0.8;
@@ -2889,34 +3114,66 @@
     sfx.bite(p.combo);
   }
 
-  // Язык жабы: растёт от рта до TONGUE_LEN. 1-я и 2-я атаки гаснут на первом препятствии
-  // (монстр или уступ), 3-я (сквозная) пробивает всех монстров насквозь.
+  // Автонаводка языка: ближайший живой монстр в радиусе TONGUE_LEN от рта → точка прицела (центр монстра) или null
+  function tongueTarget(mx, my) {
+    let best = null, bestD = TONGUE_LEN;
+    for (let i = 0; i < game.enemies.length; i++) {
+      const e = game.enemies[i];
+      if (e.dead || e.dying) continue;
+      const cx = e.x + e.spr.w / 2, cy = e.y + e.spr.h / 2;
+      const d = Math.hypot(cx - mx, cy - my);
+      if (d < bestD) { bestD = d; best = { x: cx, y: cy }; }
+    }
+    return best;
+  }
+
+  // Отрезок (язык) против прямоугольника (хитбокс монстра) с зазором pad — тест Лианга–Барски
+  function segHitsBox(x0, y0, x1, y1, b, pad) {
+    const dx = x1 - x0, dy = y1 - y0;
+    const bx0 = b.x - pad, bx1 = b.x + b.w + pad, by0 = b.y - pad, by1 = b.y + b.h + pad;
+    let t0 = 0, t1 = 1;
+    const p = [-dx, dx, -dy, dy], q = [x0 - bx0, bx1 - x0, y0 - by0, by1 - y0];
+    for (let i = 0; i < 4; i++) {
+      if (p[i] === 0) { if (q[i] < 0) return false; continue; }
+      const r = q[i] / p[i];
+      if (p[i] < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    return true;
+  }
+
+  // Язык жабы: растёт от рта до TONGUE_LEN, летит в ближайшего монстра (автонаводка, можно под углом).
+  // 1-я и 2-я атаки гаснут на первом препятствии (монстр или уступ), 3-я (сквозная) пробивает всех монстров насквозь.
   function spawnTongue(p, step) {
+    const mx = p.facing > 0 ? p.x + 34 : p.x + DINO_W - 34, my = p.y + 28;
+    const tgt = tongueTarget(mx, my);
+    let dx = tgt ? tgt.x - mx : p.facing, dy = tgt ? tgt.y - my : 0;
+    const d = Math.hypot(dx, dy) || 1;
     game.tongues.push({
-      x: p.facing > 0 ? p.x + 34 : p.x + DINO_W - 34, y: p.y + 28,
-      dir: p.facing, reach: 0, max: TONGUE_LEN, t: 0, dur: TONGUE_DUR,
-      step: step, pierce: step >= COMBO_MAX, stuck: false, hit: []
+      x: mx, y: my, dx: dx / d, dy: dy / d, reach: 0, max: TONGUE_LEN, t: 0, dur: TONGUE_DUR,
+      step: step, pierce: step >= COMBO_MAX, stuck: false, hit: [], owner: p
     });
   }
 
-  function updateTongues(dt) {
+  // owner (необязательно): обновлять языки только этого героя (в кооперативе у каждого свой вызов)
+  function updateTongues(dt, owner) {
     const arr = game.tongues;
     for (let i = 0; i < arr.length; i++) {
       const tg = arr[i];
+      if (owner && tg.owner !== owner) continue;
       tg.t += dt;
       if (!tg.stuck) {
         tg.reach = Math.min(tg.max, tg.reach + TONGUE_SPEED * dt);
-        const tip = tg.dir > 0 ? tg.x + tg.reach : tg.x - tg.reach;   // уступ/стена на пути — упор
-        const gy = groundTopAny(tip);
-        if (gy != null && gy < tg.y - 4) tg.stuck = true;
+        const tx = tg.x + tg.dx * tg.reach, ty = tg.y + tg.dy * tg.reach;   // уступ/стена на пути — упор
+        const gy = groundTopAny(tx);
+        if (gy != null && gy < ty - 4) tg.stuck = true;
       }
       if (tg.reach > 4) {
-        const bx = tg.dir > 0 ? tg.x : tg.x - tg.reach;
-        const box = { x: bx, y: tg.y - TONGUE_H, w: tg.reach, h: TONGUE_H * 2 };
+        const tipX = tg.x + tg.dx * tg.reach, tipY = tg.y + tg.dy * tg.reach;
         for (let k = 0; k < game.enemies.length; k++) {
           const e = game.enemies[k];
           if (e.dead || e.dying || tg.hit.indexOf(e) >= 0) continue;
-          if (!aabb(box, enemyBox(e))) continue;
+          if (!segHitsBox(tg.x, tg.y, tipX, tipY, enemyBox(e), TONGUE_H)) continue;
           tg.hit.push(e);
           const step = clamp(tg.step, 1, COMBO_MAX);
           damageEnemy(e, player.biteDmg * comboMult(step), {
@@ -2962,6 +3219,7 @@
   // opts: { knock, stun, fin } — отбрасывание/оглушение от укуса или топтания
   function damageEnemy(e, dmg, opts) {
     if (e.dead || e.dying) return;
+    if (!net.sim) return;                        // клиент сети: урон врагам считает хост (зеркало по снапшоту)
     opts = opts || {};
     if (e.boss && e.invuln && e.state === 'super') {   // босс неуязвим во время своей супер-атаки (сгустки жабы)
       spawnParticles(e.x + e.spr.w / 2, e.y + e.spr.h * 0.4, 4, '#9fd4ff');
@@ -3015,7 +3273,7 @@
     game.bossPending = 1.9;
     // арена босса: ровная земля яруса, где стоит дино (±1400 px — есть где уклоняться от супер-атак);
     // настилы и опасности в ней не действуют
-    const pcx = player.x + DINO_W / 2;
+    const pcx = (net.coop && net.p2) ? (player.x + net.p2.x) / 2 + DINO_W / 2 : player.x + DINO_W / 2;
     const tier = player.surf ? player.surf.tier : tierOfY(game.floorY);
     const fl = { x0: r8(pcx - 1400), x1: r8(pcx + 1400), tier: tier };
     game.flat = fl;
@@ -3042,7 +3300,8 @@
 
   function hurtPlayer(dmg, fromX) {
     const p = player;
-    if (p.iframes > 0 || game.state !== 'play') return;
+    if (p.iframes > 0 || game.state !== 'play' || p.down) return;
+    if (!net.sim) return;                        // клиент сети: урон приходит от хоста (netApplySelf)
     const real = Math.max(1, Math.round(dmg * p.dmgMult));
     p.hp -= real;
     game.damageTaken += real;
@@ -3060,6 +3319,7 @@
     if (p.hp <= 0) {
       p.hp = 0;
       game.deathByPit = false; game.deathBySand = false;
+      if (net.coop) { netDown(p); return; }      // кооператив: павший встаёт у напарника, оба пали — проигрыш
       game.state = 'dead';
       game.endT = 0;
       game.shake = 0.7;
@@ -3137,7 +3397,7 @@
     if (!sup) return false;
     const dmg = Math.max(3, Math.round(b.dmg * (ATK[sup.kind] || sup.mult || SUPER_MULT)));
     const S = {
-      kind: sup.kind, def: sup, boss: b, t: 0, dmg: dmg, done: false,
+      kind: sup.kind, def: sup, boss: b, ph: ph, t: 0, dmg: dmg, done: false,
       cols: [], waves: [], bolts: [], bursts: [], tele: 1.2,
       wavePairs: 0, waveNeed: ph >= 3 ? 2 : 1, waveT: 0,
       boltsNeed: sup.count || (ph >= 3 ? 7 : 5), nextBolt: 0, gapX: 0, gapW: 0, rad: sup.radius || 30,
@@ -4294,17 +4554,26 @@
 
   function updatePlay(dt) {
     game.runTime += dt;
+    if (!net.sim) { netClientPlay(dt); return; } // клиент сети: свой герой + зеркала по снапшотам хоста
     const pcx0 = player.x + DINO_W / 2;
     const sup0 = player.surf || surfUnder(pcx0, player.y + DINO_H);
     game.floorY = sup0 ? sup0.y : GROUND_Y;      // пол под дино (арена босса ровная)
+    const abKeys = keys;                         // «БОТ»: управление героем переходит автопилоту
+    if (autoBot.on) { autoBotDrive(player, net.coop ? net.p2 : null, dt); keys = autoBot.keys; }
     updatePlayer(dt);
-    updateTongues(dt);
+    keys = abKeys;
+    if (net.coop) netStepP2(dt);                 // второй герой: тот же updatePlayer, ввод клиента
+    updateTongues(dt, net.coop ? player : null);
     updateEnemies(dt);
+    if (net.coop) netPass2(updateEnemies, dt);   // столкновения с врагами — для второго героя (мир откатывается)
     updateSuper(dt);
+    if (net.coop) netPass2(updateSuper, dt);     // супер-атаки босса — для второго героя
     updateProjectiles(dt);
+    if (net.coop) netPass2(updateProjectiles, dt);
     updateParticles(dt);
     updateFloaters(dt);
     updateWorld();                               // догенерация мира вправо и чистка позади
+    if (net.coop && net.p2) netCoopTick(dt);     // респавн павших и общая камера на двоих
 
     if (game.bossPending > 0) {
       game.bossPending -= dt;
@@ -4324,7 +4593,7 @@
     }
 
     if (game.banner) { game.banner.t += dt; if (game.banner.t > game.banner.dur) game.banner = null; }
-    game.camX = player.x + DINO_W / 2 - W / 2;   // дино всегда в центре экрана
+    if (!(net.coop && net.p2)) game.camX = player.x + DINO_W / 2 - W / 2;   // дино всегда в центре экрана (в коопе камера ведёт netCoopTick)
     // камера едет по высоте плавно: цель — ярус поверхности, на которой стоит дино
     // (настил/уступ/земля: параллельные маршруты остаются в кадре)
     const wantYo = (player.surf ? player.surf.tier : tierOfY(game.floorY)) * TIER_STEP;
@@ -4342,8 +4611,10 @@
   function choosePerk() {
     const perk = game.perkChoices[game.perkSel];
     if (!perk) return;
-    player.perkCounts[perk.id] = (player.perkCounts[perk.id] || 0) + 1;
-    perk.apply();                             // статы считаются от базы героя (recalcStats)
+    if (!net.sim) return;                     // клиент сети перк не выбирает — ждёт хоста
+    netApplyPerk(perk.id, player);            // счётчик + пересчёт статов от базы героя (recalcStats)
+    if (net.coop && net.p2) netApplyPerk(perk.id, net.p2);   // в кооперативе перк получают оба героя
+    if (net.coop) net.perkIds.push(perk.id);
     sfx.perk();
     game.banner = null;
     // Уровни бесконечные: после босса всегда идём дальше, пока игрок жив
@@ -4351,6 +4622,7 @@
     ensureLevel(next);
     player.maxHp += 10;                       // равномерное усиление игрока вместе с монстрами
     player.hp = Math.min(player.maxHp, player.hp + 50);
+    if (net.coop && net.p2) { net.p2.maxHp += 10; net.p2.hp = Math.min(net.p2.maxHp, net.p2.hp + 50); }
     game.state = 'play';
     startLevel(next);                         // внутри — recalcStats: +5% урона за уровень от базы
   }
@@ -4402,6 +4674,12 @@
         game.camYo = 0;
         updateParticles(dt);
         break;
+      case 'net':                        // экран сетевой игры: лобби/подключение (фон — как на титуле)
+        game.camX += dt * 70;
+        game.camYo = 0;
+        updateParticles(dt);
+        netTick(dt);
+        break;
       case 'play':
         updatePlay(dt);
         break;
@@ -4409,6 +4687,7 @@
         break;                       // мир заморожен: ни врагов, ни таймеров, ни урона
       case 'perk':
         game.endT += dt;
+        if (autoBot.on && net.sim && game.endT > 0.9) choosePerk();   // «БОТ»: перк выбирает бот (напарник не ждёт)
         break;
       case 'dead':
       case 'victory':
@@ -4416,39 +4695,48 @@
         updateParticles(dt);
         game.enemies = game.enemies.filter(function (e) { return !e.dead; });
         if (game.shake > 0) game.shake = Math.max(0, game.shake - dt * 1.7);
+        if (autoBot.on && net.sim && game.endT > 1.8) startRun();      // «БОТ»: новый забег без игрока
         break;
     }
     if (game.banner && game.state !== 'play') {
       game.banner.t += dt;
       if (game.banner.t > game.banner.dur) game.banner = null;
     }
+    if (net.role === 'host' && net.coop) netHostTick(dt);   // снапшоты мира и пинг (в любом состоянии игры)
     // фоновая музыка текущего биома (в паузе молчит)
-    const track = game.state === 'title' ? LEVELS[0].music :
+    const track = (game.state === 'title' || game.state === 'net') ? LEVELS[0].music :
       (game.state === 'pause' ? null : LEVELS[Math.min(game.level, LEVELS.length - 1)].music);
     sfx.musicTick(dt, track);
   }
 
   /* ===================== ОТРИСОВКА ===================== */
-  // Язык жабы: розовая лента от рта до кончика; у сквозной атаки — золотое свечение
+  // Язык жабы: розовая лента из пиксельных «бусин» от рта до кончика (может идти под углом — автонаводка);
+  // у сквозной атаки — золотое свечение
   function drawTongues() {
     for (let i = 0; i < game.tongues.length; i++) {
       const tg = game.tongues[i];
       const len = Math.round(tg.reach);
       if (len < 4) continue;
-      const x0 = tg.dir > 0 ? tg.x : tg.x - len;
       const fade = tg.t > tg.dur - 0.07 ? 0.45 : 1;
+      const tx = Math.round(tg.x + tg.dx * len), ty = Math.round(tg.y + tg.dy * len);
+      const n = Math.max(1, Math.ceil(len / 6));
+      for (let k = 0; k <= n; k++) {
+        const f = k / n;
+        const cx = Math.round(tg.x + (tx - tg.x) * f), cy = Math.round(tg.y + (ty - tg.y) * f);
+        if (tg.pierce) { ctx.globalAlpha = fade * 0.22; px(cx - 7, cy - 7, 14, 14, '#ffd24a'); }
+        ctx.globalAlpha = fade;
+        px(cx - 3, cy - 3, 6, 6, '#e8558f');
+        px(cx - 3, cy - 3, 6, 2, '#ffa6c4');
+      }
       ctx.globalAlpha = fade;
-      if (tg.pierce) px(x0 - 2, tg.y - 7, len + 4, 14, 'rgba(255,210,74,0.45)');
-      px(x0, tg.y - 3, len, 6, '#e8558f');
-      px(x0, tg.y - 3, len, 2, '#ffa6c4');
-      const tx = tg.dir > 0 ? tg.x + len - 8 : tg.x - len;
-      px(tx, tg.y - 5, 8, 10, '#ff9bb5');
+      px(tx - 4, ty - 5, 8, 10, '#ff9bb5');            // кончик языка
       ctx.globalAlpha = 1;
     }
   }
 
-  function drawPlayer() {
-    const p = player;
+  function drawPlayer(pp) {
+    const p = pp || player;                        // pp — второй герой в сетевой игре
+    if (p.down) return;                            // павший в кооперативе не рисуется (встанет у напарника)
     const ch = p.char || CHARS[0];
     let spr;
     if (ch.hop) spr = !p.onGround ? SPR[ch.sprAir] : SPR[ch.sprStand];   // жаба: в прыжке/прыжочке — «растянутый» кадр
@@ -4781,7 +5069,7 @@
   }
 
   function drawWorld() {
-    const isTitle = game.state === 'title';
+    const isTitle = game.state === 'title' || game.state === 'net';
     const lv = LEVELS[isTitle ? 0 : game.level];
     const camYo = isTitle ? 0 : Math.round(game.camYo) || 0;
     // горизонт фона едет за камерой по высоте, но не уходит с экрана: на верхних ярусах
@@ -4812,6 +5100,10 @@
       }
       for (let i = 0; i < game.projectiles.length; i++) drawProjectile(game.projectiles[i]);
       drawPlayer();
+      if (net.coop) {                                // второй герой: на хосте — симуляция, на клиенте — зеркало
+        if (net.p2) drawPlayer(net.p2);
+        if (net.mate) drawPlayer(net.mate);
+      }
       drawTongues();
       drawSuperFx();
       drawParticles();
@@ -4839,12 +5131,22 @@
   function hpColor(r) { return r > 0.5 ? '#4fd457' : r > 0.25 ? '#e8c341' : '#e05252'; }
 
   function drawHud() {
-    if (game.state === 'title') return;
+    if (game.state === 'title' || game.state === 'net') return;
     const p = player;
     const ratio = clamp(p.hp / p.maxHp, 0, 1);
     ctx.drawImage(SPR.heart.normal, 16, 12);
     drawBar(52, 16, 164, 16, ratio, hpColor(ratio));
     text(Math.ceil(p.hp) + '/' + p.maxHp, 226, 17, 13, '#e6eef8');
+    // напарник (полоса HP внизу) и пинг — в сетевой игре
+    if (net.coop) {
+      const pm = netPartner();
+      if (pm) {
+        const r2 = clamp(pm.hp / (pm.maxHp || 1), 0, 1);
+        drawBar(W / 2 - 100, H - 22, 150, 8, r2, '#6fd3ff');
+        text('НАПАРНИК', W / 2 + 58, H - 22, 10, '#9fd4ff', 'left');
+      }
+      text(net.bot ? 'БОТ' : 'PING ' + net.rtt + ' МС', W - 12, H - 14, 11, '#7f95ae', 'right');
+    }
 
     // пипсы комбо укусов (1-2-3): заполняются по мере серии
     const comboCols = ['#7dfb8a', '#ffd85a', '#ff7a5a'];
@@ -4938,6 +5240,23 @@
       ctx.fillRect(GEAR.x + 13, GEAR.y + 13, 6, 6);
       text(DIFFS[game.diff].name, GEAR.x - 8, GEAR.y + 10, 12, '#9fb4cd', 'right');
     }
+    drawBotBtn();
+  }
+
+  // Кнопка «БОТ» (справа под шестерёнкой, клавиша B в бою): включает/выключает автопилот героя
+  function drawBotBtn() {
+    if (game.state !== 'play') return;
+    const b = BOT_BTN, on = autoBot.on;
+    ctx.fillStyle = '#08101a';
+    ctx.fillRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8);
+    ctx.fillStyle = on ? '#1f4a2a' : '#22303f';
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.fillStyle = on ? '#7dfb8a' : '#7f95ae';
+    ctx.fillRect(b.x, b.y, b.w, 4);
+    ctx.fillRect(b.x, b.y + b.h - 4, b.w, 4);
+    ctx.fillRect(b.x, b.y, 4, b.h);
+    ctx.fillRect(b.x + b.w - 4, b.y, 4, b.h);
+    text(on ? 'БОТ: ВКЛ' : 'БОТ', b.x + b.w / 2, b.y + 6, 12, on ? '#7dfb8a' : '#cfe0f0', 'center');
   }
 
   let screenRects = [], dmgRects = [], helpRects = [], touchRects = [], balOpenRects = [], balRects = [], balBtnRects = [];
@@ -5224,6 +5543,14 @@
     text('Шестерёнка справа сверху (или Esc) — пауза, сложность, настройки.', W / 2, 390, 12, '#8fd0ea', 'center');
     if (touchUI()) text('На телефоне: кнопки ◀ ▶ ▼ ▲, дэш и «атака» — внизу экрана', W / 2, 408, 12, '#7f95ae', 'center');
     text('M — звук вкл/выкл', W / 2, touchUI() ? 424 : 408, 12, '#7f95ae', 'center');
+    // кнопка сетевой игры (2 игрока по сети) — справа сверху, клавиша N
+    net.titleRect = { x: W - 190, y: 12, w: 174, h: 28 };
+    ctx.fillStyle = '#111a24'; ctx.fillRect(net.titleRect.x, net.titleRect.y, net.titleRect.w, net.titleRect.h);
+    ctx.fillStyle = '#7dfb8a';
+    ctx.fillRect(net.titleRect.x, net.titleRect.y, net.titleRect.w, 2);
+    ctx.fillRect(net.titleRect.x, net.titleRect.y + net.titleRect.h - 2, net.titleRect.w, 2);
+    text('СЕТЕВАЯ ИГРА · N', net.titleRect.x + net.titleRect.w / 2, net.titleRect.y + 7, 12, '#7dfb8a', 'center');
+    if (game.netMsg) text(game.netMsg.text, W / 2, 60, 14, '#ff7a6a', 'center');
     text('ВЕРСИЯ ' + VERSION, W / 2, 436, 12, '#5f7590', 'center');
   }
 
@@ -5297,12 +5624,1051 @@
     drawHud();
     drawTouch();
     if (game.state === 'title') drawTitle();
-    else if (game.state === 'perk') drawPerk();
-    else if (game.state === 'pause') drawPause();
+    else if (game.state === 'net') drawNet();
+    else if (game.state === 'perk') { if (net.coop && !net.sim) drawNetWait('ХОЗЯИН ВЫБИРАЕТ ПЕРК...'); else drawPerk(); }
+    else if (game.state === 'pause') { if (net.coop && !net.sim) drawNetWait('ПАУЗА (ХОСТ)'); else drawPause(); }
     else if (game.state === 'dead') drawDead();
     else if (game.state === 'victory') drawVictory();
   }
 
+  /* ===================== СЕТЕВАЯ ИГРА (2 ИГРОКА) ===================== */
+  // Кооператив на двоих: WebRTC DataChannel (P2P — трафик идёт напрямую, пинг минимальный).
+  // Лобби и обмен SDP — через публичный MQTT-брокер по WebSocket (свой мини-клиент, без библиотек).
+  // Хост считает мир и 30 раз в секунду шлёт снапшот; клиент предсказывает своего героя сам,
+  // а врагов/босса/снаряды/супер-атаки рисует по снапшоту. HP монстров и боссов: +75% за 2-го игрока.
+  const COOP_HP_MUL = 0.75;                 // прибавка HP монстрам и боссам за каждого игрока со 2-го
+  const RESPAWN_T = 3;                      // через сколько секунд павший герой встаёт у напарника
+  const NET_VER = 1;                        // версия протокола (у обоих игроков одна)
+  const NET_APP = 'dino3m';                 // префикс топиков лобби
+  const NET_SNAP_DT = 1 / 30;               // частота снапшотов хоста, с
+  const NET_SNAP_ERR = 160;                 // расхождение предсказания, при котором герой всё же прыгает к хосту, px
+  const NET_CORR_MIN = 10;                  // меньше — не поправляем (шум/джиттер), px
+  const NET_CORR_SPEED = 260;               // скорость плавной подтяжки своей позиции к хосту, px/с
+  const NET_ICE = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
+    { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+  ];
+  const NET_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/'];
+  const NET_EST = ['', 'walk', 'tele', 'dash', 'shoot', 'rest', 'super', 'crash', 'rise'];   // состояния врагов/боссов
+  const NET_PSTATE = ['play', 'perk', 'pause', 'dead', 'victory', 'title'];
+  const ENEMY_IDS = Object.keys(ENEMY_TYPES);
+
+  const net = {
+    on: false,                 // идёт сетевая игра
+    role: '',                  // 'host' | 'client'
+    coop: false,               // в мире два героя
+    sim: true,                 // этот браузер считает мир (хост; в одиночной игре всегда true)
+    players: 1,                // игроков в мире (для множителя HP)
+    phase: 'off', err: '', id: '', name: '',
+    myCid: 'p' + Math.random().toString(36).slice(2, 8),
+    partnerName: '', hostCid: '', peer: '',
+    lobby: {}, sel: 0, rects: [], titleRect: null,
+    mq: null, pc: null, dc: null, sigOk: false,
+    rtt: 0, pingT: 0, pingAt: 0,
+    uid: 0, p2: null, p2keys: null, inp: { k: 0, j: 0, dash: 0 },
+    mate: null, emap: {}, prPool: [],
+    snapT: 0, hbT: 0, lastSnapAt: 0, lastSnapSent: 0, camT: 0, cyT: 0,
+    wasJB: false, wasDash: false, lastK: -1, lastInAt: 0, hadSa: false,
+    cliChar: 0, hostChar: 0, perkIds: [], perkStr: '', msg: '',
+    bot: null,                 // бот-напарник вместо второго игрока (хост взял бота в лобби)
+    hist: [], errX: 0, errY: 0, appX: 0, appY: 0   // история предсказания клиента и плавная правка позиции
+  };
+  // Множитель HP монстров и боссов в кооперативе: +75% за каждого игрока, начиная со 2-го
+  function netCoopHp() { return net.coop ? 1 + COOP_HP_MUL * Math.max(0, net.players - 1) : 1; }
+  // Напарник: на хосте — симулируемый второй герой, на клиенте — зеркало героя хоста
+  function netPartner() { return !net.coop ? null : (net.role === 'host' ? net.p2 : net.mate); }
+  function netName(s) { return String(s || 'ИГРОК').slice(0, 14); }
+  function netSend(obj) {
+    const dc = net.dc;
+    if (!dc || dc.readyState !== 'open') return;
+    try { dc.send(JSON.stringify(obj)); } catch (e) { /* канал закрылся */ }
+  }
+  // --- Минимальный MQTT 3.1.1 поверх WebSocket (QoS 0: connect / subscribe / publish / ping) ---
+  // UTF-8 кодировщики MQTT (в Node-автотестах TextEncoder может отсутствовать — простой фолбэк)
+  const netEnc = (typeof TextEncoder !== 'undefined') ? new TextEncoder() : {
+    encode: function (s) { const a = []; for (let i = 0; i < s.length; i++) a.push(s.charCodeAt(i) & 255); return new Uint8Array(a); }
+  };
+  const netDec = (typeof TextDecoder !== 'undefined') ? new TextDecoder() : {
+    decode: function (b) { let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return s; }
+  };
+  function mqStr(s) {
+    const b = netEnc.encode(s), o = new Uint8Array(b.length + 2);
+    o[0] = (b.length >> 8) & 255; o[1] = b.length & 255; o.set(b, 2); return o;
+  }
+  function mqPacket(type, parts) {
+    let n = 0; for (let i = 0; i < parts.length; i++) n += parts[i].length;
+    const l = []; let m = n;
+    do { let d = m % 128; m = Math.floor(m / 128); if (m > 0) d |= 128; l.push(d); } while (m > 0);
+    const o = new Uint8Array(1 + l.length + n); o[0] = type;
+    for (let i = 0; i < l.length; i++) o[1 + i] = l[i];
+    let p = 1 + l.length;
+    for (let i = 0; i < parts.length; i++) { o.set(parts[i], p); p += parts[i].length; }
+    return o;
+  }
+  function mqParse(b) {
+    if (b.length < 2) return null;
+    let mul = 1, len = 0, i = 1, d;
+    do { if (i >= b.length) return null; d = b[i++]; len += (d & 127) * mul; mul *= 128; } while (d & 128);
+    if (b.length < i + len) return null;
+    const type = b[0] & 0xF0, body = b.subarray(i, i + len), pk = { type: type, size: i + len, topic: '', payload: '' };
+    if (type === 0x30) {
+      const tl = (body[0] << 8) | body[1];
+      pk.topic = netDec.decode(body.subarray(2, 2 + tl));
+      pk.payload = netDec.decode(body.subarray(2 + tl));
+    }
+    return pk;
+  }
+  function mqSend(mq, kind, topic, payload) {
+    if (!mq || !mq.ws || mq.ws.readyState !== 1) return false;
+    try {
+      if (kind === 'sub') {
+        mq.ws.send(mqPacket(0x82, [new Uint8Array([0, 1]), mqStr(topic), new Uint8Array([0])]));
+        if (mq.sub.indexOf(topic) < 0) mq.sub.push(topic);
+      } else mq.ws.send(mqPacket(0x30, [mqStr(topic), netEnc.encode(payload)]));
+      return true;
+    } catch (e) { return false; }
+  }
+  function netMqConnect(onOpen, onFail) {
+    let idx = 0;
+    const mq = { ws: null, tid: 0, sub: [], open: false, dead: false };
+    function close() {
+      if (mq.tid) { clearInterval(mq.tid); mq.tid = 0; }
+      if (mq.ws) { try { mq.ws.close(); } catch (e) { /* уже закрыт */ } }
+      mq.ws = null; mq.open = false;
+    }
+    function fail() { if (mq.dead) return; mq.dead = true; close(); if (onFail) onFail(); }
+    function next() {
+      if (mq.dead) return;
+      if (idx >= NET_BROKERS.length) { fail(); return; }
+      let ws;
+      try { ws = new WebSocket(NET_BROKERS[idx++], 'mqtt'); } catch (e) { next(); return; }
+      ws.binaryType = 'arraybuffer';
+      mq.ws = ws;
+      let buf = new Uint8Array(0), got = false;
+      const tm = setTimeout(function () { if (!got) { try { ws.close(); } catch (e) { /* нет */ } } }, 7000);
+      ws.onerror = function () { };
+      ws.onclose = function () {
+        clearTimeout(tm);
+        if (mq.dead || mq.ws !== ws) return;
+        close();
+        if (!got) next(); else fail();
+      };
+      ws.onopen = function () {
+        // CONNECT: "MQTT", уровень 4, clean session, keepalive 50 c
+        ws.send(mqPacket(0x10, [new Uint8Array([0, 4, 77, 81, 84, 84, 4, 2, 0, 50]), mqStr(net.myCid)]));
+      };
+      ws.onmessage = function (ev) {
+        const ch = new Uint8Array(ev.data), nb = new Uint8Array(buf.length + ch.length);
+        nb.set(buf); nb.set(ch, buf.length); buf = nb;
+        for (;;) {
+          const pk = mqParse(buf);
+          if (!pk) break;
+          buf = buf.subarray(pk.size);
+          if (pk.type === 0x20) {                       // CONNACK
+            got = true; clearTimeout(tm); mq.open = true; net.sigOk = true;
+            for (let i = 0; i < mq.sub.length; i++) mqSend(mq, 'sub', mq.sub[i]);
+            mq.tid = setInterval(function () { if (ws.readyState === 1) ws.send(new Uint8Array([0xC0, 0])); }, 25000);
+            if (onOpen) onOpen(mq);
+          } else if ((pk.type & 0xF0) === 0x30) {
+            netOnMq(pk.topic, pk.payload);
+          }
+        }
+      };
+    }
+    next();
+    return mq;
+  }
+  // --- Лобби и сигнализация: анонс игры в общем топике, обмен SDP в топике игры ---
+  function netPubLobby(obj) { mqSend(net.mq, 'pub', NET_APP + '/lobby', JSON.stringify(obj)); }
+  function netPubGame(obj) { if (net.id) mqSend(net.mq, 'pub', NET_APP + '/g/' + net.id, JSON.stringify(obj)); }
+  function netOnMq(topic, payload) {
+    let m; try { m = JSON.parse(payload); } catch (e) { return; }
+    if (!m || typeof m !== 'object') return;
+    if (topic === NET_APP + '/lobby') {
+      if (m.t === 'game' && m.v === NET_VER && m.c && m.c !== net.myCid) {
+        net.lobby[m.g] = { id: m.g, name: netName(m.n), c: m.c, t: game.t };
+      }
+      return;
+    }
+    if (!net.id || topic !== NET_APP + '/g/' + net.id) return;
+    if (m.t === 'join' && net.role === 'host' && net.phase === 'host') { netHostAccept(m.from); return; }
+    if (m.t === 'sdp' && m.to === net.myCid) { netOnSdp(m); return; }
+  }
+  function netGather(pc) {
+    return new Promise(function (res) {
+      if (pc.iceGatheringState === 'complete') { res(); return; }
+      let done = false;
+      const fin = function () { if (done) return; done = true; pc.removeEventListener('icegatheringstatechange', on); res(); };
+      const on = function () { if (pc.iceGatheringState === 'complete') fin(); };
+      pc.addEventListener('icegatheringstatechange', on);
+      setTimeout(fin, 2200);
+    });
+  }
+  function netCloseRtc() {
+    if (net.dc) { try { net.dc.onclose = null; net.dc.close(); } catch (e) { /* уже */ } }
+    if (net.pc) { try { net.pc.oniceconnectionstatechange = null; net.pc.close(); } catch (e) { /* уже */ } }
+    net.dc = null; net.pc = null;
+  }
+  async function netHostAccept(cid) {
+    if (net.pc || !cid) return;
+    net.phase = 'conn'; net.peer = cid; net.err = '';
+    try {
+      const pc = new RTCPeerConnection({ iceServers: NET_ICE });
+      net.pc = pc;
+      pc.oniceconnectionstatechange = function () {
+        const st = pc.iceConnectionState;
+        if (st === 'failed' || st === 'disconnected' || st === 'closed') {
+          if (net.on) netAbort('СВЯЗЬ ПОТЕРЯНА');
+          else if (net.phase === 'conn') netFail('НЕ УДАЛОСЬ СОЕДИНИТЬСЯ (NAT/ФАЙРВОЛ)');
+        }
+      };
+      netAttachDc(pc.createDataChannel('dino', { ordered: true }));
+      const off = await pc.createOffer();
+      await pc.setLocalDescription(off);
+      await netGather(pc);
+      netPubGame({ t: 'sdp', from: net.myCid, to: cid, sdp: pc.localDescription.sdp });
+    } catch (e) { netFail('ОШИБКА СОЕДИНЕНИЯ'); }
+  }
+  async function netOnSdp(m) {
+    try {
+      if (net.role === 'client' && !net.pc) {
+        const pc = new RTCPeerConnection({ iceServers: NET_ICE });
+        net.pc = pc;
+        pc.ondatachannel = function (ev) { netAttachDc(ev.channel); };
+        pc.oniceconnectionstatechange = function () {
+          const st = pc.iceConnectionState;
+          if (st === 'failed' || st === 'disconnected' || st === 'closed') {
+            if (net.on) netAbort('СВЯЗЬ ПОТЕРЯНА');
+            else if (net.phase === 'conn') netFail('НЕ УДАЛОСЬ СОЕДИНИТЬСЯ (NAT/ФАЙРВОЛ)');
+          }
+        };
+        await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        await netGather(pc);
+        netPubGame({ t: 'sdp', from: net.myCid, to: m.from, sdp: pc.localDescription.sdp });
+      } else if (net.role === 'host' && net.pc && m.sdp) {
+        await net.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+      }
+    } catch (e) { netFail('ОШИБКА СОЕДИНЕНИЯ'); }
+  }
+  function netAttachDc(dc) {
+    net.dc = dc;
+    dc.onopen = function () {
+      net.phase = 'ready';
+      netSend({ t: 'hi', v: NET_VER, n: net.name, ch: charSel });
+      sfx.perk();
+    };
+    dc.onmessage = function (ev) { netOnMsg(ev.data); };
+    dc.onclose = function () { if (net.on || net.phase === 'ready' || net.phase === 'conn') netAbort('СВЯЗЬ ПОТЕРЯНА'); };
+    dc.onerror = function () { };
+  }
+  // Сообщения по каналу: 'hi'/'ch' — кто играет и кем, 'p'/'q' — пинг, 'i' — ввод клиента,
+  // 'go' — старт забега, 's' — снапшот мира, 'pause'/'restart'/'bye' — управление
+  function netOnMsg(data) {
+    let m; try { m = JSON.parse(data); } catch (e) { return; }
+    if (!m || typeof m !== 'object') return;
+    net.lastSnapAt = game.t;
+    switch (m.t) {
+      case 'hi':
+        if (m.v !== NET_VER) { netAbort('РАЗНЫЕ ВЕРСИИ ИГРЫ'); return; }
+        net.partnerName = netName(m.n);
+        if (net.role === 'host') net.cliChar = clamp(m.ch | 0, 0, CHARS.length - 1);
+        else net.hostChar = clamp(m.ch | 0, 0, CHARS.length - 1);
+        netSend({ t: 'ch', ch: charSel });
+        return;
+      case 'ch':
+        if (net.role === 'host') net.cliChar = clamp(m.ch | 0, 0, CHARS.length - 1);
+        else net.hostChar = clamp(m.ch | 0, 0, CHARS.length - 1);
+        return;
+      case 'p': netSend({ t: 'q' }); return;
+      case 'q': if (net.pingAt) { net.rtt = Math.max(0, Math.round(performance.now() - net.pingAt)); net.pingAt = 0; } return;
+      case 'i':
+        if (net.role === 'host') {
+          net.inp.k = m.k | 0;
+          if (m.j) net.inp.j = 1;
+          if (m.d) net.inp.dash = m.d > 0 ? 1 : -1;
+        }
+        return;
+      case 'go': if (net.role === 'client') netClientRun(m); return;
+      case 's': if (net.role === 'client') netApplySnap(m); return;
+      case 'restart': if (net.role === 'host' && (game.state === 'dead' || game.state === 'victory')) startRun(); return;
+      case 'pause': if (net.role === 'host') { if (game.state === 'play') pauseGame(); else if (game.state === 'pause') resumeGame(); } return;
+      case 'bye': netAbort('НАПАРНИК ОТКЛЮЧИЛСЯ'); return;
+    }
+  }
+  // --- Хост: ввод клиента, второй герой (тот же updatePlayer), «второй проход» мира для урона по нему ---
+  function netStepP2(dt) {
+    const p2 = net.p2;
+    if (!p2 || p2.down) return;
+    if (net.bot) netBotThink(p2, dt);                    // бот-напарник сам формирует ввод (net.inp), как клиент
+    const me = player, myKeys = keys, ks = net.p2keys || (net.p2keys = Object.create(null));
+    ks['ArrowLeft'] = !!(net.inp.k & 1);
+    ks['ArrowRight'] = !!(net.inp.k & 2);
+    ks['ArrowDown'] = !!(net.inp.k & 4);
+    ks['KeyA'] = !!(net.inp.k & 8);
+    keys = ks; player = p2;
+    if (net.inp.dash) { tryDash(net.inp.dash); net.inp.dash = 0; }
+    if (net.inp.j) { p2.jumpBuf = 0.14; net.inp.j = 0; }
+    updatePlayer(dt);
+    updateTongues(dt, p2);
+    keys = myKeys; player = me;
+  }
+  // --- ИИ бота: ведёт героя p2 (напарник-бот из лобби или сам игрок в режиме «БОТ»); mate — напарник (или null),
+  //     B — память бота, out — ввод {k, j, dash} в формате ввода клиента (net.inp / autoBot.inp) ---
+  // Идёт за героем напарника (без него — вперёд по уровню), бьёт монстров рядом, перепрыгивает разрывы
+  // (дэш-разрыв — прыжок + дэш), запрыгивает на настилы/уступы, спускается с настила по ▼ (логика «ног» — как у бота-симулятора)
+  function botThink(p2, mate, B, out, dt) {
+    const inp = out;
+    inp.j = 0; inp.dash = 0;
+    if (!B || game.state !== 'play') { inp.k = 0; return; }
+    const pcx = p2.x + DINO_W / 2, feet = p2.y + DINO_H;
+    // цель — ближайший живой монстр рядом (по горизонтали не дальше ~460 px)
+    let target = null, bd = 1e9;
+    for (let i = 0; i < game.enemies.length; i++) {
+      const e = game.enemies[i];
+      if (e.dead || e.dying) continue;
+      const ex = e.x + e.spr.w / 2;
+      const d = Math.abs(ex - pcx) + (ex < pcx - 60 ? 140 : 0);
+      if (d < bd) { bd = d; target = e; }
+    }
+    if (target && bd > 460) target = null;
+    const dxT = target ? (target.x + target.spr.w / 2) - pcx : 0;
+    const dxH = mate ? mate.x - p2.x : 0;               // где напарник (без него — идём вперёд)
+    let dir = 0;                                        // к цели, а без цели — держаться за напарником
+    if (target) dir = dxT > 0 ? 1 : -1;
+    else if (!mate) dir = 1;
+    else if (dxH > 90) dir = 1; else if (dxH < -90) dir = -1;
+    let k = 0, jump = false, stop = false;
+    const sup = p2.onGround ? p2.surf : null;
+    let wantDrop = false;                               // напарник ниже, а мы на настиле/кувшинке — спрыгиваем
+    if (sup && sup.kind !== 'ground' && !target && mate && (mate.y - p2.y) > 48) wantDrop = true;
+    if (wantDrop) {
+      if (B.down) B.down = false;                       // нужен свежий фронт ▼ (downHeld)
+      else { k |= 4; B.down = true; }
+      dir = 0;
+    } else if (p2.onGround && sup && sup.ref && dir !== 0) {
+      const edge = dir > 0 ? sup.ref.x1 : sup.ref.x0;
+      const de = (edge - pcx) * dir;                    // расстояние до края своей поверхности впереди
+      if (de < 280) {
+        let upDu = null;                                // настил/уступ выше впереди — запрыгиваем на него
+        const upMax = TIER_STEP * 2;
+        for (let d = 8; d <= 240; d += 8) {
+          const x = pcx + dir * d;
+          if ((x - edge) * dir > 180) break;
+          const s = surfUnder(x, feet - upMax + 2);
+          if (s && s.y < feet - 30 && s.y >= feet - upMax) { upDu = d; break; }
+        }
+        let gap = null;                                 // куда приземлимся за краем (разрыв впереди)
+        if (upDu == null && de < 200) {
+          for (let d = 16; d <= 300; d += 8) {
+            const x = edge + dir * d;
+            const s = surfUnder(x, feet);
+            if (s && s.y >= feet - 4 && s.y <= GROUND_Y + 8) { gap = d; break; }
+          }
+        }
+        if (upDu != null) {
+          if (upDu <= 24) jump = true;
+        } else if (gap != null) {
+          const fast = p2.vx * dir >= 150;
+          if (gap <= GAP_J) {                           // обычный разрыв — прыжок с края
+            const lim = Math.max(10, GAP_J - gap);
+            if (de <= lim && (fast || de <= 8)) jump = true;
+          } else if (gap <= GAP_DASH_MAX && p2.dashCharges > 0) {
+            if (de <= 44 && (fast || de <= 8)) { jump = true; B.dashWait = 0.16; }   // прыжок + дэш в полёте
+          } else stop = de < 70;                        // не перепрыгнуть — ждём у края
+        } else stop = de < 28;                          // за краем пустота (низина) — не идём
+      }
+    }
+    if (stop) dir = 0;
+    if (jump && p2.onGround) { inp.j = 1; B.jumpDir = dir; }
+    if (!p2.onGround && B.jumpDir) dir = B.jumpDir;     // в полёте держим направление прыжка
+    if (p2.onGround) B.jumpDir = 0;
+    if (B.dashWait > 0) {                               // дэш через разрыв — уже в воздухе
+      B.dashWait -= dt;
+      if (!p2.onGround && p2.dashT <= 0 && p2.dashCharges > 0) { inp.dash = dir || 1; B.dashWait = 0; }
+    }
+    if (p2.onGround && dir !== 0 && Math.abs(p2.x - B.lastX) < 0.5) B.stuck += dt; else B.stuck = 0;
+    B.lastX = p2.x;
+    if (B.stuck > 0.16) { inp.j = 1; B.stuck = 0; }     // упёрся в уступ — прыгаем
+    // атака: монстр в зоне удара, герой смотрит на него (жаба бьёт языком с автонаводкой)
+    if (target && Math.abs(dxT) < 120 && (dxT > 0 ? 1 : -1) === p2.facing) k |= 8;
+    if (dir > 0) k |= 2; else if (dir < 0) k |= 1;
+    inp.k = k;
+  }
+  // Бот-напарник (хост создал лобби и взял бота вместо второго игрока): пишет ввод в net.inp
+  function netBotThink(p2, dt) { botThink(p2, player, net.bot, net.inp, dt); }
+  // Автопилот «БОТ»: бот ведёт героя игрока (me) за напарником (mate) — тот же ИИ, ввод в autoBot.inp/autoBot.keys
+  function autoBotDrive(me, mate, dt) {
+    botThink(me, mate, autoBot.mem, autoBot.inp, dt);
+    const ak = autoBot.keys;
+    ak['ArrowLeft'] = !!(autoBot.inp.k & 1);
+    ak['ArrowRight'] = !!(autoBot.inp.k & 2);
+    ak['ArrowDown'] = !!(autoBot.inp.k & 4);
+    ak['KeyA'] = !!(autoBot.inp.k & 8);
+    if (autoBot.inp.dash) { tryDash(autoBot.inp.dash); autoBot.inp.dash = 0; }
+    if (autoBot.inp.j) { me.jumpBuf = 0.14; autoBot.inp.j = 0; }
+  }
+  // Снимок изменяемого мира: примитивы и вложенные массивы копируются, ссылки (спрайты/описания) — нет
+  const NET_REF = { spr: 1, def: 1, char: 1, boss: 1 };
+  function netClone(v, key) {
+    if (v === null || typeof v !== 'object') return v;
+    if (NET_REF[key]) return v;
+    if (Array.isArray(v)) { const a = []; for (let i = 0; i < v.length; i++) a.push(netClone(v[i], '')); return a; }
+    const o = {};
+    for (const k in v) if (Object.prototype.hasOwnProperty.call(v, k)) o[k] = netClone(v[k], k);
+    return o;
+  }
+  function netRestore(dst, src) {
+    if (src === null || typeof src !== 'object') return src;
+    if (Array.isArray(src)) {
+      if (!Array.isArray(dst)) dst = [];
+      for (let i = 0; i < src.length; i++) dst[i] = netRestore(dst[i], src[i]);
+      dst.length = src.length;
+      return dst;
+    }
+    if (dst === null || typeof dst !== 'object') return netClone(src, '');
+    for (const k in src) { if (!NET_REF[k]) dst[k] = netRestore(dst[k], src[k]); }
+    for (const k in dst) { if (!NET_REF[k] && !Object.prototype.hasOwnProperty.call(src, k)) delete dst[k]; }
+    return dst;
+  }
+  // Второй проход обновления мира с player = второй герой: столкновения/урон считаются для него,
+  // а состояние врагов, снарядов и супер-атаки откатывается к снимку после первого прохода
+  function netPass2(fn, dt) {
+    const me = player, myKeys = keys;
+    const es = netClone(game.enemies, ''), ps = netClone(game.projectiles, '');
+    const sRef = game.superAtk, ss = sRef ? netClone(sRef, '') : null;
+    const bn = game.banner;
+    player = net.p2; keys = net.p2keys || myKeys;
+    try { fn(dt); } catch (err) { /* второй проход не должен ронять игру */ }
+    player = me; keys = myKeys;
+    netRestore(game.enemies, es);
+    netRestore(game.projectiles, ps);
+    if (sRef) { game.superAtk = sRef; netRestore(sRef, ss); } else if (game.superAtk) game.superAtk = null;
+    if (bn !== game.banner) game.banner = bn;
+  }
+  // --- Снапшот мира (хост -> клиент): герои, враги, снаряды, супер-атака ---
+  function netPState(p) {
+    return [Math.round(p.x), Math.round(p.y), Math.round(p.hp), Math.round(p.maxHp), p.facing > 0 ? 1 : 0,
+      Math.round(p.biteT * 60), p.combo, Math.round(p.dashT * 60), Math.round(p.iframes * 60),
+      p.onGround ? 1 : 0, Math.round(p.animT * 20), p.sinkT > 0 ? 1 : 0,
+      p.surf ? p.surf.tier : 0,
+      (p.down ? 1 : 0) | (p.hurtFlash > 0 ? 2 : 0) | (p.hopAir ? 4 : 0), p.dashCharges];
+  }
+  function netEnemyArr(en) {
+    let t = 100;                                         // 100 — босс текущего уровня
+    if (!en.boss) { t = ENEMY_IDS.indexOf(en.type); if (t < 0) t = 0; }
+    let fl = (en.dying ? 1 : 0) | (en.invuln ? 2 : 0) | (en.flying ? 4 : 0) | (en.boss ? 8 : 0);
+    if ((en.tele || 0) > 0 || en.mode === 'tele' || (en.boss && en.state === 'tele')) fl |= 16;
+    return [en.netId | 0, t, Math.round(en.x), Math.round(en.y), Math.round(en.hp), Math.round(en.maxHp),
+      en.dir > 0 ? 1 : 0, fl, Math.round((en.tele || 0) * 20), Math.round((en.stun || 0) * 10),
+      en.flash > 0 ? 1 : 0, Math.round((en.dyingT || 0) * 20), Math.round(en.vuln || 0),
+      NET_EST.indexOf(en.state || ''), en.phase || 0];
+  }
+  // Сериализуемое подмножество супер-атаки (числа/строки/булевы и вложенные массивы; def/boss — отдельно)
+  function netWire(v) {
+    if (v === null || v === undefined) return null;
+    const t = typeof v;
+    if (t === 'number' || t === 'boolean' || t === 'string') return v;
+    if (Array.isArray(v)) { const a = []; for (let i = 0; i < v.length; i++) a.push(netWire(v[i])); return a; }
+    if (t !== 'object') return null;
+    const o = {};
+    for (const k in v) {
+      if (k === 'boss' || k === 'def' || !Object.prototype.hasOwnProperty.call(v, k)) continue;
+      const w = netWire(v[k]);
+      if (w !== null) o[k] = w;
+    }
+    return o;
+  }
+  function netBuildSnap() {
+    const s = {
+      t: 's', l: game.level, w: LEVELS[game.level].world, st: NET_PSTATE.indexOf(game.state),
+      k: game.kills, kn: killsNeeded(), bs: game.bossSpawned ? 1 : 0, et: Math.round(game.endT * 100),
+      cam: Math.round(game.camX), cy: Math.round(game.camYo), fy: Math.round(game.floorY),
+      fl: game.flat ? [Math.round(game.flat.x0), Math.round(game.flat.x1), game.flat.tier] : null,
+      p1: netPState(player), p2: net.p2 ? netPState(net.p2) : null,
+      e: [], pr: [], sa: game.superAtk ? netWire(game.superAtk) : null, pk: net.perkIds.join(',')
+    };
+    const x0 = game.camX - 480, x1 = game.camX + W + 700;
+    for (let i = 0; i < game.enemies.length; i++) {
+      const en = game.enemies[i];
+      if (en.dead || !en.netId || en.x + en.spr.w < x0 || en.x > x1) continue;
+      s.e.push(netEnemyArr(en));
+    }
+    for (let i = 0; i < game.projectiles.length; i++) {
+      const pr = game.projectiles[i];
+      if (pr.dead || pr.x < x0 || pr.x > x1) continue;
+      s.pr.push([String(pr.type || ''), Math.round(pr.x), Math.round(pr.y), pr.vx < 0 ? 0 : 1]);
+    }
+    return s;
+  }
+  function netHostTick(dt) {
+    if (!net.coop || net.role !== 'host' || !net.dc || net.dc.readyState !== 'open') return;
+    net.pingT -= dt;
+    if (net.pingT <= 0) { net.pingT = 1; net.pingAt = performance.now(); netSend({ t: 'p' }); }
+    if (game.t - net.lastSnapSent < NET_SNAP_DT || net.dc.bufferedAmount > 60000) return;
+    net.lastSnapSent = game.t;
+    netSend(netBuildSnap());
+  }
+  // Падение героя в кооперативе: встаёт у напарника через RESPAWN_T; лежат оба — общий проигрыш
+  function netDown(p) {
+    if (p.down) return;
+    p.down = true; p.downT = RESPAWN_T; p.hp = 0; p.vx = 0; p.vy = 0; p.knockVx = 0;
+    p.dashT = 0; p.sinkT = 0; p.sinkH = null; p.biteT = 0; p.combo = 0; p.comboT = 0;
+    game.shake = Math.max(game.shake, 0.7);
+    sfx.die();
+    const o = p === player ? net.p2 : player;
+    if (!o || o.down) { game.deathByPit = false; game.deathBySand = false; game.state = 'dead'; game.endT = 0; }
+  }
+  function netCoopTick(dt) {
+    const ps = [player, net.p2];
+    for (let i = 0; i < 2; i++) {
+      const p = ps[i];
+      if (!p || !p.down) continue;
+      p.downT -= dt;
+      if (p.downT > 0) continue;
+      const o = ps[1 - i] || { x: player.x, y: player.y };
+      p.down = false; p.hp = Math.max(1, Math.round(p.maxHp * 0.6)); p.iframes = 1.6;
+      p.x = clamp((o.x || 160) + (i ? 56 : -56), game.camX + 20, game.camX + W - DINO_W - 20);
+      p.y = (o.y || GROUND_Y - DINO_H) - 10;
+      p.vx = 0; p.vy = 0; p.knockVx = 0; p.surf = null; p.onGround = false; p.dropFrom = null;
+      spawnParticles(p.x + 32, p.y + 30, 16, '#7dfb8a');
+      sfx.perk();
+    }
+    // камера на двоих: середина между героями + мягкие границы кадра (никто не уходит за экран)
+    const want = (player.x + net.p2.x) / 2 + DINO_W / 2 - W / 2;
+    game.camX += (want - game.camX) * Math.min(1, dt * 6);
+    const lo = game.camX + 20, hi = game.camX + W - DINO_W - 20;
+    for (let i = 0; i < 2; i++) { const p = ps[i]; if (p.x < lo) p.x = lo; else if (p.x > hi) p.x = hi; }
+  }
+  // --- Клиент: зеркала врагов/снарядов/супер-атаки и героя хоста (рисуем по снапшоту) ---
+  function netEmptyEnemy(def, spr, color, ai) {
+    return { def: def, spr: spr, color: color, ai: ai, type: def ? def.id : '',
+      x: 0, y: 0, tx: 0, ty: 0, hp: 1, maxHp: 1, dir: -1, tele: 0, stun: 0, flash: 0, dying: false, dyingT: 0,
+      invuln: false, flying: ai === 'fly', spiky: !!(def && def.spiky), vuln: 0, state: '', phase: 1,
+      boss: false, knockVx: 0, dashT: 0, lunge: false, mode: 'hover', atkKind: 'vert', dmg: 0, speed: 0, heal: 0, t: 0 };
+  }
+  function netMakeEnemy(t) {
+    if (t >= 100) {                                      // босс текущего уровня
+      const def = BOSSES[LEVELS[game.level].boss], spr = def.spr;
+      const e = netEmptyEnemy(def, spr, def.color, def.ai || 'ground');
+      e.boss = true; e.def = def;
+      game.banner = { text: 'БОСС!', sub: def.name, t: 0, dur: 1.9, boss: true };
+      sfx.boss();
+      return e;
+    }
+    const id = ENEMY_IDS[t] || ENEMY_IDS[0], def = ENEMY_TYPES[id];
+    return netEmptyEnemy(def, def.spr, def.color, def.ai);
+  }
+  function netApplyEnemies(list) {
+    const seen = {}, arr = list || [];
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i], id = a[0];
+      seen[id] = 1;
+      let e = net.emap[id];
+      if (!e) {
+        e = netMakeEnemy(a[1]);
+        net.emap[id] = e; game.enemies.push(e);
+        e.x = e.tx = a[2]; e.y = e.ty = a[3]; e.hp = a[4]; e.maxHp = a[5];
+      }
+      const boss = !!(a[7] & 8);
+      if (a[4] < e.hp) {                                 // урон по врагу — по разнице HP в снапшоте
+        const d = Math.max(1, Math.round(e.hp - a[4]));
+        spawnParticles(e.x + e.spr.w / 2, e.y + e.spr.h / 2, 5, '#ffffff');
+        if (settings.dmgNumbers) addFloater(e.x + e.spr.w / 2, e.y + 4, d, (boss && (a[12] > 0 || a[13] === 5)) ? '#ffe66a' : '#ffffff');
+        sfx.hit();
+      }
+      e.tx = a[2]; e.ty = a[3]; e.hp = a[4]; e.maxHp = a[5];
+      e.dir = a[6] ? 1 : -1;
+      e.dying = !!(a[7] & 1); e.invuln = !!(a[7] & 2); e.flying = !!(a[7] & 4); e.boss = boss;
+      e.tele = (a[8] > 0 || (a[7] & 16)) ? 0.05 : 0;
+      e.stun = a[9] / 10; e.flash = a[10] ? 0.1 : 0; e.dyingT = a[11] / 20;
+      e.vuln = a[12]; e.state = NET_EST[a[13]] || ''; e.phase = a[14] || 1;
+      if (boss) { e.def = BOSSES[LEVELS[game.level].boss]; game.boss = e; }
+    }
+    for (const id in net.emap) {                         // враг пропал из снапшота — убит
+      if (seen[id]) continue;
+      const e = net.emap[id];
+      delete net.emap[id];
+      const k = game.enemies.indexOf(e);
+      if (k >= 0) game.enemies.splice(k, 1);
+      spawnParticles(e.x + e.spr.w / 2, e.y + e.spr.h / 2, e.boss ? 40 : 14, e.color || '#ffffff');
+      if (e.boss) { sfx.die(); game.shake = Math.max(game.shake, 0.65); if (game.boss === e) game.boss = null; }
+      else sfx.kill();
+    }
+  }
+  function netApplyProjectiles(list) {
+    const arr = list || [], pool = net.prPool;
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i];
+      let pr = pool[i];
+      if (!pr) {
+        const spr = SPR[a[0]] || SPR.spore;
+        pr = { type: a[0], spr: spr, x: a[1], y: a[2], tx: a[1], ty: a[2], vx: a[3] ? 1 : -1, vy: 0,
+          w: spr ? spr.w : 8, h: spr ? spr.h : 8, dmg: 0, dead: false, t: 0 };
+        pool[i] = pr;
+      }
+      pr.tx = a[1]; pr.ty = a[2]; pr.vx = a[3] ? 1 : -1;
+    }
+    pool.length = arr.length;
+    game.projectiles = pool.slice();
+  }
+  function netApplySuper(sa) {
+    if (!sa) { game.superAtk = null; net.hadSa = false; return; }
+    const S = sa, dd = BOSSES[LEVELS[game.level].boss];
+    const sup = (dd.super || [])[clamp(S.ph || 2, 2, 3) - 2] || {};
+    S.def = sup; S.boss = game.boss || null;
+    if (!net.hadSa) {                                    // супер-атака только началась — баннер
+      net.hadSa = true;
+      game.banner = { text: sup.name || 'СУПЕР-АТАКА!', sub: 'СУПЕР-АТАКА!', t: 0, dur: 1.5, boss: false };
+      sfx.boss();
+    }
+    game.superAtk = S;
+  }
+  function netApplyMate(a) {
+    const ch = CHARS[clamp(net.hostChar | 0, 0, CHARS.length - 1)];
+    let m = net.mate;
+    if (!m) { m = net.mate = newPlayer(ch); m.x = a[0]; m.y = a[1]; }
+    m.char = ch; m.tx = a[0]; m.ty = a[1];
+    m.hp = a[2]; m.maxHp = a[3]; m.facing = a[4] ? 1 : -1;
+    m.biteT = a[5] / 60; m.combo = a[6]; m.dashT = a[7] / 60; m.iframes = a[8] / 60;
+    m.onGround = !!a[9]; m.animT = a[10] / 20; m.sinkT = a[11] ? 1 : 0; m.sinkH = null;
+    m.down = !!(a[13] & 1); m.hurtFlash = (a[13] & 2) ? 0.1 : 0; m.hopAir = !!(a[13] & 4);
+  }
+  // Своя позиция в момент t по истории предсказания: [t, x, y, применённая правка X, Y]
+  function netHistAt(t) {
+    const h = net.hist;
+    if (!h.length) return null;
+    if (t <= h[0][0]) return h[0];
+    for (let i = h.length - 1; i > 0; i--) {
+      const a = h[i - 1], b = h[i];
+      if (a[0] <= t) {
+        const k = b[0] > a[0] ? clamp((t - a[0]) / (b[0] - a[0]), 0, 1) : 1;
+        return [t, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k,
+          a[3] + (b[3] - a[3]) * k, a[4] + (b[4] - a[4]) * k];
+      }
+    }
+    return h[0];
+  }
+  function netApplySelf(a) {
+    const hp = a[2], mhp = a[3];
+    if (mhp !== player.maxHp) player.maxHp = mhp;
+    if (hp < player.hp - 0.5) {                          // хост подтвердил урон — вспышка и отбрасывание
+      const d = Math.max(1, Math.round(player.hp - hp));
+      player.hp = hp;
+      if (player.iframes <= 0) {
+        player.iframes = 1.0; player.hurtFlash = 0.2; player.combo = 0; player.comboT = 0;
+        player.vy = Math.min(player.vy, -190); player.onGround = false; player.surf = null;
+        game.shake = Math.max(game.shake, 0.35);
+        spawnParticles(player.x + 32, player.y + 26, 10, '#ff5a4a');
+        if (settings.dmgNumbers) addFloater(player.x + 32, player.y + 2, '-' + d, '#ff6a5a');
+        sfx.hurt();
+      }
+    } else player.hp = hp;
+    const down = !!(a[13] & 1);
+    if ((hp <= 0 || down) && !player.down) { player.down = true; player.downT = RESPAWN_T; player.hp = 0; sfx.die(); game.shake = 0.7; }
+    if (!down && player.down) {                          // возрождение: хост вернул героя к напарнику
+      player.down = false; player.x = a[0]; player.y = a[1]; player.vx = 0; player.vy = 0;
+      player.knockVx = 0; player.surf = null; player.onGround = false; player.sinkT = 0; player.sinkH = null;
+      player.iframes = 1.6; player.hurtFlash = 0; player.biteT = 0; player.combo = 0; player.dashT = 0;
+      net.errX = 0; net.errY = 0; net.appX = 0; net.appY = 0; net.hist.length = 0;
+    }
+    if (player.down) { net.errX = 0; net.errY = 0; return; }
+    // Снимок хоста показывает нашего героя на RTT назад, поэтому сравниваем его со СВОЕЙ позицией
+    // в тот же момент (net.hist): чистое отставание по пингу расхождения не даёт — телепортов нет.
+    // Расхождение гасим плавно (net.errX/errY -> netClientPlay) и лишь при большом — прыгаем к хосту.
+    if (net.rtt > 0 && net.hist.length) {
+      const h = netHistAt(game.t - net.rtt / 1000);
+      if (h) {
+        // нужно ещё поправить: ошибка на тот момент минус уже применённые с тех пор правки
+        const ex = a[0] - h[1] + h[3] - net.appX, ey = a[1] - h[2] + h[4] - net.appY;
+        const d2 = ex * ex + ey * ey;
+        if (d2 > NET_SNAP_ERR * NET_SNAP_ERR) {          // серьёзное расхождение (возрождение/телепорт) — прыгаем
+          player.x = a[0]; player.y = a[1]; player.vx = 0; player.surf = null; player.onGround = false;
+          net.errX = 0; net.errY = 0; net.appX = 0; net.appY = 0; net.hist.length = 0;
+        } else if (d2 > NET_CORR_MIN * NET_CORR_MIN) {    // мелкое — плавная подтяжка
+          net.errX = ex; net.errY = ey;
+        } else { net.errX = 0; net.errY = 0; }
+      }
+    }
+    if (a[14] !== player.dashCharges) player.dashCharges = a[14];
+  }
+  function netApplyPerks(str) {
+    const ids = str ? String(str).split(',') : [];
+    player.perkCounts = {};
+    for (let i = 0; i < ids.length; i++) if (ids[i]) player.perkCounts[ids[i]] = (player.perkCounts[ids[i]] || 0) + 1;
+    recalcStats(player);
+  }
+  function netApplySnap(m) {
+    if (!net.coop) return;
+    if (m.l !== game.level) netClientLevel(m.l, m.w);
+    const st = NET_PSTATE[m.st] || 'play';
+    if (st !== game.state && (st === 'play' || st === 'perk' || st === 'pause' || st === 'dead')) game.state = st;
+    if (typeof m.et === 'number' && (st === 'dead' || st === 'perk')) game.endT = m.et / 100;
+    game.kills = m.k | 0; game.needKills = m.kn | 0; game.bossSpawned = !!m.bs;
+    net.camT = m.cam; net.cyT = m.cy; game.floorY = m.fy;
+    game.flat = m.fl ? { x0: m.fl[0], x1: m.fl[1], tier: m.fl[2] } : null;
+    if (m.pk !== net.perkStr) { net.perkStr = m.pk || ''; netApplyPerks(net.perkStr); }
+    if (m.p2) netApplySelf(m.p2);
+    netApplyEnemies(m.e);
+    netApplyProjectiles(m.pr);
+    netApplySuper(m.sa);
+    netApplyMate(m.p1);
+  }
+  // Смена уровня на клиенте: биом приходит от хоста (world), рельеф дальше детерминирован
+  function netClientLevel(l, w) {
+    while (LEVELS.length <= l) ensureLevel(LEVELS.length);
+    LEVELS[l] = makeLevel(l, l > 0 ? LEVELS[l - 1].world : -1, w);
+    net.emap = {}; net.prPool = []; net.hadSa = false;
+    net.hist.length = 0; net.errX = 0; net.errY = 0; net.appX = 0; net.appY = 0;
+    startLevel(l);
+  }
+  // Старт забега на клиенте по команде хоста ('go'): свой герой, та же последовательность биомов
+  function netClientRun(m) {
+    if (net.role !== 'client') return;
+    net.on = true; net.coop = true; net.sim = false; net.players = 2;
+    net.emap = {}; net.prPool = []; net.hadSa = false; net.perkIds = []; net.perkStr = '';
+    net.mate = null; net.wasJB = false; net.wasDash = false; net.lastK = -1;
+    net.hist.length = 0; net.errX = 0; net.errY = 0; net.appX = 0; net.appY = 0;
+    charSel = clamp(charSel, 0, CHARS.length - 1);
+    LEVELS.length = 0;
+    for (let i = 0; i < RUN_LEVELS; i++) ensureLevel(i);
+    LEVELS[0] = makeLevel(0, -1, m.w | 0);
+    startRun(true);
+    player.x = 240;                                      // там же, где второй герой на хосте (без рывка на старте)
+    net.lastSnapAt = game.t;
+    sfx.perk();
+  }
+  // Кадр клиента: своё управление и предсказание своего героя, мир — по снапшотам хоста
+  function netClientPlay(dt) {
+    netClientInput(dt);
+    // Плавная правка позиции своего героя после сверки со снимком хоста: не быстрее NET_CORR_SPEED,
+    // поэтому при пинге 200–300 мс герой не дёргается и не телепортируется
+    const cLen = Math.sqrt(net.errX * net.errX + net.errY * net.errY);
+    if (cLen > 0.01) {
+      const step = Math.min(cLen, NET_CORR_SPEED * dt);
+      const sx = net.errX / cLen * step, sy = net.errY / cLen * step;
+      player.x += sx; player.y += sy;
+      net.errX -= sx; net.errY -= sy; net.appX += sx; net.appY += sy;
+    } else { net.errX = 0; net.errY = 0; }
+    if (game.state === 'play' && !player.down) {
+      const abKeys = keys;                         // «БОТ»: ввод бота (посчитан в netClientInput)
+      if (autoBot.on) keys = autoBot.keys;
+      updatePlayer(dt);
+      keys = abKeys;
+      updateTongues(dt, player);
+      net.hist.push([game.t, player.x, player.y, net.appX, net.appY]);   // история предсказания для сверки
+      while (net.hist.length > 2 && game.t - net.hist[0][0] > 2.5) net.hist.shift();
+    }
+    updateParticles(dt);
+    updateFloaters(dt);
+    updateWorld();
+    const k = Math.min(1, dt * 18);                      // плавное подтягивание зеркал к целям снапшота
+    for (let i = 0; i < game.enemies.length; i++) { const e = game.enemies[i]; e.x += (e.tx - e.x) * k; e.y += (e.ty - e.y) * k; }
+    for (let i = 0; i < game.projectiles.length; i++) { const pr = game.projectiles[i]; pr.x += (pr.tx - pr.x) * k; pr.y += (pr.ty - pr.y) * k; }
+    if (net.mate) { net.mate.x += (net.mate.tx - net.mate.x) * k; net.mate.y += (net.mate.ty - net.mate.y) * k; }
+    if (net.mate) {                                      // камера как на хосте (середина между героями) — без лага пинга
+      const want = (player.x + net.mate.x) / 2 + DINO_W / 2 - W / 2;
+      game.camX += (want - game.camX) * Math.min(1, dt * 6);
+    } else game.camX += (net.camT - game.camX) * Math.min(1, dt * 14);
+    game.camYo += (net.cyT - game.camYo) * Math.min(1, dt * 14);
+    if (game.banner) { game.banner.t += dt; if (game.banner.t > game.banner.dur) game.banner = null; }
+    if (game.shake > 0) game.shake = Math.max(0, game.shake - dt * 1.7);
+    net.pingT -= dt;
+    if (net.pingT <= 0) { net.pingT = 1; net.pingAt = performance.now(); netSend({ t: 'p' }); }
+    if (game.t - net.lastSnapAt > 3) netAbort('СВЯЗЬ ПОТЕРЯНА');
+  }
+  // Ввод клиента хосту: маска клавиш + фронты (прыжок, дэш) — по изменению и 8 раз в секунду
+  function netClientInput(dt) {
+    let k = 0;
+    if (autoBot.on) {
+      autoBotDrive(player, net.mate, dt);          // автопилот «БОТ»: ввод бота ведёт своего героя
+      k = autoBot.inp.k;
+    } else {
+      if (keys['ArrowLeft']) k |= 1;
+      if (keys['ArrowRight']) k |= 2;
+      if (keys['ArrowDown'] || keys['KeyS']) k |= 4;
+      if (keys['KeyA']) k |= 8;
+    }
+    let j = 0, d = 0;
+    if (player.jumpBuf > 0 && !net.wasJB) j = 1;
+    net.wasJB = player.jumpBuf > 0;
+    if (player.dashT > 0 && !net.wasDash) d = player.dashVx > 0 ? 1 : -1;
+    net.wasDash = player.dashT > 0;
+    if (k !== net.lastK || j || d || game.t - net.lastInAt > 0.12) {
+      net.lastK = k; net.lastInAt = game.t;
+      netSend({ t: 'i', k: k, j: j, d: d });
+    }
+  }
+  // --- Экран сети: лобби, создание игры, вход, выбор героя, старт ---
+  function netSigStart() {
+    if (net.mq && net.mq.open) { mqSend(net.mq, 'sub', NET_APP + '/lobby'); return; }
+    net.sigOk = false;
+    net.mq = netMqConnect(function (mq) { net.err = ''; mqSend(mq, 'sub', NET_APP + '/lobby'); },
+      function () { net.sigOk = false; net.err = 'ЛОББИ НЕДОСТУПНО — ПРОВЕРЬТЕ ИНТЕРНЕТ (R — ПОВТОР)'; });
+  }
+  function netEnter() {
+    if (game.state !== 'title' && game.state !== 'net') return;
+    game.state = 'net'; net.phase = 'lobby'; net.err = ''; net.lobby = {}; net.sel = 0;
+    net.role = ''; net.id = ''; net.peer = ''; net.partnerName = '';
+    net.bot = null; net.on = false; net.coop = false; net.sim = true; net.players = 1;
+    netCloseRtc();
+    if (!net.name) net.name = 'ИГРОК-' + Math.floor(10 + Math.random() * 90);
+    netSigStart();
+    sfx.perk();
+  }
+  function netLeave() {
+    netPubLobby({ t: 'bye', c: net.myCid });
+    netSend({ t: 'bye' });
+    netCloseRtc();
+    net.role = ''; net.id = ''; net.phase = 'off'; net.err = ''; net.partnerName = '';
+    net.bot = null; net.on = false; net.coop = false; net.sim = true; net.players = 1;
+    game.state = 'title';
+    sfx.bite(1);
+  }
+  function netFail(msg) {
+    net.err = msg || '';
+    netSend({ t: 'bye' });
+    netCloseRtc();
+    net.role = ''; net.phase = 'lobby'; net.peer = ''; net.id = '';
+    if (game.state !== 'net') game.state = 'net';
+    sfx.die();
+  }
+  // Обрыв связи: в бою — выход на титул с сообщением, в лобби — ошибка на экране сети
+  function netAbort(msg) {
+    const playing = net.on;
+    netSend({ t: 'bye' });
+    netCloseRtc();
+    net.on = false; net.coop = false; net.sim = true; net.players = 1;
+    net.p2 = null; net.mate = null; net.emap = {}; net.prPool = []; net.perkIds = []; net.perkStr = '';
+    net.role = ''; net.id = ''; net.phase = 'lobby'; net.rtt = 0;
+    net.bot = null;
+    if (playing) {
+      game.state = 'title';
+      game.netMsg = msg ? { text: msg, t: 0 } : null;
+      sfx.die();
+    } else netFail(msg);
+  }
+  function netHostCreate() {
+    if (!net.mq || !net.mq.open) { net.err = 'ЛОББИ НЕДОСТУПНО — ПРОВЕРЬТЕ ИНТЕРНЕТ'; return; }
+    netCloseRtc();
+    net.role = 'host'; net.phase = 'host'; net.err = ''; net.peer = ''; net.partnerName = '';
+    net.bot = null; net.cliChar = (charSel + 1) % CHARS.length;   // герой бота по умолчанию — другой герой
+    net.id = 'D' + Math.random().toString(36).slice(2, 5).toUpperCase();
+    mqSend(net.mq, 'sub', NET_APP + '/g/' + net.id);
+    net.hbT = 0;
+    sfx.perk();
+  }
+  function netJoin(id) {
+    const g = net.lobby[id];
+    if (!g || !net.mq || !net.mq.open) return;
+    netCloseRtc();
+    net.role = 'client'; net.phase = 'conn'; net.err = ''; net.partnerName = '';
+    net.bot = null;
+    net.id = id; net.hostCid = g.c;
+    mqSend(net.mq, 'sub', NET_APP + '/g/' + id);
+    netPubGame({ t: 'join', from: net.myCid, to: g.c, v: NET_VER });
+    sfx.perk();
+  }
+  function netLobbyIds() {
+    const ids = Object.keys(net.lobby);
+    ids.sort(function (a, b) { return net.lobby[b].t - net.lobby[a].t; });
+    return ids;
+  }
+  // Хост жмёт ПРОБЕЛ в лобби: старт совместного забега (с игроком или с ботом)
+  function netHostStart() {
+    if (net.role !== 'host' || net.phase !== 'ready') return;
+    if (!net.bot && (!net.dc || net.dc.readyState !== 'open')) return;
+    net.on = true; net.coop = true; net.sim = true; net.players = 2;
+    startRun();                          // внутри — netRunInit: второй герой + 'go' клиенту
+  }
+  // Хост создал лобби и берёт бота вместо второго игрока (клавиша B или кнопка на экране)
+  function netHostBot() {
+    if (net.role !== 'host' || net.phase !== 'host') return;
+    net.bot = { dashWait: 0, jumpDir: 0, stuck: 0, lastX: 0, down: false };
+    net.phase = 'ready'; net.partnerName = 'БОТ';
+    net.cliChar = clamp(net.cliChar | 0, 0, CHARS.length - 1);
+    sfx.perk();
+  }
+  // Старт забега вдвоём (после startLevel(0)): хост создаёт второго героя и шлёт клиенту 'go'
+  function netRunInit() {
+    net.uid = 0; net.emap = {}; net.prPool = []; net.hadSa = false;
+    net.lastSnapSent = 0; net.snapT = 0; net.pingT = 0;
+    if (net.role !== 'host') return;
+    net.perkIds = []; net.inp = { k: 0, j: 0, dash: 0 }; net.p2keys = Object.create(null);
+    const p2 = net.p2 = newPlayer(CHARS[clamp(net.cliChar | 0, 0, CHARS.length - 1)]);
+    resetPlayer(p2);
+    p2.x = 240; p2.y = GROUND_Y - DINO_H; p2.hp = p2.maxHp; p2.down = false; p2.downT = 0;
+    p2.biteId = 1000000;                 // свои номера укусов: иначе удар второго героя гасился бы об e.biteId первого
+    netSend({ t: 'go', w: LEVELS[0].world });
+  }
+  // Перк в кооперативе применяется обоим героям (статы у каждого свои — считаются от базы героя)
+  function netApplyPerk(id, p) {
+    const me = player;
+    if (p && p !== me) player = p;
+    player.perkCounts[id] = (player.perkCounts[id] || 0) + 1;
+    for (let i = 0; i < PERKS.length; i++) if (PERKS[i].id === id) PERKS[i].apply();
+    recalcStats(player);
+    if (p && p !== me) player = me;
+  }
+  // Кадр лобби: протухание анонсов, heartbeat хоста, пинг до напарника
+  function netTick(dt) {
+    for (const id in net.lobby) if (game.t - net.lobby[id].t > 6) delete net.lobby[id];
+    if (net.role === 'host' && net.phase === 'host') {
+      net.hbT -= dt;
+      if (net.hbT <= 0) { net.hbT = 2; netPubLobby({ t: 'game', g: net.id, n: net.name, c: net.myCid, v: NET_VER }); }
+    }
+    if (net.phase === 'ready') {
+      net.pingT -= dt;
+      if (net.pingT <= 0) { net.pingT = 1; net.pingAt = performance.now(); netSend({ t: 'p' }); }
+    }
+  }
+  function netKey(code) {
+    if (code === 'Escape') { netLeave(); return; }
+    if (net.phase === 'ready') {
+      if (code === 'ArrowLeft' || code === 'ArrowRight') {
+        charSel = (charSel + (code === 'ArrowLeft' ? CHARS.length - 1 : 1)) % CHARS.length;
+        netSend({ t: 'ch', ch: charSel });
+        sfx.bite(1);
+        return;
+      }
+      if ((code === 'Space' || code === 'Enter') && net.role === 'host') netHostStart();
+      return;
+    }
+    if (net.phase === 'host' || net.phase === 'conn') {
+      if (code === 'KeyX') netLeave();
+      if (net.phase === 'host') {
+        if (code === 'KeyB') { netHostBot(); return; }
+        if (code === 'ArrowLeft' || code === 'ArrowRight') {
+          net.cliChar = (clamp(net.cliChar | 0, 0, CHARS.length - 1) +
+            (code === 'ArrowLeft' ? CHARS.length - 1 : 1)) % CHARS.length;
+          sfx.bite(1);
+        }
+      }
+      return;
+    }
+    if (code === 'KeyR') { net.err = ''; netSigStart(); return; }
+    if (!net.sigOk) return;
+    const ids = netLobbyIds(), n = ids.length + 1;
+    if (code === 'ArrowUp') { net.sel = (net.sel + n - 1) % n; sfx.bite(1); return; }
+    if (code === 'ArrowDown') { net.sel = (net.sel + 1) % n; sfx.bite(1); return; }
+    if (code === 'Space' || code === 'Enter') {
+      if (net.sel === 0) netHostCreate(); else if (ids[net.sel - 1]) netJoin(ids[net.sel - 1]);
+    }
+  }
+  function netClick(pt) {
+    if (net.phase === 'ready') {
+      for (let i = 0; i < net.rects.length; i++) {
+        const r = net.rects[i];
+        if (r.act === 'char' && pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
+          charSel = r.i; netSend({ t: 'ch', ch: charSel }); sfx.bite(1); return;
+        }
+      }
+      if (net.role === 'host') netHostStart();
+      return;
+    }
+    if (net.phase === 'host') {                          // кнопка «ВЗЯТЬ БОТА» в созданном лобби
+      for (let i = 0; i < net.rects.length; i++) {
+        const r = net.rects[i];
+        if (r.act === 'bot' && pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) { netHostBot(); return; }
+      }
+      return;
+    }
+    if (net.phase !== 'lobby' || !net.sigOk) return;
+    for (let i = 0; i < net.rects.length; i++) {
+      const r = net.rects[i];
+      if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
+        net.sel = r.i;
+        if (r.act === 'create') netHostCreate(); else if (r.id) netJoin(r.id);
+        return;
+      }
+    }
+  }
+  // --- Отрисовка экрана сети ---
+  function drawNetWait(txt) {
+    ctx.fillStyle = 'rgba(6,12,20,0.78)';
+    ctx.fillRect(0, 0, W, H);
+    text(txt, W / 2, 196, 26, '#ffe66a', 'center');
+    text('СЕТЕВАЯ ИГРА · 2 ИГРОКА', W / 2, 244, 13, '#9fb4cd', 'center');
+  }
+  function drawNet() {
+    ctx.fillStyle = 'rgba(6,12,20,0.74)';
+    ctx.fillRect(0, 0, W, H);
+    net.rects = [];
+    text('СЕТЕВАЯ ИГРА · 2 ИГРОКА', W / 2, 20, 24, '#ffe66a', 'center');
+    const ph = net.phase;
+    if (ph === 'ready') {                                // подключено: выбор героя и старт
+      text(net.bot ? 'БОТ-НАПАРНИК: ' + (net.partnerName || 'БОТ') + '  ·  ГОТОВ К СТАРТУ'
+        : 'ПОДКЛЮЧЕНО!  НАПАРНИК: ' + (net.partnerName || '—') + '  ·  PING ' + net.rtt + ' МС',
+        W / 2, 62, 15, '#7dfb8a', 'center');
+      text('ТВОЙ ГЕРОЙ:  ←  ' + CHARS[charSel].name + '  →', W / 2, 96, 18, '#eaf3ff', 'center');
+      for (let i = 0; i < CHARS.length; i++) {
+        const ch = CHARS[i], sel = i === charSel;
+        const x = W / 2 - 244 + i * 254, y0 = 124;
+        net.rects.push({ x: x, y: y0, w: 234, h: 118, i: i, act: 'char' });
+        ctx.fillStyle = sel ? '#22364c' : '#111a24'; ctx.fillRect(x, y0, 234, 118);
+        ctx.fillStyle = sel ? '#ffe66a' : '#2f4761';
+        ctx.fillRect(x, y0, 234, 4); ctx.fillRect(x, y0 + 114, 234, 4);
+        ctx.fillRect(x, y0, 4, 118); ctx.fillRect(x + 230, y0, 4, 118);
+        ctx.drawImage(SPR[ch.sprStand].normal, x + 12, y0 + 40);
+        text(ch.name, x + 84, y0 + 14, 14, sel ? '#ffffff' : '#cfdcea', 'left');
+        if (sel) text('ВЫБРАН', x + 84, y0 + 96, 11, '#ffe66a', 'left');
+      }
+      text('У напарника: ' + CHARS[clamp(net.cliChar | 0, 0, CHARS.length - 1)].name +
+        (net.role === 'client' ? ' (хост)' : (net.bot ? ' (бот)' : '')), W / 2, 262, 13, '#9fd4ff', 'center');
+      text('HP монстров и боссов +75% за второго игрока', W / 2, 284, 13, '#9fd4ff', 'center');
+      if (net.role === 'host') {
+        if (Math.floor(game.t * 2) % 2 === 0) text('ПРОБЕЛ / ENTER — СТАРТ', W / 2, 326, 22, '#ffffff', 'center');
+      } else text('ЖДЁМ СТАРТА ХОСТА...', W / 2, 326, 18, '#cfe0f0', 'center');
+      text('Esc — выйти в меню', W / 2, 424, 12, '#7f95ae', 'center');
+      return;
+    }
+    const ids = netLobbyIds();
+    const stTxt = net.err ? net.err :
+      (ph === 'host' ? 'ИГРА ' + net.id + ' СОЗДАНА — ЖДЁМ ВТОРОГО ИГРОКА...' :
+        (ph === 'conn' ? 'ПОДКЛЮЧЕНИЕ К ИГРЕ...' :
+          (net.sigOk ? 'ЛОББИ: ИГР ' + ids.length : 'ПОДКЛЮЧЕНИЕ К ЛОББИ...')));
+    text(stTxt, W / 2, 62, 15, net.err ? '#ff7a6a' : '#cfe0f0', 'center');
+    if (ph === 'host' || ph === 'conn') {
+      text(ph === 'host' ? 'Напарник увидит игру в списке лобби и войдёт сам (без пароля)'
+        : 'ЖДЁМ ОТВЕТА ХОСТА... (NAT/файрвол могут помешать)', W / 2, 130, 14, '#9fb4cd', 'center');
+      if (ph === 'host') {                               // вместо игрока можно взять бота
+        const bx = W / 2 - 190, by = 166, bw = 380, bh = 38;
+        net.rects.push({ x: bx, y: by, w: bw, h: bh, act: 'bot' });
+        ctx.fillStyle = '#14283a'; ctx.fillRect(bx, by, bw, bh);
+        ctx.fillStyle = '#7dfb8a';
+        ctx.fillRect(bx, by, 4, bh); ctx.fillRect(bx + bw - 4, by, 4, bh);
+        text('B — ВЗЯТЬ БОТА ВМЕСТО ИГРОКА', W / 2, by + 11, 15, '#eaf3ff', 'center');
+        text('герой бота (← →): ' + CHARS[clamp(net.cliChar | 0, 0, CHARS.length - 1)].name,
+          W / 2, 224, 13, '#9fd4ff', 'center');
+      }
+      text('X — отмена', W / 2, 424, 12, '#7f95ae', 'center');
+      return;
+    }
+    const rows = [{ act: 'create', label: '+ СОЗДАТЬ ИГРУ' }];
+    for (let i = 0; i < ids.length; i++) {
+      const g = net.lobby[ids[i]];
+      rows.push({ act: 'join', id: g.id, label: g.name + '   ·   игра ' + g.id + '   ·   войти  →' });
+    }
+    net.sel = clamp(net.sel, 0, rows.length - 1);
+    const y0 = 96, rh = 30;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i], y = y0 + i * rh, sel = i === net.sel, x = 150, w = 500;
+      net.rects.push({ x: x, y: y, w: w, h: rh - 6, i: i, act: r.act, id: r.id });
+      ctx.fillStyle = sel ? '#22364c' : '#111a24';
+      ctx.fillRect(x, y, w, rh - 6);
+      ctx.fillStyle = sel ? '#ffe66a' : '#2f4761';
+      ctx.fillRect(x, y, 4, rh - 6); ctx.fillRect(x + w - 4, y, 4, rh - 6);
+      text(r.label, x + 16, y + 6, 14, sel ? '#ffffff' : '#cfdcea', 'left');
+    }
+    if (!ids.length) text('Игр пока нет — создайте свою, и напарник увидит её в списке', W / 2, y0 + rh + 8, 13, '#8fa6bd', 'center');
+    text('↑ ↓ — выбор   ·   ПРОБЕЛ / ENTER — создать или войти   ·   Esc — назад', W / 2, 400, 13, '#9fb4cd', 'center');
+    text('Соединение напрямую (WebRTC). HP монстров и боссов +75% за второго игрока.', W / 2, 424, 12, '#7f95ae', 'center');
+  }
   /* ===================== ВВОД И ЗАПУСК ===================== */
   // Раскладка: A — укус, Пробел / ↑ / W — прыжок, ← / → — ходьба.
   function onKeyDown(code) {
@@ -5310,12 +6676,20 @@
     if (st === 'title') {
       if (code === 'ArrowLeft') { charSel = (charSel + CHARS.length - 1) % CHARS.length; sfx.bite(1); return; }
       if (code === 'ArrowRight') { charSel = (charSel + 1) % CHARS.length; sfx.bite(1); return; }
-      if (code === 'Space' || code === 'Enter') { startRun(); return; }
+      if (code === 'KeyN') { netEnter(); return; }
+      if (code === 'Space' || code === 'Enter') { game.netMsg = null; startRun(); return; }
     }
+    if (st === 'net') { netKey(code); return; }   // лобби/подключение/выбор героя
     if (st === 'play') {
+      if (code === 'KeyB') { autoBotToggle(); return; }        // «БОТ»: вкл/выкл автопилот героя
+      if (autoBot.on && code !== 'Escape' && code !== 'KeyP' && code !== 'KeyM') return;   // управление у бота
       if (code === 'KeyA') { tryBite(); return; }
       if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW') { player.jumpBuf = 0.14; return; }
-      if (code === 'Escape' || code === 'KeyP') { pauseGame(); return; }
+      if (code === 'Escape' || code === 'KeyP') {
+        if (net.coop && !net.sim) { netSend({ t: 'pause' }); return; }   // клиент сети: паузу включает хост
+        pauseGame();
+        return;
+      }
       if ((code === 'ArrowLeft' || code === 'ArrowRight') && (keys['ShiftLeft'] || keys['ShiftRight'])) {
         tryDash(code === 'ArrowLeft' ? -1 : 1);   // Shift + направление = дэш
         return;
@@ -5327,6 +6701,10 @@
       }
     }
     if (st === 'pause') {
+      if (net.coop && !net.sim) {              // клиент сети: только снять паузу (её держит хост)
+        if (code === 'Escape' || code === 'KeyP' || code === 'Space' || code === 'Enter') netSend({ t: 'pause' });
+        return;
+      }
       if (balOpen) {                           // открыто меню БАЛАНС (правка характеристик)
         if (code === 'Escape' || code === 'KeyP' || code === 'Backspace') { balOpen = false; balMsg = ''; return; }
         if (code === 'ArrowUp') { balSel = Math.max(0, balSel - 1); sfx.bite(1); return; }
@@ -5366,12 +6744,19 @@
       if (code === 'Digit3') { setDiff(2); return; }
     }
     if (st === 'perk') {
+      if (code === 'KeyB') { autoBotToggle(); return; }
+      if (net.coop && !net.sim) return;        // перк выбирает хост (клиент ждёт)
       const n = game.perkChoices.length || 1;
       if (code === 'ArrowLeft') { game.perkSel = (game.perkSel + n - 1) % n; sfx.bite(); return; }
       if (code === 'ArrowRight') { game.perkSel = (game.perkSel + 1) % n; sfx.bite(); return; }
       if ((code === 'Space' || code === 'Enter') && game.endT > 0.25) { choosePerk(); return; }
     }
-    if ((st === 'dead' || st === 'victory') && (code === 'Space' || code === 'Enter') && game.endT > 0.5) { startRun(); return; }
+    if ((st === 'dead' || st === 'victory') && code === 'KeyB') { autoBotToggle(); return; }
+    if ((st === 'dead' || st === 'victory') && (code === 'Space' || code === 'Enter') && game.endT > 0.5) {
+      if (net.coop && !net.sim) netSend({ t: 'restart' });   // клиент сети: перезапуск делает хост
+      else startRun();
+      return;
+    }
     if (code === 'KeyM') sfx.toggle();
   }
 
@@ -5432,16 +6817,20 @@
   function onMouseDown(e) {
     const pt = canvasPos(e);
     if (game.state === 'title') {
+      const tr = net.titleRect;                       // кнопка «СЕТЕВАЯ ИГРА»
+      if (tr && pt.x >= tr.x && pt.x <= tr.x + tr.w && pt.y >= tr.y && pt.y <= tr.y + tr.h) { netEnter(); return; }
       for (let i = 0; i < charRects.length; i++) {
         const r = charRects[i];
         if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
-          if (charSel === r.i) { startRun(); return; }   // тап по выбранной карточке — в бой
+          if (charSel === r.i) { game.netMsg = null; startRun(); return; }   // тап по выбранной карточке — в бой
           charSel = r.i; sfx.bite(1); return;
         }
       }
-      startRun(); return;
+      game.netMsg = null; startRun(); return;
     }
+    if (game.state === 'net') { netClick(pt); return; }
     if (game.state === 'perk') {
+      if (net.coop && !net.sim) return;
       for (let i = 0; i < perkRects.length; i++) {
         const r = perkRects[i];
         if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
@@ -5452,8 +6841,12 @@
       }
       return;
     }
-    if ((game.state === 'dead' || game.state === 'victory') && game.endT > 0.5) { startRun(); return; }
+    if ((game.state === 'dead' || game.state === 'victory') && game.endT > 0.5) {
+      if (net.coop && !net.sim) netSend({ t: 'restart' }); else startRun();
+      return;
+    }
     if (game.state === 'pause') {
+      if (net.coop && !net.sim) { netSend({ t: 'pause' }); return; }   // клиент сети снимает паузу через хоста
       if (biomesOpen) {                        // меню БИОМЫ: строки локаций и кнопки
         for (let i = 0; i < biomeRects.length; i++) {
           const r = biomeRects[i];
@@ -5533,11 +6926,16 @@
       return;
     }
     if (game.state === 'play') {
+      const bb = BOT_BTN;                       // кнопка «БОТ» справа под шестерёнкой — вкл/выкл автопилот
+      if (pt.x >= bb.x - 6 && pt.x <= bb.x + bb.w + 6 && pt.y >= bb.y - 6 && pt.y <= bb.y + bb.h + 6) {
+        autoBotToggle();
+        return;
+      }
       if (pt.x >= GEAR.x - 6 && pt.x <= GEAR.x + GEAR.w + 6 && pt.y >= GEAR.y - 6 && pt.y <= GEAR.y + GEAR.h + 6) {
         pauseGame();
         return;
       }
-      tryBite();
+      if (!autoBot.on) tryBite();
     }
   }
 
@@ -5759,7 +7157,14 @@
       ensureLevel: ensureLevel, MUSIC: MUSIC, sfx: sfx, addFloater: addFloater,
       VERSION: VERSION, ATK: ATK, ATK_BASE: ATK_BASE, BAL_ROWS: BAL_ROWS, balGet: balGet, balSet: balSet,
       TIER_MAX: TIER_MAX,
-      balClipText: balClipText, balReset: balReset, touchUI: touchUI, touchDash: touchDash
+      balClipText: balClipText, balReset: balReset, touchUI: touchUI, touchDash: touchDash,
+      // сетевой режим (проверяется test/net-check.js на «петле» из двух экземпляров игры)
+      net: net, netOnMsg: netOnMsg, netHostStart: netHostStart, netClientRun: netClientRun,
+      netBuildSnap: netBuildSnap, netApplySnap: netApplySnap, netKey: netKey, netTick: netTick,
+      netStepP2: netStepP2, netCoopTick: netCoopTick, netDown: netDown, netApplyPerk: netApplyPerk, netClick: netClick,
+      netEnter: netEnter, netLeave: netLeave, netPartner: netPartner, COOP_HP_MUL: COOP_HP_MUL,
+      // автопилот «БОТ»
+      autoBot: autoBot, autoBotToggle: autoBotToggle, BOT_BTN: BOT_BTN
     };
     // метрики героя (ярусы/разрывы/кувшинки) пересчитываются при выборе персонажа — отдаём актуальные значения
     ['TIER_STEP', 'JUMP_H', 'JUMP_LEN', 'GAP_J', 'GAP_DASH_MIN', 'GAP_DASH_MAX', 'PAD_STEP'].forEach(function (k) {
