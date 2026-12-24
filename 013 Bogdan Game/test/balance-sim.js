@@ -58,8 +58,8 @@ function playthrough(seed, opts) {
   const DT = 1 / 60;
   D.start();
 
-  let t = 0, deaths = 0, nextThink = 0, deadWait = 0, perkCount = 0, wasDead = false, cross = 0, brainDir = 0;
-  let lastBotX = 0, botStuck = 0;
+  let t = 0, deaths = 0, nextThink = 0, deadWait = 0, perkCount = 0, wasDead = false, brainDir = 0;
+  let lastBotX = 0, botStuck = 0, dashWant = 0, jumpDir = 0;
   let totalDmg = 0, lastDmg = 0, bestKills = 0;
   const perkOrder = ['dmg', 'hp', 'armor', 'regen', 'speed'];
   const log = { deaths: 0, levels: [] };
@@ -104,17 +104,6 @@ function playthrough(seed, opts) {
     const dx = target ? (target.x + target.spr.w / 2) - (player.x + 32) : 0;
     // «руки»: человек жмёт A (укус), пока враг в зоне укуса
     if (target && Math.abs(dx) < 125 && player.facing === (dx > 0 ? 1 : -1)) D.press('KeyA');
-    // враг на пригорке выше — подходим и запрыгиваем на уступ (как человек), но не прыгаем в опасность
-    if (target && target.y + target.spr.h < player.y - 24 && Math.abs(dx) < 150 && player.onGround) {
-      const dirK = dx > 12 ? 'ArrowRight' : dx < -12 ? 'ArrowLeft' : null;
-      const landX = player.x + 32 + (dx > 0 ? 144 : -144);
-      const landHaz = game.hazards.some((h) => landX > h.x + 10 && landX < h.x + h.w - 10 &&
-        !(h.pads && h.pads.some((pd) => landX > pd.x && landX < pd.x + pd.w)));
-      if (!landHaz) {
-        if (dirK) D.keys[dirK] = true;
-        D.press('ArrowUp');
-      }
-    }
     if (t >= nextThink) {
       nextThink = t + opts.react;
       const k = D.keys;
@@ -139,7 +128,10 @@ function playthrough(seed, opts) {
         const cx = player.x + 32;
         return game.hazards.some((h) => cx > h.x - 190 && cx < h.x + h.w + 190);
       })();
-      if (danger && opts.smart) {
+      // у края площадки/обрыва (в пределах длины прыжка) «прыжок на месте» сносит в пропасть — там не прыгаем
+      const supT = player.onGround ? D.supportAt(player.x + 32, player.y + 64) : null;
+      const nearEdge = !!(supT && supT.ref && (supT.ref.x1 - (player.x + 32) < 170 || (player.x + 32) - supT.ref.x0 < 170));
+      if (danger && opts.smart && !nearEdge) {
         k['ArrowLeft'] = false; k['ArrowRight'] = false;   // прыжок на месте через снаряд (никуда не улетаем)
         D.press('ArrowUp');
       } else if (charge && opts.smart && player.dashCharges >= 2 && !nearHaz && Math.abs(dx) < 300 &&
@@ -155,74 +147,93 @@ function playthrough(seed, opts) {
       } else if (target) {
         const toward = dx > 0 ? 1 : -1;
         const key = toward > 0 ? 'ArrowRight' : 'ArrowLeft';
-        // шаг в сторону не должен заводить вплотную к краю опасности (отброс/толчок сбросит вниз)
-        const cx0 = player.x + 32;
-        const cx1 = cx0 + (toward > 0 ? 34 : -34);
-        const stepBad = game.hazards.some((h) => (toward > 0 ? (cx0 < h.x && cx1 > h.x - 80) : (cx0 > h.x + h.w && cx1 < h.x + h.w + 80)));
+        // края и разрывы разруливают «ноги»: мозг просто идёт к цели
         if (player.facing !== toward) k[key] = true;          // развернуться к врагу
-        else if (Math.abs(dx) > 88 && !stepBad) k[key] = true; // подойти (не в опасность)
+        else if (Math.abs(dx) > 88) k[key] = true;            // подойти
       } else {
         k['ArrowRight'] = true;
       }
     }
 
-    // «ноги» (после «мозга»): опасности перепрыгиваем, прицеливаясь в ближайшую кувшинку/берег впереди
-    // (полный прыжок = 144 px; окно разбега = точка приземления минус 144)
+    // «ноги» (после «мозга»): навигация по многослойному рельефу — края поверхностей, разрывы,
+    // подъём на настил сверху, спуск вниз по ▼, дэш-разрывы (прыжок + рывок)
+    let navStop = false;
     {
-      const pcx = player.x + 32;
-      let inZone = false;
-      // в полёте через опасность держим направление перехода (мозг не разворачивает на лету)
-      if (!player.onGround && cross !== 0) {
-        D.keys['ArrowLeft'] = cross < 0;
-        D.keys['ArrowRight'] = cross > 0;
-        inZone = true;
-      }
-      for (const h of game.hazards) {
-        if (inZone) break;
-        // «над опасностью» — стоим на ЕЁ кувшинке или летим над ней; на берегу цепляемся,
-        // только если идём к опасности (иначе прыгали бы обратно через озеро, убегая от него)
-        const onPadHere = !!h.pads && h.pads.some((pd) => pcx > pd.x - 10 && pcx < pd.x + pd.w + 10);
-        // в воздухе цепляемся, только если это уже начатый переход (иначе отброс/урон уводил бы в воду)
-        const over = onPadHere || (!player.onGround && cross !== 0 && pcx > h.x - 40 && pcx < h.x + h.w + 40);
-        const wantR = brainDir > 0 || (player.onGround && player.vx > 60);
-        const wantL = brainDir < 0 || (player.onGround && player.vx < -60);
-        const nearL = pcx <= h.x && pcx > h.x - 120 && wantR;
-        const nearR = pcx >= h.x + h.w && pcx < h.x + h.w + 120 && wantL;
-        if (over || nearL || nearR) {
-          // направление перехода: на берегу — по стороне от опасности; на кувшинке/в полёте — держим
-          if ((player.onGround && !onPadHere) || !cross) cross = pcx < h.x + h.w / 2 ? 1 : -1;
-          const dir = cross > 0 ? 'ArrowRight' : 'ArrowLeft';
-          let key = dir, jump = false;
-          if (player.onGround) {
-            let L0, L1, pad = null;                                      // [L0, L1] — куда хотим приземлиться
-            if (h.pads) {
-              for (const pd of h.pads) {
-                if (pcx > pd.x - 10 && pcx < pd.x + pd.w + 10) continue;  // эту кувшинку уже топчем
-                if (cross > 0 ? pd.x <= pcx : pd.x + pd.w >= pcx) continue;
-                if (!pad || (cross > 0 ? pd.x < pad.x : pd.x > pad.x)) pad = pd;
+      const pcx = player.x + 32, feet = player.y + 64;
+      const dir = brainDir || 1;
+      let act = null;                                  // 'jump' | 'dashJump'
+      let fwd = false, stop = false;
+      if (player.onGround) jumpDir = 0;                // приземлились — направление прыжка больше не держим
+      if (player.onGround && player.surf) {
+        const sup = player.surf;
+        // спрыгнуть вниз по ▼, если цель заметно ниже и мы на настиле/кувшинке
+        const lowTarget = target && (target.y + target.spr.h) > feet + 40;
+        if (sup.kind !== 'ground' && lowTarget) {
+          if (D.keys['ArrowDown']) D.keys['ArrowDown'] = false;   // свежее нажатие ▼ (фронт)
+          else D.keys['ArrowDown'] = true;
+        } else {
+          D.keys['ArrowDown'] = false;
+          if (sup.ref) {
+            const edge = dir > 0 ? sup.ref.x1 : sup.ref.x0;
+            const de = (edge - pcx) * dir;             // расстояние до края своей поверхности впереди
+            if (de < 260) {
+              // 1) впереди над нами настил выше (заход на верхний маршрут) — прыгаем на него
+              let upDu = null;
+              for (let d = 8; d <= 240; d += 8) {
+                const x = pcx + dir * d;
+                if ((x - edge) * dir > 160) break;
+                const s = D.surfUnder(x, feet - 100);
+                if (s && s.y < feet - 30 && s.y >= feet - 100) { upDu = d; break; }
               }
+              // 2) иначе — куда приземлимся за краем (разрыв впереди); с 16 px, чтобы не принять
+              //    «зацеп» самого края (8 px) за площадку за разрывом
+              let gap = null;
+              if (de < 180) {
+                for (let d = 16; d <= 260; d += 8) {
+                  const x = edge + dir * d;
+                  const s = D.surfUnder(x, feet);
+                  if (s && s.y >= feet - 4 && s.y <= 352 + 8) { gap = d; break; }
+                }
+              }
+              if (upDu != null) {
+                fwd = true;
+                if (upDu <= 24) act = 'jump';          // у начала настила сверху — прыжок вверх
+              } else if (gap != null) {
+                const fast = player.vx * dir >= 150;   // разбег: с места прыжок короче
+                if (gap <= 128) {                      // обычный разрыв — прыжок
+                  fwd = true;
+                  const lim = Math.max(10, 128 - gap); // прыгаем так, чтобы сесть на 16 px глубже берега
+                  if (de <= lim && (fast || de <= 8)) act = 'jump';
+                } else if (gap <= 240 && player.dashCharges > 0) {
+                  fwd = true;
+                  if (de <= 44 && (fast || de <= 8)) act = 'dashJump';   // широкий разрыв — прыжок + дэш
+                } else stop = de < 60;                 // нет заряда дэша — ждём у края
+              } else stop = de < 24;                   // за краем пустота — не идём
             }
-            if (pad) { L0 = pad.x + 6; L1 = pad.x + pad.w - 6; }
-            else if (cross > 0) { L0 = h.x + h.w + 8; L1 = h.x + h.w + 152; }
-            else { L0 = h.x - 152; L1 = h.x - 8; }
-            const w0 = L0 - cross * 144, w1 = L1 - cross * 144;          // окно разбега для прыжка
-            if (pcx < w0) key = 'ArrowRight';
-            else if (pcx > w1) key = 'ArrowLeft';
-            else jump = true;
           }
-          D.keys['ArrowLeft'] = (key === 'ArrowLeft');
-          D.keys['ArrowRight'] = (key === 'ArrowRight');
-          if (jump) D.press('ArrowUp');
-          inZone = true;
-          break;
         }
       }
-      if (!inZone) cross = 0;
+      if (fwd) { D.keys['ArrowLeft'] = dir < 0; D.keys['ArrowRight'] = dir > 0; }
+      if (stop) { D.keys['ArrowLeft'] = false; D.keys['ArrowRight'] = false; }
+      navStop = stop;
+      if (act === 'jump' && player.onGround) { D.press('ArrowUp'); jumpDir = dir; }
+      if (act === 'dashJump' && player.onGround) { D.press('ArrowUp'); jumpDir = dir; dashWant = 0.14; }
+      if (dashWant > 0) {
+        dashWant -= DT;
+        if (!player.onGround && D.tryDash(dir)) dashWant = 0;
+      }
+      if (!player.onGround && jumpDir) {               // в полёте держим направление прыжка
+        D.keys['ArrowLeft'] = jumpDir < 0;
+        D.keys['ArrowRight'] = jumpDir > 0;
+      }
     }
     // упёрся в уступ яруса (рельеф высоты) — запрыгиваем на него, как человек
-    if (player.onGround && Math.abs(player.x - lastBotX) < 0.4) botStuck++; else botStuck = 0;
+    // (не считаем «упёрся», если стоим и добиваем обычного врага вплотную;
+    //  в бою с боссом подпрыгиваем — так уклоняемся от волн/ударов по земле)
+    const fighting = target && !target.boss && Math.abs(dx) < 120;
+    if (player.onGround && Math.abs(player.x - lastBotX) < 0.4 && !fighting) botStuck++; else botStuck = 0;
     lastBotX = player.x;
-    if (botStuck > 8) { D.press('ArrowUp'); botStuck = 0; }
+    if (botStuck > 8) { if (!navStop) D.press('ArrowUp'); botStuck = 0; }
     D.step(DT);
     t += DT;
     if (game.damageTaken < lastDmg) lastDmg = 0;

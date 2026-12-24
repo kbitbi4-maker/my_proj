@@ -64,7 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '1.7.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '1.8.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   const GRAVITY = 1900, JUMP_V = -720, MOVE_SPEED = 190;   // прыжок выше на треть и дальше
   const BITE_DUR = 0.16;
@@ -81,13 +81,19 @@
   // Ближний бой: монстры без charge/shoot при сближении делают короткий телеграфируемый выпад
   // (иначе просто стояли бы рядом с дино): {range, tele, dur, speed, cd}
   const MELEE = { range: 130, tele: 0.4, dur: 0.2, speed: 380, cd: 2.0 };
-  // ---- Ландшафт как в Марио: ярусы высоты (до 7), обрывы, ямы, озёра с кувшинками ----
-  const HAZ_CELL = 620;                 // ячейка рельефа и опасностей: внутри ячейки поверхность ровная
+  // ---- Ландшафт как в Contra: ярусы-маршруты (земля + односторонние настилы), опасность — только внизу ----
   const TIER_STEP = 40;                 // высота одного яруса (px), ярусы 0..TIER_MAX
-  const TIER_MAX = 7;                   // максимум ярусов высоты на уровне
-  const TIER_SAFE = 3;                  // первые ячейки уровня — нижний ровный ярус (безопасный старт)
+  const TIER_MAX = 4;                   // верхний ярус маршрутов (0, 2, 4 — параллельные пути через 2 яруса)
+  const SAFE_START = 1280;              // ровная безопасная земля в начале уровня (px)
   const PIT_DEPTH = 640;                // на сколько px вниз рисуются грунт и дно ям/озёр
-  const DROP_T = 0.45;                  // «вниз + прыжок»: столько секунд не цепляемся за покинутую кувшинку
+  const DROP_T = 0.45;                  // «вниз»: столько секунд не цепляемся за покинутую площадку
+  const PLAT_TH = 14;                   // толщина настила (px)
+  const PLAT_GRAB = 8;                  // «зацеп» края настила/кувшинки: центр дино может быть на 8 px за кромкой
+  // Проходимость (из GRAVITY/JUMP_V/MOVE_SPEED/DASH_FWD): прыжок 136 px вверх / 144 px вдаль,
+  // прыжок + дэш ≈ 270 px. Отсюда: обычный разрыв ≤ GAP_J, дэш-разрыв 176..216 — только рывком.
+  const GAP_J = 120;
+  const GAP_DASH_MIN = 176, GAP_DASH_MAX = 216;
+  const DASH_COL = '#7dfbff';           // цвет дэша и маркеров дэш-разрывов
   const SINK_TIME = 0.75;               // сколько дино тонет в зыбучем песке до гибели
   const SINK_SPEED = 46;                // скорость погружения в песок, px/с
   const SINK_SURF = 10;                 // линия поверхности песка в лунке (clip при погружении)
@@ -1935,7 +1941,7 @@
     dmgMult: 1, regen: 0,
     dashT: 0, dashVx: 0, dashCharges: DASH_CHARGES, dashRe: 0,   // дэш: 3 заряда, общий КД
     stompGrace: 0,                       // короткая неуязвимость после топтания (чтобы касание не било)
-    plat: null, dropT: 0, dropFrom: null,   // кувшинка/льдина под ногами и «спрыгнуть» (вниз+прыжок)
+    surf: null, dropT: 0, dropFrom: null, downHeld: false,   // опора под ногами (земля/настил/кувшинка) и «спрыгнуть» (▼)
     sinkT: 0, sinkH: null,               // погружение в зыбучий песок
     animT: 0, jumpBuf: 0, perkCounts: {}
   };
@@ -1965,8 +1971,8 @@
     spawnT: 1.2, banner: null,
     perkChoices: [], perkSel: 0,
     damageTaken: 0, runTime: 0, diff: 1,
-    hazards: [], hazardKeys: {},           // опасный ландшафт и ярусы рельефа (генерируются по ячейкам)
-    tiers: {}, flat: null,                 // кэш ярусов высоты и ровная арена босса {k0,k1,tier}
+    grounds: [], plats: [], hazards: [], hints: [], dashMarks: [],   // многослойный мир уровня (генератор)
+    gen: null, flat: null,                 // состояние генератора и ровная арена босса {x0,x1,tier}
     camYo: 0, floorY: GROUND_Y,            // камера по высоте (плавно) и пол арены босса
     floaters: [], deathByPit: false, deathBySand: false,
     superAtk: null                       // активная супер-атака босса (см. startSuper)
@@ -2014,7 +2020,7 @@
     player.dmgMult = 1; player.regen = 0;
     player.dashT = 0; player.dashVx = 0; player.dashCharges = DASH_CHARGES; player.dashRe = 0;
     player.animT = 0; player.jumpBuf = 0; player.perkCounts = {};
-    player.plat = null; player.dropT = 0; player.dropFrom = null; player.sinkT = 0; player.sinkH = null;
+    player.surf = null; player.dropT = 0; player.dropFrom = null; player.downHeld = false; player.sinkT = 0; player.sinkH = null;
   }
 
   // ---- Опасный ландшафт и ярусы рельефа: детерминированная генерация вокруг камеры ----
@@ -2024,139 +2030,362 @@
   }
   // Описание опасности текущего уровня (ширины и кувшинки зависят от её вида)
   function hazDef() { return LEVELS[clamp(game.level, 0, LEVELS.length - 1)].hazard; }
-  // Геометрия опасности в ячейке k (чисто, без регистрации): яма, озеро или зыбучий песок
-  function hazardGeom(k, seed, hz) {
-    if (hash2(k, seed + 13) < 0.34) return null;           // часть ячеек — ровная земля без опасностей
-    // яма/озеро — только на ровной площадке: соседние ячейки не выше (после прыжка есть куда приземлиться)
-    const tk = cellTier(k, seed);
-    if (cellTier(k - 1, seed) > tk || cellTier(k + 1, seed) > tk) return null;
-    const kind = hz.kind || 'liquid';
-    let w;
-    if (kind === 'sand') w = 80 + Math.floor(hash2(k, seed + 7) * 32);            // песчаная лунка 80..112
-    else if (kind === 'chasm') w = 92 + Math.floor(hash2(k, seed + 7) * 28);     // большая пропасть 92..120
-    else w = hash2(k, seed + 11) < 0.32 ? 280 + Math.floor(hash2(k, seed + 7) * 60)   // озеро с кувшинками 280..340
-                                        : 68 + Math.floor(hash2(k, seed + 7) * 34);   // лужа 68..102
-    // в пределах своей ячейки с запасом до соседней (между опасностями всегда ≥ 220 px)
-    const room = Math.max(1, HAZ_CELL - w - 220);
-    const x = k * HAZ_CELL + 110 + Math.floor(hash2(k, seed) * room);
-    if (Math.abs(x + w / 2 - 160) < 320) return null;      // безопасный старт уровня
-    return { x: x, w: w, kind: kind };
-  }
-  function addHazard(k, seed) {
-    const key = String(k);
-    if (game.hazardKeys[key]) return;
-    game.hazardKeys[key] = 1;
-    const hz = hazDef();
-    const g = hazardGeom(k, seed, hz);
-    if (!g) return;
-    const h = { x: g.x, w: g.w, k: k, kind: g.kind, y: floorAt(g.x + g.w / 2) };   // y — поверхность земли этой ячейки
-    if (g.kind === 'liquid' && hz.pad && g.w >= 280) {
-      // озеро: две кувшинки/льдины/камня с шагом 144 px — ровно длина полного прыжка (190 px/с),
-      // поэтому с любой точки кувшинки попадаешь на следующую: берег → кувшинка → кувшинка → берег
-      h.pad = hz.pad;
-      h.pads = [];
-      const pw = 72, py = h.y - 2;
-      for (let n = 0; n < 2; n++) h.pads.push({ x: g.x + 112 + n * 144 - pw / 2, w: pw, y: py });
-    }
-    game.hazards.push(h);
-  }
-  function buildHazards(camX, seed) {
-    game.hazards = [];
-    game.hazardKeys = {};
-    const k0 = Math.floor((camX - 900) / HAZ_CELL), k1 = Math.floor((camX + 900) / HAZ_CELL);
-    for (let k = k0; k <= k1; k++) addHazard(k, seed);
-    game.hazards.sort(function (a, b) { return a.x - b.x; });
-  }
-  function updateHazards() {
-    const seed = game.level * 31 + 5;
-    const k0 = Math.floor((game.camX - 900) / HAZ_CELL), k1 = Math.floor((game.camX + 900) / HAZ_CELL);
-    let changed = false;
-    for (let k = k0; k <= k1; k++) {
-      if (!game.hazardKeys[String(k)]) { addHazard(k, seed); changed = true; }
-    }
-    if (changed) game.hazards.sort(function (a, b) { return a.x - b.x; });
-    if (game.hazards.length > 40) {
-      game.hazards = game.hazards.filter(function (h) {
-        if (h.x > game.camX - 1400 && h.x < game.camX + 1400) return true;
-        delete game.hazardKeys[String(h.k)];   // вернёмся — сгенерируется заново
-        return false;
-      });
-    }
-  }
-  function hazardAt(x) {
-    for (let i = 0; i < game.hazards.length; i++) {
-      const h = game.hazards[i];
-      if (x > h.x + 10 && x < h.x + h.w - 10) return h;
-    }
-    return null;
-  }
+  // ---- Поверхности мира: земля (сплошная) + настилы (односторонние) + кувшинки ----
+  // Ярус t: верх на высоте GROUND_Y - t*TIER_STEP. Земля — грунт от яруса вниз (стена сбоку),
+  // настил ловится только сверху (снизу пролетаем, ▼ — спрыгнуть). Опасность — только ярус 0.
+  function r8(v) { return Math.round(v / 8) * 8; }
+  function yOfTier(t) { return GROUND_Y - t * TIER_STEP; }
+  function inFlat(x) { return !!game.flat && x >= game.flat.x0 && x <= game.flat.x1; }
+  function flatY() { return yOfTier(game.flat.tier); }
+  function tierOfY(y) { return clamp(Math.round((GROUND_Y - y) / TIER_STEP), 0, TIER_MAX); }
 
-  // ---- Ярусы высоты (как в Марио): земля идёт сплошными уступами на разной высоте.
-  // Внутри ячейки HAZ_CELL поверхность ровная, на границе ячеек — обрыв или уступ.
-  // Ярус 0 — нижний (GROUND_Y), TIER_MAX (7) — верхний: вверх только прыжком, вниз — шагом
-  // с обрыва (тупики и обрывы сами разворачивают назад). Первые ячейки уровня и арена босса — ровные.
-  function tierSeed() { return game.level * 31 + 5; }
-  function nextTier(i, prev, seed) {
-    const h1 = hash2(i, seed + 61), h2 = hash2(i, seed + 67);
-    if (h1 < 0.26) return prev;                        // ровная площадка продолжается
-    let d;
-    if (h2 < 0.42) d = -1; else if (h2 < 0.72) d = 1;
-    else if (h2 < 0.86) d = 2; else d = -2;
-    let t = prev + d;
-    if (t > TIER_MAX) t = prev - 1;                    // выше некуда — обрыв вниз
-    if (t < 0) t = prev + 1;                           // ниже дна некуда — уступ вверх
-    return clamp(t, 0, TIER_MAX);
-  }
-  // Ярус ячейки k: детерминированно от сида уровня, считается лениво и кэшируется
-  function cellTier(k, seed) {
-    if (k < TIER_SAFE) return 0;
-    const key = String(k);
-    if (game.tiers[key] != null) return game.tiers[key];
-    let start = k - 1, t = 0;
-    while (start >= TIER_SAFE && game.tiers[String(start)] == null) start--;
-    if (start >= TIER_SAFE) t = game.tiers[String(start)];
-    for (let i = start + 1; i <= k; i++) {
-      t = nextTier(i, t, seed);
-      game.tiers[String(i)] = t;
+  // Блок земли в точке x (по построению он один) или null.
+  // Точное попадание приоритетно (на стыке ярусов берём верхний блок), а у самой кромки обрыва
+  // работает «зацеп» PLAT_GRAB: дино ещё стоит/приземляется за 8 px до края (как на настиле)
+  function groundBlockAt(x) {
+    let near = null;
+    for (let i = 0; i < game.grounds.length; i++) {
+      const b = game.grounds[i];
+      if (b.x0 - PLAT_GRAB > x) break;
+      if (x >= b.x0 && x <= b.x1) return b;
+      if (x >= b.x0 - PLAT_GRAB && x <= b.x1 + PLAT_GRAB) near = b;
     }
-    return t;
+    return near;
   }
-  // Ярус в точке мира x (арена босса ровная — см. game.flat)
-  function tierAt(x) {
-    const k = Math.floor(x / HAZ_CELL);
-    if (game.flat && k >= game.flat.k0 && k <= game.flat.k1) return game.flat.tier;
-    return cellTier(k, tierSeed());
+  // Верх земли в точке x (любой ярус) или null
+  function groundTopAny(x) {
+    if (inFlat(x)) return flatY();
+    const b = groundBlockAt(x);
+    return b ? yOfTier(b.tier) : null;
   }
-  // Верхняя поверхность земли в точке x (мировые координаты)
-  function floorAt(x) { return GROUND_Y - tierAt(x) * TIER_STEP; }
-  // Уступ вверх по ходу движения (стена): наземный монстр в него не заходит,
-  // а с обрыва вниз — сваливается (см. fallEnemy)
-  function tierBlocked(cx, half, dir) {
-    if (!dir) return false;
-    const edge = dir > 0 ? cx + half : cx - half;
-    return floorAt(edge) < floorAt(cx) - 2;
+  // Земля под ногами: верх не выше ног (или null)
+  function groundTopAt(x, feetY) {
+    const y = groundTopAny(x);
+    return y != null && y >= feetY - 4 ? y : null;
   }
-  // Стена-уступ: поверхность впереди выше ног (в крутой обрыв не войти, нужен прыжок)
-  function wallBlocked(px0, feetY) {
-    const l = px0 + PLAYER_HB.ox, r = px0 + PLAYER_HB.ox + PLAYER_HB.w;
-    return Math.min(floorAt(l), floorAt(r)) < feetY - 5;
-  }
-  // Кувшинка/льдина/камень под точкой cx, верх которой пересекли ногами сверху вниз за этот кадр.
-  // dropFrom — «вниз+прыжок»: площадки не ниже покинутой не цепляют.
-  function landPlat(cx, f0, f1, dropFrom) {
+  // Ближайшая поверхность (земля/настил/кувшинка) на уровне/ниже y: {y, kind, tier, ref} или null
+  function surfUnder(x, y) {
     let best = null;
+    const take = function (yy, kind, tier, ref) {
+      if (yy < y - 4) return;
+      if (!best || yy < best.y) best = { y: yy, kind: kind, tier: tier || 0, ref: ref || null };
+    };
+    const gb = inFlat(x) ? null : groundBlockAt(x);
+    if (inFlat(x)) take(flatY(), 'ground', game.flat.tier, null);
+    else if (gb) take(yOfTier(gb.tier), 'ground', gb.tier, gb);
+    if (!inFlat(x)) {
+      for (let i = 0; i < game.plats.length; i++) {
+        const p = game.plats[i];
+        if (p.x0 - PLAT_GRAB > x) break;
+        if (x < p.x0 - PLAT_GRAB || x > p.x1 + PLAT_GRAB) continue;
+        take(yOfTier(p.tier), 'plat', p.tier, p);
+      }
+      for (let i = 0; i < game.hazards.length; i++) {
+        const h = game.hazards[i];
+        if (!h.pads) continue;
+        for (let j = 0; j < h.pads.length; j++) {
+          const pd = h.pads[j];
+          if (x >= pd.x - PLAT_GRAB && x <= pd.x + pd.w + PLAT_GRAB) take(pd.y, 'pad', 0, pd);
+        }
+      }
+    }
+    return best;
+  }
+  // Опора ровно под ногами (стоим на ней)
+  function supportAt(x, feetY) {
+    const s = surfUnder(x, feetY);
+    return s && Math.abs(s.y - feetY) <= 4 ? s : null;
+  }
+  // Приземление при падении: ноги пересекли верх поверхности (f0..f1); dropFrom — не цепляемся
+  // за покинутую площадку и всё, что на её уровне или выше
+  function landAt(x, f0, f1, dropFrom) {
+    let best = null;
+    const take = function (yy, kind, tier, ref) {
+      if (yy < f0 - 2 || yy > f1) return;
+      if (dropFrom != null && yy >= dropFrom - 2) return;
+      if (!best || yy < best.y) best = { y: yy, kind: kind, tier: tier || 0, ref: ref || null };
+    };
+    if (inFlat(x)) { take(flatY(), 'ground', game.flat.tier, null); return best; }
+    const gb = groundBlockAt(x);
+    if (gb) take(yOfTier(gb.tier), 'ground', gb.tier, gb);
+    for (let i = 0; i < game.plats.length; i++) {
+      const p = game.plats[i];
+      if (p.x0 - PLAT_GRAB > x) break;
+      if (x < p.x0 - PLAT_GRAB || x > p.x1 + PLAT_GRAB) continue;
+      take(yOfTier(p.tier), 'plat', p.tier, p);
+    }
     for (let i = 0; i < game.hazards.length; i++) {
       const h = game.hazards[i];
       if (!h.pads) continue;
       for (let j = 0; j < h.pads.length; j++) {
         const pd = h.pads[j];
-        if (cx < pd.x - 8 || cx > pd.x + pd.w + 8) continue;
-        if (!(f0 <= pd.y + 2 && f1 >= pd.y)) continue;
-        if (dropFrom != null && pd.y >= dropFrom - 2) continue;
-        if (!best || pd.y < best.y) best = pd;
+        if (x >= pd.x - PLAT_GRAB && x <= pd.x + pd.w + PLAT_GRAB) take(pd.y, 'pad', 0, pd);
       }
     }
     return best;
+  }
+  // Есть ли безопасная поверхность ниже ног (куда спрыгнуть с настила по ▼)
+  function canDrop(x, feetY) {
+    const s = surfUnder(x, feetY + 6);
+    return !!s && s.y > feetY + 6;
+  }
+  // Земля выше ног в точке cx (уступ вверх — стена для дино и монстров)
+  function enemyWall(cx, feetY) {
+    const y = groundTopAny(cx);
+    return y != null && y < feetY - 5;
+  }
+  // Стена-уступ: земля впереди выше ног (в крутой обрыв не войти, нужен прыжок)
+  function wallBlocked(px0, feetY) {
+    if (game.flat) return false;
+    const l = px0 + PLAYER_HB.ox, r = px0 + PLAYER_HB.ox + PLAYER_HB.w;
+    return enemyWall(l, feetY) || enemyWall(r, feetY);
+  }
+  // Опасность ровно под центром (только ярус 0; на арене босса её нет).
+  // Границы точные: земля заканчивается ровно у края опасности (запас даёт PLAT_GRAB на настилах)
+  function hazardAt(x) {
+    if (inFlat(x)) return null;
+    for (let i = 0; i < game.hazards.length; i++) {
+      const h = game.hazards[i];
+      if (h.x > x) break;
+      if (x > h.x && x < h.x + h.w) return h;
+    }
+    return null;
+  }
+
+  // ---- Генератор уровней (как в Contra): секции-макросы, детерминированно от сида уровня ----
+  // Каждая секция начинается и заканчивается землёй яруса 0; внутри — подъёмы, низины с опасностью,
+  // развилки на 2–3 яруса, обрывы и разрывы. Опасность выводится из разрывов земли (только ярус 0).
+  function addGround(x0, x1, tier) { if (x1 > x0) game.grounds.push({ x0: x0, x1: x1, tier: tier || 0 }); }
+  function addPlat(x0, x1, tier) { if (x1 > x0) game.plats.push({ x0: x0, x1: x1, tier: tier }); }
+  function addHint(x, tier) { game.hints.push({ x: x, tier: tier, used: false }); }
+  function hintsAlong(x0, x1, tier, step) {
+    step = step || 320;
+    for (let x = x0 + 160; x <= x1 - 160; x += step) addHint(x, tier);
+  }
+  // Земля/настил с разрывами: gaps = [[a,b],...] (зажимаются внутрь, по краям остаются площадки)
+  function addSpanGaps(kind, x0, x1, tier, gaps) {
+    gaps.sort(function (a, b) { return a[0] - b[0]; });
+    let cur = x0;
+    for (let i = 0; i < gaps.length; i++) {
+      const a = clamp(gaps[i][0], x0 + 120, x1 - 160);
+      const b = clamp(gaps[i][1], a + 72, x1 - 120);
+      if (kind === 'g') addGround(cur, a, tier); else addPlat(cur, a, tier);
+      cur = b;
+    }
+    if (kind === 'g') addGround(cur, x1, tier); else addPlat(cur, x1, tier);
+  }
+  function tier0Cover(x) {
+    for (let i = 0; i < game.grounds.length; i++) {
+      const b = game.grounds[i];
+      if (b.x0 > x) break;
+      if (b.tier === 0 && x > b.x0 && x < b.x1) return true;
+    }
+    return false;
+  }
+  // Опасность на месте разрывов земли (ярус 0): жидкость/песок/лава биома; кувшинки — по запросу секции
+  function addHazardRange(x0, x1, hz, g) {
+    const h = { x: x0, w: x1 - x0, kind: hz.kind || 'liquid', y: GROUND_Y };
+    if (h.kind === 'liquid' && hz.pad) {
+      for (let i = 0; i < g.padRanges.length; i++) {
+        const r = g.padRanges[i];
+        if (x0 < r[0] - 8 || x1 > r[1] + 8) continue;
+        h.pad = hz.pad; h.pads = [];
+        let c = x0 + 112;                          // шаг кувшинок 144 px = длина полного прыжка
+        while (true) {
+          h.pads.push({ x: c - 36, w: 72, y: GROUND_Y - 2 });
+          if (x1 - c <= 130) break;
+          c += 144;
+        }
+        break;
+      }
+    }
+    game.hazards.push(h);
+  }
+  function addHazardsTo(xEnd) {
+    const g = game.gen, hz = hazDef();
+    if (xEnd <= g.hazX) return;
+    const pts = [g.hazX, xEnd];
+    for (let i = 0; i < game.grounds.length; i++) {
+      const b = game.grounds[i];
+      if (b.x1 <= g.hazX || b.x0 >= xEnd) continue;
+      if (b.x0 > g.hazX) pts.push(b.x0);
+      if (b.x1 < xEnd) pts.push(b.x1);
+    }
+    pts.sort(function (a, b) { return a - b; });
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (b - a < 8 || a < SAFE_START) continue;
+      if (!tier0Cover((a + b) / 2)) addHazardRange(a, b, hz, g);
+    }
+    g.hazX = xEnd;
+  }
+  function genReset() {
+    game.grounds = []; game.plats = []; game.hazards = []; game.hints = []; game.dashMarks = [];
+    game.gen = { seed: game.level * 31 + 5, x: SAFE_START, sec: 0, hard: 0, rest: 0,
+                 dashes: 0, dashX: null, dashTip: false, hazX: 0, padRanges: [] };
+    addGround(0, SAFE_START, 0);                   // безопасный старт: ровная земля
+    for (let x = 640; x <= SAFE_START - 160; x += 320) addHint(x, 0);
+    addHazardsTo(SAFE_START);
+  }
+  // --- секции (все: вход и выход — земля яруса 0) ---
+  function secLand() {
+    const g = game.gen;
+    const n = r8(480 + hash2(g.sec, g.seed + 11) * 480);
+    addGround(g.x, g.x + n, 0);
+    hintsAlong(g.x, g.x + n, 0, 320);
+    g.x += n;
+  }
+  function secJump() {
+    const g = game.gen;
+    const w = 72 + Math.round(hash2(g.sec, g.seed + 7) * 6) * 8;      // 72..120: обычный прыжок
+    const len = r8(360 + hash2(g.sec, g.seed + 13) * 280);
+    addGround(g.x + w, g.x + w + len, 0);
+    hintsAlong(g.x + w, g.x + w + len, 0, 320);
+    g.x += w + len;
+  }
+  function secDash() {
+    const g = game.gen;
+    const w = GAP_DASH_MIN + Math.round(hash2(g.sec, g.seed + 7) * 5) * 8;   // 176..216: только прыжок + дэш
+    const len = r8(400 + hash2(g.sec, g.seed + 13) * 240);
+    const x0 = g.x, x1 = g.x + w;
+    addGround(x1, x1 + len, 0);
+    game.dashMarks.push({ x0: x0, x1: x1, tier: 0 });
+    if (g.dashX == null) g.dashX = x0;
+    g.dashes++;
+    g.x = x1 + len;
+  }
+  function secTerraces() {
+    const g = game.gen;
+    const up = 1 + Math.round(hash2(g.sec, g.seed + 17));             // террасы земли 0 -> +1/+2 -> 0
+    const x = g.x;
+    addGround(x, x + 320, 0);
+    addGround(x + 320, x + 800, up);
+    addGround(x + 800, x + 1120, 0);
+    hintsAlong(x + 320, x + 800, up, 320);
+    g.x = x + 1120;
+  }
+  // Низина: земля обрывается в опасность (вода/песок/лава/пропасть), путь — по настилам сверху.
+  // Заход на настил — за 160 px до обрыва; если нижний настил прерывается, сверху идёт второй ярус.
+  function secLowland() {
+    const g = game.gen, seed = g.seed, sec = g.sec, hz = hazDef();
+    const span = r8((640 + hash2(sec, seed + 23) * 960) * (1 + Math.min(0.4, game.level * 0.04)));
+    const canPads = hz.kind === 'liquid' && !!hz.pad;
+    const h = hash2(sec, seed + 29);
+    const x = g.x, x1 = x + span;
+    let mode = 'single';
+    if (canPads && h < 0.30) mode = 'pads';        // низ — кувшинки (рискованно), верх — настил 2
+    else if (h < 0.66) mode = 'single';            // один путь по настилу 2 (с островками)
+    else if (h < 0.88) mode = 'two';               // два яруса настилов: 2 (нижний) и 4 (верхний)
+    else mode = 'dash';                            // разрыв на настиле 2 — только прыжок + дэш
+    if (mode === 'pads') {
+      addPlat(x - 160, x1, 2);
+      g.padRanges.push([x, x1]);
+      hintsAlong(x, x1, 2, 400);
+    } else if (mode === 'single') {
+      const gaps = [];
+      if (span >= 700) {
+        const gw = 72 + Math.round(hash2(sec, seed + 37) * 6) * 8;
+        const gx = x + r8(span * 0.42);
+        gaps.push([gx, gx + gw]);                  // островок: разрыв 72..120, проходим прыжком
+      }
+      addSpanGaps('p', x - 160, x1, 2, gaps);
+      hintsAlong(x, x1, 2, 400);
+    } else if (mode === 'two') {
+      const gw = 72 + Math.round(hash2(sec, seed + 47) * 6) * 8;
+      const gx = x + r8(span * 0.45);
+      addSpanGaps('p', x - 160, x1, 2, [[gx, gx + gw]]);   // нижний настил с разрывом
+      addPlat(x + r8(Math.min(240, span * 0.25)), x1, 4);  // верхний сплошной — «спаситель»
+      hintsAlong(x, x1, 2, 400); hintsAlong(x + 240, x1, 4, 480);
+    } else {
+      const gw = GAP_DASH_MIN + Math.round(hash2(sec, seed + 53) * 5) * 8;
+      const gx = x + r8(span * 0.45);
+      addSpanGaps('p', x - 160, x1, 2, [[gx, gx + gw]]);
+      game.dashMarks.push({ x0: gx, x1: gx + gw, tier: 2 });
+      if (g.dashX == null) g.dashX = gx;
+      g.dashes++;
+    }
+    const shore = r8(360 + hash2(sec, seed + 59) * 240);
+    addGround(x1, x1 + shore, 0);                  // берег: земля возвращается
+    hintsAlong(x1, x1 + shore, 0, 320);
+    g.x = x1 + shore;
+  }
+  // Развилка: земля + настил 2 (+ иногда 4) — 2–3 параллельных маршрута с врагами и своими разрывами
+  function secSplit() {
+    const g = game.gen, seed = g.seed, sec = g.sec;
+    const span = r8(640 + hash2(sec, seed + 61) * 960);
+    const x = g.x, x1 = x + span;
+    const gapsG = [];
+    if (hash2(sec, seed + 67) < 0.6) {
+      const gw = 72 + Math.round(hash2(sec, seed + 71) * 6) * 8;
+      const gx = x + r8(span * 0.5);
+      gapsG.push([gx, gx + gw]);
+    }
+    addSpanGaps('g', x, x1, 0, gapsG);
+    const gaps2 = [];
+    if (hash2(sec, seed + 73) < 0.6) {
+      const gw = 72 + Math.round(hash2(sec, seed + 79) * 6) * 8;
+      const gx = x + r8(span * (0.3 + 0.4 * hash2(sec, seed + 83)));
+      gaps2.push([gx, gx + gw]);
+    }
+    addSpanGaps('p', x - 160, x1, 2, gaps2);
+    if (hash2(sec, seed + 89) < 0.45) {
+      addPlat(x + 160, x1, 4);
+      hintsAlong(x + 160, x1, 4, 480);
+    }
+    hintsAlong(x, x1, 0, 400); hintsAlong(x, x1, 2, 400);
+    g.x = x1;
+  }
+  // Порядок в списках мира (секции добавляют настилы/подсказки не строго по x — сортируем после секции):
+  // поиск поверхностей и подсказок идёт с ранним выходом по x0, ему нужен порядок
+  function sortWorld() {
+    game.grounds.sort(function (a, b) { return a.x0 - b.x0; });
+    game.plats.sort(function (a, b) { return a.x0 - b.x0; });
+    game.hazards.sort(function (a, b) { return a.x - b.x; });
+    game.hints.sort(function (a, b) { return a.x - b.x; });
+    game.dashMarks.sort(function (a, b) { return a.x0 - b.x0; });
+  }
+  // Выбор секции: детерминированно от номера секции и сида; гарантия — минимум 1 дэш-разрыв на уровень,
+  // сложные участки (низина/развилка/дэш) не идут подряд больше двух, после них — передышка
+  function genSection() {
+    const g = game.gen, h = hash2(g.sec + 1, g.seed + 101);
+    g.sec++;
+    const needDash = g.dashes < 1 + (game.level >= 3 ? 1 : 0);
+    let kind;
+    if (needDash && g.x >= 1600) kind = 'dash';
+    else if (g.hard >= 2) kind = h < 0.55 ? 'land' : (h < 0.8 ? 'jump' : 'terrace');
+    else if (g.rest >= 2) kind = h < 0.55 ? 'lowland' : (h < 0.8 ? 'split' : 'lowland');
+    else if (h < 0.28) kind = 'land';
+    else if (h < 0.46) kind = 'jump';
+    else if (h < 0.58) kind = 'terrace';
+    else if (h < 0.82) kind = 'lowland';
+    else if (h < 0.94) kind = 'split';
+    else kind = 'dash';
+    if (kind === 'land') secLand();
+    else if (kind === 'jump') secJump();
+    else if (kind === 'terrace') secTerraces();
+    else if (kind === 'lowland') secLowland();
+    else if (kind === 'split') secSplit();
+    else secDash();
+    if (kind === 'lowland' || kind === 'split' || kind === 'dash') { g.hard++; g.rest = 0; }
+    else { g.rest++; g.hard = 0; }
+    addHazardsTo(g.x);
+    sortWorld();
+  }
+  // Догенерировать мир до x (секции добавляются по мере ухода вправо)
+  function ensureWorld(x) {
+    if (!game.gen) genReset();
+    let guard = 0;
+    while (game.gen.x < x && guard++ < 200) genSection();
+  }
+  // Обновление мира вокруг камеры: догенерация вправо и чистка далеко позади
+  function updateWorld() {
+    ensureWorld(game.camX + W + 1200);
+    const cut = game.camX - 2600;
+    if (game.grounds.length && game.grounds[0].x1 < cut) game.grounds = game.grounds.filter(function (b) { return b.x1 >= cut; });
+    if (game.plats.length && game.plats[0].x1 < cut) game.plats = game.plats.filter(function (p) { return p.x1 >= cut; });
+    if (game.hazards.length && game.hazards[0].x + game.hazards[0].w < cut) game.hazards = game.hazards.filter(function (h) { return h.x + h.w >= cut; });
+    if (game.hints.length && game.hints[0].x < cut) game.hints = game.hints.filter(function (h) { return h.x >= cut; });
+    if (game.dashMarks.length && game.dashMarks[0].x1 < cut) game.dashMarks = game.dashMarks.filter(function (m) { return m.x1 >= cut; });
   }
   function startLevel(i) {
     ensureLevel(i);
@@ -2178,10 +2407,11 @@
     player.facing = 1; player.onGround = true;
     player.dashT = 0; player.dashVx = 0; player.dashCharges = DASH_CHARGES; player.dashRe = 0;
     player.jumpBuf = 0; player.combo = 0; player.comboT = 0; player.biteT = 0; player.stompGrace = 0;
-    player.plat = null; player.dropT = 0; player.dropFrom = null; player.sinkT = 0; player.sinkH = null;
+    player.surf = null; player.dropT = 0; player.dropFrom = null; player.downHeld = false; player.sinkT = 0; player.sinkH = null;
     game.camX = player.x + DINO_W / 2 - W / 2;
-    game.camYo = 0; game.flat = null; game.tiers = {}; game.floorY = GROUND_Y;
-    buildHazards(game.camX, i * 31 + 5);
+    game.camYo = 0; game.flat = null; game.floorY = GROUND_Y;
+    genReset();                                  // новый уровень — новый многослойный мир
+    ensureWorld(game.camX + W + 1200);
     game.banner = { text: 'УРОВЕНЬ ' + (i + 1), sub: LEVELS[i].name.toUpperCase(), t: 0, dur: 2.4 };
   }
 
@@ -2203,10 +2433,30 @@
     const ds = dpsScale();                       // рост ДПС: монстров больше, лечение за убийство меньше
     const spr = def.spr;
     const flying = def.ai === 'fly';
+    // место выхода — подсказка генератора (настил, островок, берег, ярус) за правым краем экрана
+    let hx = null, hy = null;
+    const from = game.camX + W + 40, to = game.camX + W + 560;
+    for (let i = 0; i < game.hints.length; i++) {
+      const hn = game.hints[i];
+      if (hn.used) continue;
+      if (hn.x < from) { hn.used = true; continue; }
+      if (hn.x > to) break;
+      const y = yOfTier(hn.tier);
+      const s = supportAt(hn.x, y);
+      if (s && Math.abs(s.y - y) < 2 && !(s.kind === 'ground' && hn.tier === 0 && hazardBlocked(hn.x, spr.w / 2, y))) {
+        hn.used = true; hx = hn.x; hy = y; break;
+      }
+    }
+    if (hx == null) {                            // подсказок нет — берём ближайшую поверхность у края экрана
+      const bx = game.camX + W + 40 + rnd(0, 60);
+      const s = surfUnder(bx, -1000);
+      if (!s || s.kind === 'pad') return null;
+      hx = bx; hy = s.y;
+    }
     const e = {
       type: typeId, def: def, spr: spr, color: def.color,
-      x: game.camX + W + 40 + rnd(0, 60),
-      y: GROUND_Y - spr.h,
+      x: hx - spr.w / 2,
+      y: hy - spr.h - (flying ? 80 : 0),
       hp: Math.max(1, Math.round(def.hp * lv.hpMul * dm.hp)),
       dmg: Math.max(2, Math.round(def.dmg * lv.dmgMul * dm.dmg)),
       speed: def.speed * rnd(0.92, 1.1),
@@ -2223,11 +2473,9 @@
       aggro: false, patrolL: 0, patrolR: 0, patrolDir: -1   // патруль (как в Марио) и агр
     };
     e.maxHp = e.hp;
-    avoidHazard(e);                              // не спавним монстра в луже/пропасти
     const ec = e.x + spr.w / 2;
-    const fr = freeRange(ec, spr.w / 2 + 8);     // свой участок патруля (с учётом луж и обрывов ярусов)
+    const fr = freeRange(ec, spr.w / 2 + 8, hy);  // свой участок патруля (в пределах своей поверхности)
     e.patrolL = fr.l; e.patrolR = fr.r;
-    e.y = floorAt(ec) - spr.h - (flying ? 80 : 0);   // высота яруса в точке выхода
     e.patrolDir = Math.random() < 0.5 ? -1 : 1;
     e.dir = e.patrolDir;
     game.enemies.push(e);
@@ -2243,7 +2491,7 @@
     const dmg = Math.max(2, Math.round(def.dmg * lv.dmgMul * dm.dmg));
     const b = {
       boss: true, def: def, spr: spr, color: def.color,
-      x: game.camX + W + 20, y: floorAt(game.camX + W + 20 + spr.w / 2) - spr.h,
+      x: game.camX + W + 20, y: (surfUnder(game.camX + W + 20 + spr.w / 2, -1000) || { y: GROUND_Y }).y - spr.h,
       hp: hp, maxHp: hp, dmg: dmg,
       speed: def.speed, dashSpeed: def.dashSpeed,
       state: 'walk', timer: 1.2, t: 0, dir: -1, dashDir: -1,
@@ -2275,7 +2523,7 @@
       p.sinkT += dt;
       p.vx *= Math.pow(0.01, dt); p.knockVx = 0;
       p.y += SINK_SPEED * dt;
-      const sy = (p.sinkH ? p.sinkH.y : floorAt(p.x + DINO_W / 2)) + SINK_SURF;
+      const sy = (p.sinkH ? p.sinkH.y : GROUND_Y) + SINK_SURF;
       if (Math.random() < 0.35) spawnParticles(p.x + 20 + Math.random() * 24, sy, 1, (p.sinkH && p.sinkH.surf) || '#e6b877');
       if (p.sinkT >= SINK_TIME) pitDeath(true);
       return;
@@ -2297,59 +2545,50 @@
       p.x += (p.vx + p.knockVx) * dt;
     }
     p.knockVx *= Math.pow(0.0025, dt);
-    // Крутой уступ — стена: в обрыв не войти, только запрыгнуть сверху (ноги выше кромки)
+    // Крутой уступ земли — стена: в обрыв не войти, только запрыгнуть сверху (ноги выше кромки)
     if (wallBlocked(p.x, p.y + DINO_H)) { p.x = xPrev; p.vx = 0; if (p.dashT > 0) p.dashT = 0; }
 
     const cx = p.x + DINO_W / 2;
-    const overPit = !!hazardAt(cx);
-    const fy = floorAt(cx);                // поверхность яруса под дино
-    if (p.jumpBuf > 0) {
+    const downNow = !!(keys['ArrowDown'] || keys['KeyS']);
+    const downEdge = downNow && !p.downHeld;      // свежее нажатие ▼ — спрыгнуть с настила/кувшинки
+    p.downHeld = downNow;
+    // Опора под ногами: сошли с края земли/настила/кувшинки — падаем
+    if (p.onGround) {
+      const sup = supportAt(cx, p.y + DINO_H);
+      if (sup) { p.surf = sup; p.y = sup.y - DINO_H; }
+      else { p.onGround = false; p.vy = 0; }
+    }
+    // ▼ (или ▼+прыжок) на настиле/кувшинке — провалиться вниз, если под ним есть куда приземлиться
+    const wantDrop = p.onGround && p.surf && p.surf.kind !== 'ground' && canDrop(cx, p.surf.y);
+    if ((downEdge || (p.jumpBuf > 0 && downNow)) && wantDrop) {
+      p.onGround = false; p.vy = 90; p.jumpBuf = 0;
+      p.dropT = DROP_T; p.dropFrom = p.surf.y;
+      spawnParticles(cx, p.y + DINO_H, 5, '#dfe9f2');
+      sfx.jump();
+    } else if (p.jumpBuf > 0) {
       p.jumpBuf -= dt;
-      if (p.onGround) {
-        const wantDown = keys['ArrowDown'] || keys['KeyS'];
-        if (wantDown && p.plat && !overPit) {
-          // вниз + прыжок: спрыгнуть с кувшинки на высоту пониже (сквозь площадку)
-          p.onGround = false; p.vy = 90; p.jumpBuf = 0;
-          p.dropT = DROP_T; p.dropFrom = p.plat.y; p.plat = null;
-          spawnParticles(cx, p.y + DINO_H, 5, '#dfe9f2');
-          sfx.jump();
-        } else {
-          p.vy = JUMP_V; p.onGround = false; p.jumpBuf = 0;
-          sfx.jump();
-        }
-      }
+      if (p.onGround) { p.vy = JUMP_V; p.onGround = false; p.jumpBuf = 0; sfx.jump(); }
     }
     if (p.dropT > 0) { p.dropT -= dt; if (p.dropT <= 0) p.dropFrom = null; }
-    if (p.dropFrom != null && p.y + DINO_H > p.dropFrom + 12) p.dropFrom = null;   // уже ниже покинутого уступа
+    if (p.dropFrom != null && p.y + DINO_H > p.dropFrom + 12) p.dropFrom = null;   // уже ниже покинутой площадки
     if (!p.onGround) {
       p.vy += GRAVITY * dt;
       const f0 = p.y + DINO_H;
       p.y += p.vy * dt;
       const f1 = p.y + DINO_H;
+      const overPit = !!hazardAt(cx);
       if (p.vy > 0 && !overPit) stompCheck();     // падаем сверху — пробуем приземлиться на врага
-      const lp = p.vy >= 0 ? landPlat(cx, f0, f1, p.dropFrom) : null;
-      if (lp) {                                   // приземлились на кувшинку/льдину/камень
-        p.y = lp.y - DINO_H; p.vy = 0; p.onGround = true; p.plat = lp; p.dropFrom = null;
-      } else if (f1 >= fy) {
-        if (overPit) {
-          const hz = hazardAt(cx);
-          if (hz && hz.kind === 'sand') {         // зыбучий песок: не провал, а медленное погружение
-            p.y = fy - DINO_H; p.vy = 0; p.onGround = true; p.plat = null;
-            p.sinkT = 0.001; p.sinkH = hz; p.vx = 0; sfx.warn();
-          } else if (p.y > (hz ? hz.y : fy) + 2) pitDeath();   // провалились в лужу/пропасть — проигрыш
-        } else {
-          p.y = fy - DINO_H; p.vy = 0; p.onGround = true; p.plat = null; p.dropFrom = null;
-        }
+      const lp = p.vy >= 0 ? landAt(cx, f0, f1, p.dropFrom) : null;
+      if (lp) {                                   // приземлились на землю/настил/кувшинку
+        p.y = lp.y - DINO_H; p.vy = 0; p.onGround = true; p.surf = lp; p.dropFrom = null;
+      } else if (f1 >= GROUND_Y - 2) {            // ниже земли — только опасность (ярус 0)
+        const hz = hazardAt(cx);
+        if (hz && hz.kind === 'sand') {           // зыбучий песок: не провал, а медленное погружение
+          p.y = hz.y - DINO_H; p.vy = 0; p.onGround = true; p.surf = null;
+          p.sinkT = 0.001; p.sinkH = hz; p.vx = 0; sfx.warn();
+        } else if (hz) pitDeath();                // провалились в лужу/пропасть/кислоту — проигрыш
+        else { p.y = GROUND_Y - DINO_H; p.vy = 0; p.onGround = true; p.surf = supportAt(cx, GROUND_Y); }
       }
-    } else if (p.plat) {
-      // стоим на кувшинке: сошли центром за край — падаем вниз
-      if (cx < p.plat.x - 6 || cx > p.plat.x + p.plat.w + 6) { p.onGround = false; p.vy = 0; p.plat = null; }
-    } else if (overPit) {
-      const hz = hazardAt(cx);
-      if (hz && hz.kind === 'sand') { p.sinkT = 0.001; p.sinkH = hz; p.vx = 0; p.vy = 0; sfx.warn(); }
-      else { p.onGround = false; p.vy = 0; }      // шагнули в пропасть — начинаем падать
-    } else if (fy > p.y + DINO_H + 1) {
-      p.onGround = false; p.vy = 0;               // сошли с обрыва на ярус ниже — падаем вниз
     }
     if (p.onGround && Math.abs(p.vx) > 20) p.animT += dt; else p.animT = 0;
 
@@ -2538,18 +2777,20 @@
   function beginBossPhase() {
     game.bossSpawned = true;
     game.bossPending = 1.9;
-    // арена босса: ярус под дино становится ровной площадкой на 5 ячеек (±1550 px),
-    // лужи/пропасти и обрывы на ней убираем — бой идёт на ровной земле
+    // арена босса: ровная земля яруса, где стоит дино (±1400 px — есть где уклоняться от супер-атак);
+    // настилы и опасности в ней не действуют
     const pcx = player.x + DINO_W / 2;
-    const kc = Math.floor(pcx / HAZ_CELL), tier = tierAt(pcx);
-    game.flat = { k0: kc - 2, k1: kc + 2, tier: tier };
-    for (let i = game.hazards.length - 1; i >= 0; i--) {
-      const h = game.hazards[i];
-      if (h.k >= game.flat.k0 && h.k <= game.flat.k1) {
-        game.hazardKeys[String(h.k)] = 2;
-        game.hazards.splice(i, 1);
-      }
+    const tier = player.surf ? player.surf.tier : tierOfY(game.floorY);
+    const fl = { x0: r8(pcx - 1400), x1: r8(pcx + 1400), tier: tier };
+    game.flat = fl;
+    const hz2 = [];
+    for (let i = 0; i < game.hazards.length; i++) {
+      const h = game.hazards[i], hx1 = h.x + h.w;
+      if (hx1 <= fl.x0 || h.x >= fl.x1) { hz2.push(h); continue; }
+      if (h.x < fl.x0 - 8) hz2.push({ x: h.x, w: fl.x0 - h.x, kind: h.kind, y: h.y });
+      if (hx1 > fl.x1 + 8) hz2.push({ x: fl.x1, w: hx1 - fl.x1, kind: h.kind, y: h.y });
     }
+    game.hazards = hz2;
     const def = BOSSES[LEVELS[game.level].boss];
     game.banner = { text: 'БОСС!', sub: def.name, t: 0, dur: 1.9, boss: true };
     for (let i = 0; i < game.enemies.length; i++) {
@@ -2577,7 +2818,7 @@
     const dir = (p.x + 32) < fromX ? -1 : 1;
     p.knockVx = dir * 140;                 // отбрасывание мягкое: у края ямы/озера не сбрасывает вниз
     p.vy = Math.min(p.vy, -190);
-    p.onGround = false; p.plat = null; p.dropFrom = null; p.dropT = 0;
+    p.onGround = false; p.surf = null; p.dropFrom = null; p.dropT = 0;
     spawnParticles(p.x + 32, p.y + 26, 10, '#ff5a4a');
     sfx.hurt();
     if (p.hp <= 0) {
@@ -2625,7 +2866,7 @@
       p.vy += 620 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      const py = floorAt(p.x) + 20;
+      const py = (surfUnder(p.x, p.y) || { y: GROUND_Y }).y + 20;
       if (p.y > py) { p.y = py; p.vy *= -0.3; p.vx *= 0.6; }
     }
     game.particles = arr.filter(function (p) { return p.life > 0; });
@@ -3504,7 +3745,8 @@
       pr.x += pr.vx * dt;
       pr.y += (pr.vy || 0) * dt;
       pr.t += dt;
-      if (pr.y > floorAt(pr.x + pr.w / 2) - 2 || pr.y < game.floorY - 700) { pr.dead = true; continue; }
+      const pf = surfUnder(pr.x + pr.w / 2, pr.y + pr.h);
+      if (pr.y > (pf ? pf.y : GROUND_Y) - 2 || pr.y < game.floorY - 700) { pr.dead = true; continue; }
       if (player.iframes <= 0 && game.state === 'play' &&
           aabb(pbox, { x: pr.x + 4, y: pr.y + 2, w: pr.w - 8, h: pr.h - 4 })) {
         hurtPlayer(pr.dmg, pr.x + pr.w / 2);
@@ -3520,7 +3762,7 @@
   // или по угловой траектории с прицелом на дино. После пике — сразу вверх, без «приземлений».
   function updateFlyer(e, dt, px) {
     const ecx = e.x + e.spr.w / 2;
-    const gy = floorAt(ecx);
+    const gy = (surfUnder(ecx, e.y + e.spr.h) || { y: GROUND_Y }).y;
     const hoverY = gy - e.spr.h - 96;
     const floorY = gy - e.spr.h - 4;
     if (e.mode === 'hover') {
@@ -3586,41 +3828,59 @@
       }
     }
   }
-  // Занята ли точка x (центр монстра, полуширина half) опасной зоной?
-  // Запас 68 px: монстры не подходят к самому краю ямы/озера и не сталкивают туда дино
-  function hazardBlocked(cx, half) {
+  // Занята ли точка x (центр монстра, полуширина half) опасной зоной на нижнем ярусе?
+  // Запас 68 px: монстры не подходят к самому краю ямы/озера и не сталкивают туда дино.
+  // Монстрам на настилах выше (feetY < GROUND_Y - 24) опасность внизу не мешает.
+  function hazardBlocked(cx, half, feetY) {
+    if (feetY != null && feetY < GROUND_Y - 24) return false;
     for (let i = 0; i < game.hazards.length; i++) {
       const h = game.hazards[i];
       if (cx + half > h.x - 68 && cx - half < h.x + h.w + 68) return true;
     }
     return false;
   }
-  // Свободный участок вокруг cx для патруля: [l, r] по центру монстра
-  // (в пределах своей ячейки рельефа и без луж/пропастей)
-  function freeRange(cx, half) {
-    const k = Math.floor(cx / HAZ_CELL);
-    let l = Math.max(cx - 150, k * HAZ_CELL + half + 6);
-    let r = Math.min(cx + 150, (k + 1) * HAZ_CELL - half - 6);
-    for (let i = 0; i < game.hazards.length; i++) {
-      const h = game.hazards[i];
-      if (h.x + h.w <= cx) l = Math.max(l, h.x + h.w + half + 26);
-      else if (h.x >= cx) r = Math.min(r, h.x - half - 26);
+  // Свободный участок вокруг cx для патруля: [l, r] по центру монстра —
+  // в пределах поверхности, на которой он стоит (край настила/обрыва = разворот)
+  function freeRange(cx, half, feetY) {
+    let l = cx - 150, r = cx + 150;
+    const s = surfUnder(cx, feetY != null ? feetY : GROUND_Y + 40);
+    if (s && s.ref && s.kind !== 'pad') {
+      l = Math.max(l, s.ref.x0 + half + 6);
+      r = Math.min(r, s.ref.x1 - half - 6);
+    } else if (s && s.kind === 'pad' && s.ref) {
+      l = Math.max(l, s.ref.x + 2); r = Math.min(r, s.ref.x + s.ref.w - 2);
+    }
+    if (game.flat) {
+      l = Math.max(l, game.flat.x0 + half + 6);
+      r = Math.min(r, game.flat.x1 - half - 6);
     }
     if (l > r) { const m = Math.round((l + r) / 2); l = m; r = m; }
     return { l: l, r: r };
   }
-  // Уровень пола монстра — поверхность яруса под ним
-  function enemyFloor(e) { return floorAt(e.x + e.spr.w / 2); }
-  // Наземный монстр идёт по ярусу; сошёл с обрыва (или сброшен укусом) — падает вниз, как в Марио.
-  // Возвращает true, пока падает.
+  // Уровень пола монстра — поверхность под ним (земля/настил/кувшинка) или null (пустота)
+  function enemyFloor(e) {
+    const s = surfUnder(e.x + e.spr.w / 2, e.y + e.spr.h);
+    return s ? s.y : null;
+  }
+  // Наземный монстр идёт по поверхности; сошёл с края (или сброшен укусом) — падает вниз, как в Марио.
+  // Упал в разрыв без поверхности (вода/пропасть) — гибнет. Возвращает true, пока падает.
   function fallEnemy(e, dt) {
     const f = enemyFloor(e);
+    if (f == null) {
+      e.fallV = (e.fallV || 0) + GRAVITY * dt;
+      e.y += e.fallV * dt;
+      if (e.y + e.spr.h > GROUND_Y + 6) {
+        e.dead = true;
+        spawnParticles(e.x + e.spr.w / 2, GROUND_Y + 2, 10, hazDef().surf || '#cfe6ff');
+      }
+      return true;
+    }
     if (e.y + e.spr.h < f - 1) {
       e.fallV = (e.fallV || 0) + GRAVITY * dt;
       e.y += e.fallV * dt;
-      if (e.y + e.spr.h >= f) {                    // приземлился на нижний ярус
+      if (e.y + e.spr.h >= f) {                    // приземлился на нижнюю поверхность
         e.y = f - e.spr.h; e.fallV = 0;
-        const fr = freeRange(e.x + e.spr.w / 2, e.spr.w / 2 + 8);
+        const fr = freeRange(e.x + e.spr.w / 2, e.spr.w / 2 + 8, f);
         e.patrolL = fr.l; e.patrolR = fr.r;
       }
       return true;
@@ -3629,13 +3889,15 @@
     e.y = f - e.spr.h;
     return false;
   }
-  // Шаг наземного монстра: в лужу/обрыв и в уступ вверх не заходит (на краю участка разворачивается),
-  // в патруле не выходит за свой отрезок. Никаких телепортов и дёрганья у края.
+  // Шаг наземного монстра: в опасность (ярус 0) и в уступ вверх не заходит (на краю участка разворачивается),
+  // в патруле не выходит за свою поверхность. Никаких телепортов и дёрганья у края.
   function moveEnemy(e, dx) {
     const half = e.spr.w / 2 - 6;
     let nx = e.x + dx;
     let nc = nx + e.spr.w / 2;
-    if (hazardBlocked(nc, half) || tierBlocked(nc, half, dx > 0 ? 1 : dx < 0 ? -1 : 0)) {
+    const feet = e.y + e.spr.h;
+    const dir = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    if (hazardBlocked(nc, half, feet) || enemyWall(nc + dir * half, feet)) {
       if (!e.aggro) { e.dir = -e.dir; e.patrolDir = e.dir; }
       return;
     }
@@ -3688,7 +3950,8 @@
         const halfK = e.spr.w / 2 - 6;
         let nx = e.x + e.knockVx * dt;
         const kdir = e.knockVx > 0 ? 1 : -1;
-        if (e.flying || (!hazardBlocked(nx + e.spr.w / 2, halfK) && !tierBlocked(nx + e.spr.w / 2, halfK, kdir))) e.x = nx;
+        // отбрасывание может сбросить монстра с настила/уступа (упадёт вниз), но не сквозь землю-стену
+        if (e.flying || !enemyWall(nx + e.spr.w / 2 + kdir * halfK, e.y + e.spr.h)) e.x = nx;
         e.knockVx *= Math.pow(0.002, dt);
         if (Math.abs(e.knockVx) < 8) e.knockVx = 0;
       }
@@ -3765,8 +4028,11 @@
         if (Math.abs(d) < min && Math.abs(a.y - b.y) < 44) {
           const push = (min - Math.abs(d)) * (d < 0 ? -1 : 1) * dt * 6;
           const pdir = push > 0 ? 1 : -1;
-          if (!hazardBlocked(a.x + a.spr.w / 2 + push, a.spr.w / 2 - 6) && !tierBlocked(a.x + a.spr.w / 2 + push, a.spr.w / 2 - 6, pdir)) a.x += push;
-          if (!hazardBlocked(b.x + b.spr.w / 2 - push, b.spr.w / 2 - 6) && !tierBlocked(b.x + b.spr.w / 2 - push, b.spr.w / 2 - 6, -pdir)) b.x -= push;
+          const aFeet = a.y + a.spr.h, bFeet = b.y + b.spr.h;
+          if (!hazardBlocked(a.x + a.spr.w / 2 + push, a.spr.w / 2 - 6, aFeet) &&
+              !enemyWall(a.x + a.spr.w / 2 + push + pdir * (a.spr.w / 2 - 6), aFeet)) a.x += push;
+          if (!hazardBlocked(b.x + b.spr.w / 2 - push, b.spr.w / 2 - 6, bFeet) &&
+              !enemyWall(b.x + b.spr.w / 2 - push - pdir * (b.spr.w / 2 - 6), bFeet)) b.x -= push;
         }
       }
     }
@@ -3794,14 +4060,16 @@
 
   function updatePlay(dt) {
     game.runTime += dt;
-    game.floorY = floorAt(player.x + DINO_W / 2);   // пол под дино (арена босса ровная)
+    const pcx0 = player.x + DINO_W / 2;
+    const sup0 = player.surf || surfUnder(pcx0, player.y + DINO_H);
+    game.floorY = sup0 ? sup0.y : GROUND_Y;      // пол под дино (арена босса ровная)
     updatePlayer(dt);
     updateEnemies(dt);
     updateSuper(dt);
     updateProjectiles(dt);
     updateParticles(dt);
     updateFloaters(dt);
-    updateHazards();
+    updateWorld();                               // догенерация мира вправо и чистка позади
 
     if (game.bossPending > 0) {
       game.bossPending -= dt;
@@ -3815,18 +4083,23 @@
         if (!game.enemies[i].dead && !game.enemies[i].boss) alive++;
       }
       if (game.spawnT <= 0 && alive < Math.min(24, Math.max(1, Math.round(lv.maxAlive * dsc)))) {
-        spawnEnemy(pick(lv.pool));
-        game.spawnT = lv.spawnEvery * diffMuls().spawn * rnd(0.85, 1.3) / dsc;
+        if (spawnEnemy(pick(lv.pool))) game.spawnT = lv.spawnEvery * diffMuls().spawn * rnd(0.85, 1.3) / dsc;
+        else game.spawnT = 0.2;                  // у края экрана сейчас разрыв — попробуем чуть позже
       }
     }
 
     if (game.banner) { game.banner.t += dt; if (game.banner.t > game.banner.dur) game.banner = null; }
     game.camX = player.x + DINO_W / 2 - W / 2;   // дино всегда в центре экрана
-    // камера едет по высоте плавно: цель — ярус, на котором стоит дино (подъём на 7 ярусов
-    // не выкидывает дино за экран — картинка поднимается вместе с ним)
-    const wantYo = tierAt(player.x + DINO_W / 2) * TIER_STEP;
+    // камера едет по высоте плавно: цель — ярус поверхности, на которой стоит дино
+    // (настил/уступ/земля: параллельные маршруты остаются в кадре)
+    const wantYo = (player.surf ? player.surf.tier : tierOfY(game.floorY)) * TIER_STEP;
     game.camYo += (wantYo - game.camYo) * Math.min(1, dt * 3.4);
     if (Math.abs(wantYo - game.camYo) < 0.5) game.camYo = wantYo;
+    // первый дэш-разрыв на уровне: подсказка, что пропасть берётся прыжком с рывком
+    if (game.gen && game.gen.dashX != null && !game.gen.dashTip && player.x + DINO_W / 2 > game.gen.dashX - 520) {
+      game.gen.dashTip = true;
+      game.banner = { text: 'ДЭШ!', sub: 'ПРЫЖОК + SHIFT + → ЧЕРЕЗ ПРОПАСТЬ', t: 0, dur: 2.4 };
+    }
     if (game.shake > 0) game.shake = Math.max(0, game.shake - dt * 1.7);
     game.enemies = game.enemies.filter(function (e) { return !e.dead; });
   }
@@ -4144,35 +4417,57 @@
     }
   }
 
-  // ---- Рельеф: сплошные уступы-ярусы с грунтом, как в Марио ----
+  // ---- Рельеф: блоки земли-ярусов (грунт биома) + односторонние настилы + маркеры дэш-разрывов ----
   // Верхний слой (трава/песок/снег/порода/лава/луна/палуба) и толщу грунта рисует родная
-  // земля биома (lv.ground), обрезанная по ячейке рельефа; на стыке ярусов — отвесный обрыв.
-  function drawTerrain(lv, flat) {
+  // земля биома (lv.ground), обрезанная по блоку; на стыках ярусов и у краёв — отвесные обрывы.
+  function drawGroundPiece(lv, wx0, wx1, tier, camX, camYo) {
+    const x0 = Math.max(-PIX, Math.round(wx0 - camX)), x1 = Math.min(W + PIX, Math.round(wx1 - camX));
+    if (x1 <= x0) return null;
+    const sy = GROUND_Y - tier * TIER_STEP + camYo;
+    if (sy - 28 >= H) return null;                 // блок целиком под экраном
+    const top = Math.max(0, sy - 28);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, top, x1 - x0, H - top + PIX);
+    ctx.clip();
+    GY = sy;                                       // земля биома рисуется от этой линии
+    lv.ground(camX, game.t);
+    ctx.restore();
+    return sy;
+  }
+
+  function drawTerrain(lv, isTitle) {
     const camX = game.camX, camYo = Math.round(game.camYo) || 0;
     const tp = lv.terrain || {};
-    const k0 = Math.floor((camX - PIX) / HAZ_CELL), k1 = Math.floor((camX + W + PIX) / HAZ_CELL);
-    const edges = [];
-    for (let k = k0; k <= k1; k++) {
-      const sx0 = k * HAZ_CELL - camX;
-      const x0 = Math.max(-PIX, Math.round(sx0)), x1 = Math.min(W + PIX, Math.round(sx0 + HAZ_CELL));
-      if (x1 <= x0) continue;
-      const tier = flat ? 0 : tierAt(k * HAZ_CELL + HAZ_CELL / 2);
-      const sy = GROUND_Y - tier * TIER_STEP + camYo;          // поверхность яруса на экране
-      if (!flat) {
-        const tl = tierAt(k * HAZ_CELL - 1);                   // ярус слева — на стыке обрыв/уступ
-        if (tl !== tier) edges.push({ x: Math.round(sx0), y: Math.min(sy, GROUND_Y - tl * TIER_STEP + camYo) });
-      }
-      if (sy - 28 >= H) continue;                              // ярус целиком под экраном
-      const top = Math.max(0, sy - 28);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x0, top, x1 - x0, H - top + PIX);
-      ctx.clip();
-      GY = sy;                                                 // земля биома рисуется от этой линии
-      lv.ground(camX, game.t);
-      ctx.restore();
+    if (isTitle) {                                 // титул: ровная земля на весь экран
+      drawGroundPiece(lv, camX - 64, camX + W + 64, 0, camX, 0);
+      GY = GROUND_Y;
+      return;
     }
-    // отвесные обрывы на стыках ярусов: тёмный скос + кромка земли биома
+    const vis0 = camX - 32, vis1 = camX + W + 32;
+    const edges = [];
+    for (let i = 0; i < game.grounds.length; i++) {
+      const b = game.grounds[i];
+      if (b.x1 < vis0) continue;
+      if (b.x0 > vis1) break;
+      if (game.flat && b.x1 > game.flat.x0 && b.x0 < game.flat.x1) continue;   // арена босса перекрывает
+      const wsy = yOfTier(b.tier);
+      const sy = wsy + camYo;
+      if (sy - 28 >= H) continue;
+      drawGroundPiece(lv, b.x0, b.x1, b.tier, camX, camYo);
+      // стыки: сосед слева/справа другого яруса или его нет — отвесный обрыв
+      // (соседа ищем за пределами «зацепа» края, иначе найдём сам блок)
+      const ly = groundTopAny(b.x0 - PLAT_GRAB - 6), ry = groundTopAny(b.x1 + PLAT_GRAB + 6);
+      if (ly == null || Math.abs(ly - wsy) > 1) edges.push({ x: Math.round(b.x0 - camX), y: Math.min(sy, (ly == null ? wsy : ly) + camYo) });
+      if (ry == null || Math.abs(ry - wsy) > 1) edges.push({ x: Math.round(b.x1 - camX), y: Math.min(sy, (ry == null ? wsy : ry) + camYo) });
+    }
+    if (game.flat) {                               // арена босса: ровная земля своего яруса
+      drawGroundPiece(lv, game.flat.x0, game.flat.x1, game.flat.tier, camX, camYo);
+      const fy = yOfTier(game.flat.tier) + camYo;
+      edges.push({ x: Math.round(game.flat.x0 - camX), y: fy });
+      edges.push({ x: Math.round(game.flat.x1 - camX), y: fy });
+    }
+    // отвесные обрывы на стыках: тёмный скос + кромка земли биома
     for (let i = 0; i < edges.length; i++) {
       const e = edges[i];
       if (e.x < -10 || e.x > W + 10 || e.y >= H) continue;
@@ -4180,6 +4475,45 @@
       px(e.x - 2, e.y, 8, 8, tp.edge || tp.top || '#4a4a4a');
     }
     GY = GROUND_Y + Math.round(camYo * 0.8);
+  }
+
+  // Настилы/мостики: пиксельная полоса с опорами (цвета земли биома); рисуются в мировых координатах
+  function drawPlats(lv) {
+    const tp = lv.terrain || {};
+    const camX = game.camX;
+    for (let i = 0; i < game.plats.length; i++) {
+      const p = game.plats[i];
+      if (p.x1 < camX - 40) continue;
+      if (p.x0 > camX + W + 40) break;
+      if (inFlat((p.x0 + p.x1) / 2)) continue;
+      const y = yOfTier(p.tier), x0 = Math.round(p.x0), x1 = Math.round(p.x1);
+      px(x0, y, x1 - x0, PLAT_TH, tp.body || '#6b4a2a');
+      px(x0, y, x1 - x0, 4, tp.top || '#8a6a3a');
+      px(x0, y + 4, x1 - x0, 4, tp.top2 || tp.edge || '#7a5a30');
+      px(x0, y + PLAT_TH - 4, x1 - x0, 4, tp.dark || '#2a1c10');
+      px(x0 - 4, y - 4, 6, 6, tp.edge || tp.top || '#8a6a3a');
+      px(x1 - 2, y - 4, 6, 6, tp.edge || tp.top || '#8a6a3a');
+      for (let sx = x0 + 36; sx < x1 - 12; sx += 96) px(sx, y + PLAT_TH, 6, 22, tp.dark || '#2a1c10');
+    }
+  }
+
+  // Маркеры дэш-разрывов: пульсирующие шевроны цвета дэша у кромок — «берётся только рывком»
+  function drawDashMarks() {
+    const t = game.t, camX = game.camX;
+    for (let i = 0; i < game.dashMarks.length; i++) {
+      const m = game.dashMarks[i];
+      if (m.x1 < camX - 60) continue;
+      if (m.x0 > camX + W + 60) break;
+      const y = yOfTier(m.tier);
+      ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(t * 3.2));
+      for (let k = 0; k < 3; k++) {
+        px(m.x0 - 14 - k * 10, y - 14 - k * 2, 4, 12, DASH_COL);
+        px(m.x0 - 10 - k * 10, y - 10 - k * 2, 4, 4, DASH_COL);
+        px(m.x1 + 10 + k * 10, y - 14 - k * 2, 4, 12, DASH_COL);
+        px(m.x1 + 6 + k * 10, y - 10 - k * 2, 4, 4, DASH_COL);
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
   function drawFloaters() {
@@ -4211,6 +4545,8 @@
       ctx.save();
       ctx.translate(-Math.round(game.camX), camYo);   // камера: мир рисуется со сдвигом (и по высоте)
       drawHazards(lv);
+      drawPlats(lv);
+      drawDashMarks();
       drawSuperMarks();
       for (let i = 0; i < game.enemies.length; i++) {
         const e = game.enemies[i];
@@ -4922,14 +5258,14 @@
   // Консольный (тач) режим: 0 авто (по касанию), 1 принудительно вкл, 2 принудительно выкл
   function touchUI() { return settings.touchMode === 1 || (settings.touchMode === 0 && touch.on); }
 
-  // ◀ ▶ — слева (большой палец левой руки), правый кластер как на геймпаде:
-  // атака (зубы) — внизу справа, прыжок и «вниз» (спрыгнуть с кувшинки) — левее, дэш — сверху.
+  // ◀ ▶ ▼ — слева (большой палец левой руки): ▼ спрыгнуть с настила/кувшинки на ярус ниже.
+  // Правый кластер как на геймпаде: атака (зубы) — внизу справа, прыжок — левее, дэш — сверху.
   function touchButtons() {
     const bw = 88, bh = 84, by = H - 12 - bh;
     touch.btns = [
-      { id: 'left',  x: 18,          y: by, w: bw, h: bh, spr: SPR.touch.left },
-      { id: 'right', x: 18 + bw + 8, y: by, w: bw, h: bh, spr: SPR.touch.right },
-      { id: 'down',  x: W - 18 - 96 - 8 - 92 - 8 - 84, y: by, w: 84, h: bh, spr: SPR.touch.down },
+      { id: 'left',  x: 18,                y: by, w: bw, h: bh, spr: SPR.touch.left },
+      { id: 'right', x: 18 + bw + 8,       y: by, w: bw, h: bh, spr: SPR.touch.right },
+      { id: 'down',  x: 18 + 2 * (bw + 8), y: by, w: 84, h: bh, spr: SPR.touch.down },
       { id: 'jump',  x: W - 18 - 96 - 8 - 92, y: by, w: 92, h: bh, spr: SPR.touch.jump },
       { id: 'bite',  x: W - 18 - 96,          y: by, w: 96, h: bh, spr: SPR.touch.bite },
       { id: 'dash',  x: W - 18 - 96 - 50,     y: by - 82, w: 96, h: 66, spr: SPR.touch.dash }
@@ -5120,8 +5456,9 @@
       setDiff: setDiff, pause: pauseGame, resume: resumeGame, genLevels: genLevels,
       enemyShoot: enemyShoot,
       settings: settings, setScreen: setScreen, applyScreen: applyScreen,
-      tryDash: tryDash, pitDeath: pitDeath, hazardAt: hazardAt, buildHazards: buildHazards,
-      hazardGeom: hazardGeom, tierAt: tierAt, floorAt: floorAt,
+      tryDash: tryDash, pitDeath: pitDeath, hazardAt: hazardAt, ensureWorld: ensureWorld, updateWorld: updateWorld,
+      supportAt: supportAt, surfUnder: surfUnder, landAt: landAt, groundTopAny: groundTopAny,
+      yOfTier: yOfTier, tierOfY: tierOfY, genSection: genSection, genReset: genReset,
       hazardBlocked: hazardBlocked, startSuper: startSuper, updateSuper: updateSuper, helpNav: helpNav,
       ensureLevel: ensureLevel, MUSIC: MUSIC, sfx: sfx, addFloater: addFloater,
       VERSION: VERSION, ATK: ATK, ATK_BASE: ATK_BASE, BAL_ROWS: BAL_ROWS, balGet: balGet, balSet: balSet,

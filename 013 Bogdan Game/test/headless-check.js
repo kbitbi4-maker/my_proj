@@ -153,8 +153,14 @@ ok(LEVELS.length >= D.RUN_LEVELS, 'процедурная последовате
 ok(D.BOSSES.toad && D.BOSSES.titan && D.BOSSES.wyrm, 'три босса');
 ok(Object.keys(SPR).length >= 25, 'спрайтов достаточно: ' + Object.keys(SPR).length);
 eq(D.PERKS.length, 5, 'пять перков (включая +HP)');
-// опасный ландшафт отключаем там, где тест не про него: блокируем генерацию ключей
-function noHazards() { game.hazards = []; for (let k = -200; k < 2000; k++) game.hazardKeys[k] = 1; }
+// плоский безопасный мир там, где тест не про ландшафт: одна земля яруса 0 без разрывов и настилов
+function noHazards() {
+  game.grounds = [{ x0: -4000, x1: 900000, tier: 0 }];
+  game.plats = []; game.hazards = []; game.hints = []; game.dashMarks = [];
+  game.gen = { seed: 0, x: 899000, sec: 0, hard: 0, rest: 0, dashes: 0, dashX: null, dashTip: true, hazX: 899000, padRanges: [] };
+  game.flat = null;
+  player.surf = null;
+}
 
 console.log('\n=== 2. Титульный экран и старт ===');
 eq(game.state, 'title', 'игра начинается с титульного экрана');
@@ -200,7 +206,7 @@ function botStep(dt) {
 
 noHazards();
 let botKills = 0, botHpMin = 100, botDeaths = 0;
-for (let sec = 0; sec < 40; sec++) {
+for (let sec = 0; sec < 50; sec++) {
   for (let i = 0; i < 60; i++) {
     if (game.state === 'dead') { botDeaths++; D.press('Space'); }
     botStep(DT); D.step(DT); D.render();
@@ -487,6 +493,7 @@ eq(btns.length, 6, 'шесть экранных кнопок (◀ ▶ дэш ▼
 ok(btns.every((b) => b.x >= 0 && b.x + b.w <= 800 && b.y >= 264 && b.y + b.h <= 450), 'кнопки в зоне больших пальцев, внутри экрана 800x450');
 ok(btns.filter((b) => b.id !== 'dash').every((b) => b.y >= 352), 'кнопки ходьбы/прыжка/атаки ниже линии земли');
 ok(btns.filter((b) => b.id === 'dash').every((b) => b.x > 600), 'кнопка дэша в правом кластере (под правый большой палец)');
+ok(btns.find((b) => b.id === 'down').x < 320, 'кнопка ▼ перенесена влево, к кнопкам бега ◀ ▶');
 ok(D.SPR.touch.left.w === 36 && D.SPR.touch.bite.h === 36, 'глифы кнопок 36x36 (9x9 x PIX=4)');
 function pev(x, y, id) { return { pointerType: 'touch', pointerId: id, clientX: x, clientY: y, preventDefault: function () {} }; }
 const rightBtn = btns.find((b) => b.id === 'right');
@@ -620,6 +627,148 @@ for (const w of D.WORLDS) {
 ok(true, 'все монстры и боссы биомов описаны и имеют спрайты');
 ok(repeats && mixed, 'миры идут случайно: бывают и повторы подряд, и чередование');
 D.genLevels();
+
+console.log('\n=== 16. Многослойный рельеф (как в Contra): ярусы, опасность внизу, дэш-разрывы ===');
+{
+  const GY = 352, TS = 40, yT = (t) => GY - t * TS;
+  const hazKindOk = (k) => k === 'liquid' || k === 'sand' || k === 'chasm';
+  let hazOk = true, hazOnlyBottom = true, gapsOk = true, climbOk = true, dashOk = true, lanesOk = true;
+  let twoLanes = 0, withDash = 0, lowlands = 0;
+  for (let lv = 0; lv < 5; lv++) {
+    D.start();
+    D.ensureLevel(lv);
+    game.level = lv;
+    D.genReset();
+    D.ensureWorld(24000);
+    const gs = game.grounds, pl = game.plats, hz = game.hazards, dm = game.dashMarks;
+    // 1) опасность — только жидкость/песок/лава биома и только на нижнем ярусе
+    for (const h of hz) {
+      if (!hazKindOk(h.kind)) hazOk = false;
+      if (h.y !== GY) hazOnlyBottom = false;
+      const mid = h.x + h.w / 2;
+      for (const b of gs) if (b.tier === 0 && mid > b.x0 && mid < b.x1) hazOnlyBottom = false;
+    }
+    // 2) каждый настил достижим: либо запрыгивается снизу (подъём ≤ 2 ярусов), либо это «островок»
+    //    того же яруса через прыжковый разрыв ≤ 120 px (или помеченный дэш-разрыв)
+    for (const p of pl) {
+      const y = yT(p.tier);
+      if (p.tier < 1 || p.tier > 4) climbOk = false;
+      const below = D.surfUnder(p.x0 + 16, y + 10);
+      const fromBelow = !!below && below.tier >= p.tier - 2 && below.tier < p.tier;
+      // ближайший конец поверхности того же яруса слева
+      let prevEnd = -1e9;
+      for (const q of pl) if (q.tier === p.tier && q.x1 <= p.x0) prevEnd = Math.max(prevEnd, q.x1);
+      for (const gb of gs) if (gb.tier === p.tier && gb.x1 <= p.x0) prevEnd = Math.max(prevEnd, gb.x1);
+      const gapL = p.x0 - prevEnd;
+      let fromLeft = gapL <= 136;
+      if (!fromLeft && gapL <= 232) {
+        const midG = p.x0 - gapL / 2;
+        if (dm.some((m) => m.tier === p.tier && midG > m.x0 - 16 && midG < m.x1 + 16)) fromLeft = true;
+      }
+      if (!fromBelow && !fromLeft) climbOk = false;
+    }
+    // 3) разрывы земли: ≤ 120 прыжком, 176..216 — помеченный дэш-разрыв, длинные — с обходом сверху
+    const unmarkedVoid = (x0, x1) => {
+      let run = 0, mx = 0;
+      for (let x = x0 + 2; x < x1; x += 8) {          // +2 — не попадаем точно на границу блоков (кратны 8)
+        const inDash = dm.some((m) => x > m.x0 && x < m.x1);
+        if (D.surfUnder(x, -1000) || inDash) run = 0; else { run += 8; mx = Math.max(mx, run); }
+      }
+      return mx;
+    };
+    const g0 = gs.filter((b) => b.tier === 0).sort((a, b) => a.x0 - b.x0);
+    for (let i = 0; i + 1 < g0.length; i++) {
+      const g = g0[i + 1].x0 - g0[i].x1;
+      if (g < 8) continue;
+      const mark = dm.some((m) => m.tier === 0 && Math.abs(m.x0 - g0[i].x1) < 2 && Math.abs(m.x1 - g0[i + 1].x0) < 2);
+      if (mark) { if (g < 176 || g > 216) dashOk = false; }
+      else if (g > 120 && unmarkedVoid(g0[i].x1, g0[i + 1].x0) > 120) gapsOk = false;
+    }
+    // 4) дэш-разрыв нельзя обойти: над/под ним нет другой поверхности того же яруса
+    for (const m of dm) {
+      const mid = (m.x0 + m.x1) / 2;
+      if (m.x1 - m.x0 < 176 || m.x1 - m.x0 > 216) dashOk = false;
+      for (const p of pl) if (p.tier === m.tier && mid > p.x0 && mid < p.x1) dashOk = false;
+      if (m.tier === 0) for (const b of gs) if (b.tier === 0 && mid > b.x0 && mid < b.x1) dashOk = false;
+    }
+    // 5) на каждом уровне есть дэш-разрыв; бывают низины и 2+ параллельных маршрута
+    if (dm.length > 0) withDash++;
+    let two = false, low = false;
+    for (let x = 1280; x < game.gen.x - 400; x += 16) {
+      const s2 = D.surfUnder(x, yT(2) + 4), s4 = D.surfUnder(x, yT(4) + 4);
+      if (s2 && Math.abs(s2.y - yT(2)) < 2 && s4 && Math.abs(s4.y - yT(2)) < 2) two = true;
+      if (!D.groundTopAny(x) && s2 && Math.abs(s2.y - yT(2)) < 2) low = true;
+    }
+    if (two) twoLanes++;
+    if (low) lowlands++;
+    // 6) любой непомеченный провал в поверхностях не шире 120 px (берётся прыжком)
+    const vx0 = 20, vx1 = game.gen.x - 400;
+    if (unmarkedVoid(vx0, vx1) > 120) lanesOk = false;
+  }
+  ok(hazOk, 'опасность в низинах — родная стихия биома');
+  ok(hazOnlyBottom, 'опасные зоны бывают только на самом нижнем ярусе (0)');
+  ok(climbOk, 'каждый настил запрыгивается с нижней поверхности (подъём ≤ 2 ярусов)');
+  ok(gapsOk, 'обычные разрывы ≤ 120 px (берутся прыжком)');
+  ok(dashOk, 'дэш-разрывы 176..216 px помечены и не обходятся другим ярусом');
+  ok(withDash >= 4, 'на каждом уровне есть дэш-разрыв: ' + withDash + '/5');
+  ok(twoLanes >= 2, 'бывают участки с 2+ параллельными маршрутами: ' + twoLanes + '/5');
+  ok(lowlands >= 4, 'бывают длинные низины, где низ — сплошная опасность: ' + lowlands + '/5');
+  ok(lanesOk, 'вдоль всего уровня есть проходимая поверхность (маршрут не обрывается в пустоту)');
+}
+
+console.log('\n=== 17. Физика разрывов: 120 — прыжком, 200 — только прыжком с дэшем ===');
+function simGap(w, useDash) {
+  D.start();
+  D.ensureLevel(0);
+  game.level = 0;
+  game.enemies = []; game.projectiles = []; game.boss = null;
+  game.bossSpawned = true; game.bossPending = 0;
+  game.grounds = [{ x0: 0, x1: 1000, tier: 0 }, { x0: 1000 + w, x1: 2600, tier: 0 }];
+  game.plats = []; game.hints = []; game.dashMarks = [];
+  game.hazards = [{ x: 1000, w: w, kind: 'liquid', y: 352 }];
+  game.gen = { seed: 0, x: 2599, sec: 0, hard: 0, rest: 0, dashes: 1, dashX: 1000, dashTip: true, hazX: 2599, padRanges: [] };
+  game.flat = null;
+  player.x = 1000 - 32 - 220; player.y = 352 - 64; player.vx = 0; player.vy = 0;
+  player.onGround = true; player.surf = null; player.iframes = 0; player.hp = 100;
+  player.dashCharges = 3; player.dashT = 0;
+  D.keys['ArrowRight'] = true; D.keys['ArrowLeft'] = false;
+  let jumped = 0;
+  for (let i = 0; i < 120 && game.state === 'play'; i++) {
+    const cx = player.x + 32;
+    if (player.onGround && !jumped && cx >= 1000 - 10) { D.press('ArrowUp'); jumped = 1; }
+    if (useDash && jumped === 1 && !player.onGround && player.vy > -400) { D.tryDash(1); jumped = 2; }
+    D.step(DT);
+  }
+  D.keys['ArrowRight'] = false;
+  return { ok: game.state === 'play' && player.onGround && player.x + 32 > 1000 + w, st: game.state, x: player.x + 32 };
+}
+const gap1 = simGap(120, false);
+ok(gap1.ok, 'разрыв 120 px перелетается обычным прыжком');
+const gap2 = simGap(200, false);
+ok(!gap2.ok, 'разрыв 200 px без дэша не берётся (падение в опасность)');
+const gap3 = simGap(200, true);
+ok(gap3.ok, 'разрыв 200 px берётся прыжком с дэшем');
+const gap4 = simGap(216, true);
+ok(gap4.ok, 'максимальный дэш-разрыв 216 px тоже берётся');
+
+console.log('\n=== 18. Настил: ▼ — спрыгнуть на нижний ярус ===');
+{
+  D.start();
+  game.enemies = []; game.projectiles = []; game.boss = null;
+  game.bossSpawned = true; game.bossPending = 0;
+  game.grounds = [{ x0: -400, x1: 4000, tier: 0 }];
+  game.plats = [{ x0: 0, x1: 1200, tier: 2 }];
+  game.hazards = []; game.hints = []; game.dashMarks = [];
+  game.gen = { seed: 0, x: 3999, sec: 0, hard: 0, rest: 0, dashes: 0, dashX: null, dashTip: true, hazX: 3999, padRanges: [] };
+  player.x = 300; player.y = D.yOfTier(2) - 64; player.vy = 0; player.onGround = true; player.surf = null;
+  D.keys['ArrowDown'] = false;
+  tick(2);
+  ok(player.onGround && Math.abs(player.y + 64 - D.yOfTier(2)) < 1, 'дино стоит на настиле 2-го яруса');
+  D.keys['ArrowDown'] = true; tick(2);
+  D.keys['ArrowDown'] = false;
+  tick(40);
+  ok(player.onGround && Math.abs(player.y + 64 - 352) < 1, '▼ спрыгивает с настила на землю нижнего яруса');
+}
 
 console.log('\n----------------------------------------');
 if (failed) { console.log('ПРОВАЛЕНО проверок: ' + failed); process.exit(1); }
