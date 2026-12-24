@@ -64,7 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '1.4.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '1.4.1';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   const GRAVITY = 1900, JUMP_V = -720, MOVE_SPEED = 190;   // прыжок выше на треть и дальше
   const BITE_DUR = 0.16;
@@ -78,6 +78,9 @@
   const DASH_IFRAMES = 0.3;
   const SUPER_MULT = 3;                 // урон супер-атаки босса (x от обычного касания)
   const AGGRO_R = 460;                  // радиус агра наземных монстров (патруль → погоня)
+  // Ближний бой: монстры без charge/shoot при сближении делают короткий телеграфируемый выпад
+  // (иначе просто стояли бы рядом с дино): {range, tele, dur, speed, cd}
+  const MELEE = { range: 130, tele: 0.4, dur: 0.2, speed: 380, cd: 2.0 };
 
   // Боевая система: комбо из 3 укусов, топтание, фазы боссов
   const COMBO_MAX = 3;                  // длина комбо
@@ -2011,6 +2014,7 @@
       flash: 0, biteId: -1, dead: false,
       knockVx: 0, stun: 0,                 // отбрасывание и оглушение
       tele: 0, dashT: 0, dashDir: -1,      // телеграфируемый рывок
+      lunge: false,                        // выпад ближнего боя (урон базовый, не x2 как у charge)
       atkCd: rnd(0.7, 1.8), nextShot: false,
       mode: 'hover', diveCd: rnd(0.5, 1.6), life: 0,
       dvx: 0, dvy: 0, atkKind: 'vert',     // пике: вектор и тип (вертикальное/угловое)
@@ -2108,16 +2112,20 @@
     // когда дино неуязвим (мигает после урона / дэш), а также когда враг в рывке (charge/дэш).
     if (p.iframes <= 0) {
       const pb = playerBox();
+      const feet = p.y + DINO_H;
       for (let i = 0; i < game.enemies.length; i++) {
         const e = game.enemies[i];
         if (e.dead || e.dying || e.flying) continue;                  // летуны ходу не мешают
         if (e.dashT > 0 || (e.boss && e.state === 'dash')) continue;  // рывок проходит сквозь дино
         if (e.boss && e.state === 'crash') continue;                  // упавший орёл лежит безвредно
+        if (feet <= e.y + e.spr.h * 0.62) continue;                   // дино сверху (топтание) — не отталкиваем
         const eb = enemyBox(e);
         if (pb.x + pb.w <= eb.x || pb.x >= eb.x + eb.w) continue;
         if (pb.y + pb.h <= eb.y || pb.y >= eb.y + eb.h) continue;
-        if (p.x + DINO_W / 2 < e.x + e.spr.w / 2) p.x = eb.x - PLAYER_HB.ox - PLAYER_HB.w;
-        else p.x = eb.x + eb.w - PLAYER_HB.ox;
+        // выталкиваем плавно (за кадр не быстрее 450 px/с) — иначе камера дёргается от рывка дино
+        const push = 450 * dt;
+        if (p.x + DINO_W / 2 < e.x + e.spr.w / 2) p.x = Math.max(eb.x - PLAYER_HB.ox - PLAYER_HB.w, p.x - push);
+        else p.x = Math.min(eb.x + eb.w - PLAYER_HB.ox, p.x + push);
         pb.x = p.x + PLAYER_HB.ox;
       }
     }
@@ -2902,10 +2910,11 @@
     e.x = nx;
   }
 
-  // Дино и антагонист не занимают одно место: наземный враг/босс подходит вплотную и
-  // останавливается (хитбоксы касаются). Пройти сквозь дино можно, только когда он
-  // неуязвим (мигает после урона / дэш), а также во время рывка (charge / дэш босса) —
-  // рывки этот шаг не режут.
+  // Дино и антагонист не занимают одно место: наземный враг/босс подходит на зазор
+  // (спрайты не налезают друг на друга) и встаёт; если оказался ближе зазора (после
+  // выпада или прохода сквозь неуязвимого дино) — сам отступает на зазор. Пройти сквозь
+  // дино можно, только когда он неуязвим (мигает после урона / дэш), а также во время
+  // рывка (charge / дэш босса) — рывки этот шаг не режут.
   function standOffDx(e, dx) {
     const p = player;
     if (!dx || p.iframes > 0) return dx;
@@ -2914,13 +2923,13 @@
     const ecx = e.x + e.spr.w / 2, pcx = p.x + DINO_W / 2;
     const toP = pcx < ecx ? -1 : 1;                  // направление на дино
     if (dx * toP <= 0) return dx;                    // шагает в сторону от дино — свободно
-    let need = e.spr.w / 2 + 13;                     // дистанция касания хитбоксов (полуширины + зазор)
+    let need = e.spr.w / 2 + 40;                     // зазор между спрайтами ~8 px (не встаёт вплотную, укус достаёт)
     const sh = e.def && e.def.shoot;
     if (sh && !e.def.charge) need = Math.max(need, 140);   // стрелки держат дистанцию, чтобы стрелять
     const gap = (pcx - ecx) * toP - need;
-    if (gap <= 0) return 0;                          // уже вплотную (или перекрылись) — не идём в дино
+    if (gap <= 0) return -toP * Math.min(Math.abs(dx), -gap);   // ближе зазора (после выпада) — отходим на зазор
     const step = dx * toP;
-    return step <= gap ? dx : toP * gap;             // подойти вплотную и встать
+    return step <= gap ? dx : toP * gap;             // подойти на зазор и встать
   }
 
   function updateEnemies(dt) {
@@ -2968,28 +2977,33 @@
           } else e.dir = e.patrolDir;
         }
         const ch = e.def.charge, sh = e.def.shoot;
+        const ml = (!ch && !sh) ? MELEE : null;   // простые монстры: короткий выпад с места
         if (e.tele > 0) {
           e.tele -= dt;                        // замах: стоит и мигает «!»
           if (e.tele <= 0) {
             if (e.nextShot) { e.nextShot = false; enemyShoot(e); }
-            else { e.dashT = ch.dur; e.dashDir = e.dir; sfx.dash(); }
+            else { const c = ch || MELEE; e.dashT = c.dur; e.dashDir = e.dir; e.lunge = !ch; sfx.dash(); }
           }
         } else if (e.dashT > 0) {
           e.dashT -= dt;
-          moveEnemy(e, e.dashDir * ch.speed * dt);   // рывок в сторону игрока (не в лужу)
+          moveEnemy(e, e.dashDir * (ch || MELEE).speed * dt);   // рывок/выпад в сторону игрока (не в лужу)
+          if (e.lunge && aabb(playerBox(), enemyBox(e))) e.dashT = 0;   // выпад не пролетает сквозь дино
           if (Math.random() < 0.35) spawnParticles(e.x + e.spr.w / 2, e.y + e.spr.h - 4, 1, e.color);
         } else {
-          moveEnemy(e, standOffDx(e, e.dir * e.speed * dt));   // вплотную к дино, но не в него
-          if ((ch || sh) && e.ai !== 'fly') {
+          moveEnemy(e, standOffDx(e, e.dir * e.speed * dt));   // подходит на дистанцию зазора
+          if ((ch || sh || ml) && e.ai !== 'fly') {
             e.atkCd -= dt;
             const ad = Math.abs(distP);
-            if (e.atkCd <= 0 && (ch || ad > 100)) {
+            if (e.atkCd <= 0) {                // абилки доступны и вплотную: близость не блокирует атаку
               if (ch && ad < ch.range) {
-                e.tele = ch.tele; e.dashDir = e.dir; e.nextShot = false;
+                e.tele = ch.tele; e.dashDir = e.dir; e.nextShot = false; e.lunge = false;
                 e.atkCd = ch.cd * rnd(0.9, 1.25); sfx.warn(); sfx.snarl();
-              } else if (sh && ad < sh.range && ad > 100) {
-                e.tele = sh.tele; e.nextShot = true;       // замах перед выстрелом
+              } else if (sh && ad < sh.range) {
+                e.tele = sh.tele; e.nextShot = true;       // замах перед выстрелом (в т.ч. в упор)
                 e.atkCd = sh.cd * rnd(0.9, 1.25); sfx.warn(); sfx.snarl();
+              } else if (ml && ad < ml.range) {
+                e.tele = ml.tele; e.dashDir = e.dir; e.nextShot = false; e.lunge = true;
+                e.atkCd = ml.cd * rnd(0.9, 1.25); sfx.warn(); sfx.snarl();
               }
             }
           }
@@ -3031,7 +3045,7 @@
           // рывок (атака) бьёт сильнее обычного касания — телеграфы важно читать
           let dm = e.dmg;
           if (e.boss && e.state === 'dash') dm *= ATK.bossDash;
-          else if (e.dashT > 0) dm *= ATK.charge;
+          else if (e.dashT > 0 && !e.lunge) dm *= ATK.charge;
           hurtPlayer(dm, e.x + e.spr.w / 2);
           break;
         }
