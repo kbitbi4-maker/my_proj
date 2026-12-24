@@ -217,7 +217,8 @@ for (let lvl = 0; lvl < RUN; lvl++) {
   eq(game.level, lvl, 'идёт уровень ' + (lvl + 1));
   noHazards();
   let guard = 0;
-  while (game.kills < 10 && guard++ < 400) {
+  const need = D.killsNeeded();               // растёт вместе с ДПС игрока (перки/уровни)
+  while (game.kills < need && guard++ < 400) {
     if (game.enemies.filter((e) => !e.dead && !e.boss).length === 0) {
       D.spawnEnemy(LEVELS[lvl].pool[0]);
     }
@@ -225,7 +226,7 @@ for (let lvl = 0; lvl < RUN; lvl++) {
     if (e) { e.hp = 1; D.damageEnemy(e, 5); D.step(DT); D.render(); }
     if (game.state !== 'play') break;
   }
-  eq(game.kills, 10, 'набрано 10 убийств на уровне ' + (lvl + 1));
+  eq(game.kills, need, 'набрано ' + need + ' убийств на уровне ' + (lvl + 1));
   ok(game.bossSpawned === true, 'включилась фаза босса');
   ok(game.bossPending > 0, 'таймер появления босса запущен');
   ok(player.hp > 50, 'перед боссом игрок подлечен (HP=' + Math.round(player.hp) + ')');
