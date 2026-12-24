@@ -136,7 +136,7 @@ console.log('\n=== 1. Спрайты и данные ===');
 const expectSizes = {
   dinoStand: [64, 64], dinoWalkB: [64, 64], dinoBite: [80, 64], dinoJump: [64, 64],
   slime: [48, 36], hedgehog: [48, 36], mushroom: [48, 44], toad: [132, 108],
-  scorpion: [56, 40], skeleton: [48, 56], vulture: [64, 40], titan: [132, 120],
+  scorpion: [56, 40], skeleton: [48, 56], vulture: [64, 40], titan: [144, 108],
   wolf: [56, 40], golem: [56, 56], wasp: [48, 36], wyrm: [144, 108],
   bone: [40, 16], shard: [32, 24], heart: [20, 18]
 };

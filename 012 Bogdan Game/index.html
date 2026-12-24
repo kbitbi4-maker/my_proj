@@ -64,7 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '1.3.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '1.4.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   const GRAVITY = 1900, JUMP_V = -720, MOVE_SPEED = 190;   // прыжок выше на треть и дальше
   const BITE_DUR = 0.16;
@@ -341,26 +341,24 @@
 
   // Босс 2 — Костяной Титан
   const TITAN_ROWS = [
-    '.....WWWWWW...........',
-    '....WWWWWWWW..........',
-    '....WWRRWWWW..........',
-    '....WWRRWWWW..........',
-    '....WWWWWWWW..........',
-    '....WKWKWKWW..........',
-    '.....WWWWWW...........',
-    '......WWWW............',
-    '..WWWWWWWWWWWW........',
-    '.WWW..WWWW..WWW.......',
-    '.WW...WWWW...WW.......',
-    '.WW...WWWW...WW.......',
-    '.WW...WWWW...WW.......',
-    '.WW...WWWW...WW.......',
-    '.WW..WWWWWW..WW.......',
-    '......WW.WW...........',
-    '......WW.WW...........',
-    '.....WWW.WWW..........',
-    '.....WWW.WWW..........',
-    '....WWWW.WWWW.........'
+    '....WWWWWWWW............',
+    '..WWWWWWWWWWWW..........',
+    '.WWWWWWWWWWWWWW.........',
+    '.WWKRRWWWWKRRWW.........',
+    '..WWWWWWWWWWWW..........',
+    '..WWWWKKKKWWWW..........',
+    '...WWWWWWWWWW...........',
+    '.....WWWWWW.............',
+    '..WWWWWWWWWWWWWWWW......',
+    '.WWWW..WWWWWWWW..WW.....',
+    'WWWW...WWWWWWWW.....WWWW',
+    'WWW...WW.WW.WW.WW....WWW',
+    'WWW...WWWWWWWWWW.....WWW',
+    '.WW...WW.WWWW.WW.....WW.',
+    '.......WWWWWWWW.........',
+    '......WWW....WWW........',
+    '......WWW....WWW........',
+    '.....WWWW....WWWW.......'
   ];
   const TITAN_PAL = { W: '#e9e3cf', R: '#ff503a', K: '#2a2a34' };
 
@@ -461,24 +459,24 @@
   ];
   const MAGMA_BAT_PAL = { W: '#ff8a3a', B: '#8a2a4a', K: '#2a0a18' };
   const IFRIT_ROWS = [
-    '...Y....Y....Y........',
-    '...YY..YYY..YY........',
-    '....YYYYYYYYY.........',
-    '...YYYYYYYYYYY........',
-    '..YYKKYYYYKKYYY.......',
-    '..YYKEYYYYKEYYY.......',
-    '..YYYYYYYYYYYYY.......',
-    '..YYYKKKKKKKYYY.......',
-    '...YYYYYYYYYYY........',
-    '..YYYYYYYYYYYYY.......',
-    '.YYY..YYYY..YYY.......',
-    '.YY....YY....YY.......',
-    '.YY....YY....YY.......',
-    '.YY....YY....YY.......',
-    '..Y....YY....Y........',
-    '...Y...YY...Y.........',
-    '......YYY..YYY........',
-    '.....YYYY..YYYY.......'
+    '...Y.....Y.....Y........',
+    '..YYYY..YYY...YYYY......',
+    '..YYYYYYYYYYYYYYYY......',
+    '.YYYYYYYYYYYYYYYYY......',
+    '.YYKKYYYYYYKKYYYYY......',
+    '.YYKEYYYYYYKEYYYYY......',
+    '.YYYYYYYYYYYYYYYYY......',
+    '.YYYKKKKKKKYYYYYYY......',
+    '..YYYYYYYYYYYYYYY.......',
+    '.YYYYYYYYYYYYYYYYYY.....',
+    'YYYY..YYYYYYYYYY..YY....',
+    'YYYY..YYYYYYYYYY..YYYY..',
+    'YYY...YY.YYYY.YY...YYY..',
+    '.YY...YYYYYYYYYY...YY...',
+    '......YYYYYYYYYY........',
+    '.....YYYY..YYYY.........',
+    '.....YYY....YYY.........',
+    '....YYYY....YYYY........'
   ];
   const IFRIT_PAL = { Y: '#ff7a2a', E: '#ffe14a', K: '#3a1208' };
 
@@ -510,24 +508,24 @@
   ];
   const DUNE_CRAB_PAL = { C: '#c98a3a', K: '#3a2410' };
   const COLOSSUS_ROWS = [
-    '....SSSSSS............',
-    '...SSSSSSSS...........',
-    '...SSKSSKSS...........',
-    '...SSSSSSSS...........',
-    '....SSSSSS............',
-    '..SSSSSSSSSSSS........',
-    '.SSSSSSSSSSSSSS.......',
-    '.SSDDDDDDDDDDSS.......',
-    'SSSSDDDDDDDDSSSS......',
-    'SS..SSSSSSSS..SS......',
-    'SS..SS....SS..SS......',
-    'SS..SS....SS..SS......',
-    'SS..SS....SS..SS......',
-    '....SS....SS..........',
-    '....SS....SS..........',
-    '...SSS....SSS.........',
-    '..SSSS....SSSS........',
-    '..SSSS....SSSS........'
+    '.....SSSSSSSSSS.........',
+    '...SSSSSSSSSSSSSS.......',
+    '..SSSSSSSSSSSSSSSS......',
+    '..SSKKSSSSSSKKSSSS......',
+    '..SSSSSSSSSSSSSSSS......',
+    '...SSSSKKKKKKSSSS.......',
+    '..SSSSSSSSSSSSSSSS......',
+    '.SSSSSSSSSSSSSSSSSS.....',
+    'SSSSSDDDDDDDDDDDSSSS....',
+    'SSSS.DDDDDDDDDD.SSSS....',
+    'SSS..SSSSSSSSSS..SSS....',
+    'SSS..SSS....SSS..SSSS...',
+    'SS...SSS....SSS...SS....',
+    '.....SSS....SSS.........',
+    '.....SSS....SSS.........',
+    '....SSSS....SSSS........',
+    '...SSSSS....SSSSS.......',
+    '...SSSS......SSSS.......'
   ];
   const COLOSSUS_PAL = { S: '#d9a04a', K: '#3a2410', D: '#8a5a24' };
 
@@ -560,24 +558,24 @@
   ];
   const TREANT_PAL = { L: '#3d8a3a', D: '#6b4a2a', K: '#2a1a10' };
   const ELDER_ROWS = [
-    '....LLL....LLL........',
-    '...LLLLL..LLLLL.......',
-    '....LLLLLLLLLLL.......',
-    '..LLLLLLLLLLLLLLL.....',
-    '...LLLLLLLLLLLLL......',
-    '.....DDDDDDDDD........',
-    '...DDDDDDDDDDDDD......',
-    '..DDDDDDDDDDDDDDD.....',
-    '..DDKKKDDDDDKKKDD.....',
-    '..DDKEKDDDDDKEKDD.....',
-    '..DDDDDDDDDDDDDDD.....',
-    '...DDDDDDDDDDDDD......',
-    '..DDDDDDDDDDDDDDD.....',
-    '.DDDD.DDDDDDD.DDDD....',
-    '.DDD...DDDDD...DDD....',
-    '.DD....DDDDD....DD....',
-    '.......DDDDD..........',
-    '......DDDDDDD.........'
+    '..LLL..LLLLLL..LLL......',
+    '.LLLLLLLLLLLLLLLLLL.....',
+    'LLLLLLLLLLLLLLLLLLLL....',
+    '.LLLLLLLLLLLLLLLLLL.....',
+    '..LLLLLLLLLLLLLLLL......',
+    '....DDDDDDDDDDDD........',
+    '..DDDDDDDDDDDDDDDD......',
+    '.DDDDKKKDDDDDKKKDDD.....',
+    '.DDDKEKDDDDDKEKDDDD.....',
+    '..DDDDDDDDDDDDDDDD......',
+    '.DDDDDDDDDDDDDDDDDD.....',
+    'DDDD..DDDDDDDDDD..DDD...',
+    'DDD...DDDDDDDDDD...DDD..',
+    'DD....DDDDDDDDDD....DD..',
+    '.....DDDDDDDDDDD........',
+    '....DDDD.DDDD.DDDD......',
+    '...DDDD...DDD...DDD.....',
+    '..DDDDD...DDDD...DDD....'
   ];
   const ELDER_PAL = { L: '#3d8a3a', D: '#6b4a2a', K: '#2a1a10', E: '#ffe14a' };
 
@@ -634,22 +632,24 @@
   // 5. Кислотно-токсичный
   // Босс «ЯРОСТЬ ВЕРШИН» — большой злой орёл (летающий босс «Каменных кряжей», 26x16 ячеек)
   const SKYRAGE_ROWS = [
-    '..S....................S..',
-    '..SS..................SS..',
-    '..SSS................SSS..',
-    '...SSSS............SSSS...',
-    '....SSSS..HHHHHH..SSSS....',
-    '.....SSS.HKEEKKHH.SSS.....',
-    '......SS.KWWEEWWKKSS......',
-    '......YYYKWWWWWWK.........',
-    '.....YYYYKWWWWWK..........',
-    '.......YKKKBBBBK..........',
-    '.........KBBBBBBK.........',
-    '........KBBHHBBBBK........',
-    '........KBBHHBBBBK........',
-    '.........KBBBBBBK.........',
-    '........YYY....YYY........',
-    '.......YYY......YYY.......'
+    '.SSS..................SSS.',
+    '.SSSS................SSSS.',
+    '..SSSSS............SSSSS..',
+    '...SSSSSHHHHHHHHHHSSSSS...',
+    '....SSSSHHHKKHHHHKKHSSSS..',
+    '.....SSSHHKEKHHHHKEKSSS...',
+    '......SSHHHHHHHHHHHHSS....',
+    '......YYYKWWWWWWWWK.......',
+    '.....YYYYKWWWWWWWWWK......',
+    '......YYKKBBBBBBBBKK......',
+    '........KBBBBBBBBBBK......',
+    '.......KBBBHHHBBBBBBK.....',
+    '.......KBBBHHHBBBBBBK.....',
+    '........KBBBBBBBBBBK......',
+    '.......YYYY....YYYY.......',
+    '......YYYY......YYYY......',
+    '.....YYYY........YYYY.....',
+    '....YYYY..........YYYY....'
   ];
   const SKYRAGE_PAL = { K: '#241a12', B: '#9a6a2a', H: '#e8c27a', W: '#f3ead2', S: '#5a5a72', Y: '#ffb020', E: '#ff5a3a' };
 
@@ -678,26 +678,26 @@
   ];
   const TOXIC_FLY_PAL = { W: '#7ae05a', K: '#12240c', S: '#d9ff7a' };
   const HYDRA_ROWS = [
-    '..HH......HH..........',
-    '.HHHH....HHHH.........',
-    '.HEEH....HEEH.........',
-    '.HHHH....HHHH.........',
-    '..HHHH..HHHH..........',
-    '...HHHHHHHH...........',
-    '....HHHHHH............',
-    '...HHHHHHHH...........',
-    '..HHHHHHHHHH..........',
-    '.HHHHHHHHHHHH.........',
-    '.HHHHHHHHHHHHHH.......',
-    'HHHHHHHHHHHHHHHH......',
-    'HHH..HHHHHHHH..HH.....',
-    'HH...HHHHHHHH...H.....',
-    '.....HHHHHHHH.........',
-    '....HHHHHHHHHH........',
-    '...HHHH....HHHH.......',
-    '..HHHH......HHHH......'
+    '..HHH...HHH...HHH.......',
+    '.HHEHH.HHEHH.HHEHH......',
+    '.HHHHH.HHHHH.HHHHH......',
+    '..HHH...HHH...HHH.......',
+    '...HH...HHH...HH........',
+    '...HH...HH...HH.........',
+    '...HHHHHHHHHHHH.........',
+    '..HHHHHHHHHHHHHH........',
+    '.HHHHHHHHHHHHHHHH.......',
+    '.HHHHSHHHSHHHSHHHHHH....',
+    'HHHHHHSSHHSSHHSSHHHHHH..',
+    'HHHHHSSHHSSHHSSHHHHHHH..',
+    'HHHHHHHHHHHHHHHHHHHHHH..',
+    'SHHHHHHHHHHHHHHHHHHHHH..',
+    '.HHHHHHHHHHHHHHHHHHHH...',
+    '..HHHHHHH..HHHHHHHHH....',
+    '..HHHHHH....HHHHHHH.....',
+    '.HHHHHH......HHHHHH.....'
   ];
-  const HYDRA_PAL = { H: '#8ad43a', E: '#ff5a3a' };
+  const HYDRA_PAL = { H: '#8ad43a', S: '#5fae2a', E: '#ff5a3a' };
 
   // 6. Лунный
   const MOON_ALIEN_ROWS = [
@@ -706,14 +706,14 @@
     '..MMKMMKMM..',
     '..MMMMMMMM..',
     '...MMMMMM...',
-    '....MMMM....',
-    '..MMMMMMMM..',
-    '.MM.MMMM.MM.',
+    'CC..MMMM....',
+    'CLMMMMMMMM..',
+    'CMM.MMMM.MM.',
     '.MM.MMMM.MM.',
     '...MM..MM...',
     '...M....M...'
   ];
-  const MOON_ALIEN_PAL = { M: '#b6a6e8', K: '#2a1a3a' };
+  const MOON_ALIEN_PAL = { M: '#b6a6e8', K: '#2a1a3a', C: '#ffd24a', L: '#5a4a8a' };
   const GHOST_ROWS = [
     '...GGGGGG...',
     '..GGGGGGGG..',
@@ -727,24 +727,24 @@
   ];
   const GHOST_PAL = { G: '#9fd4ff', K: '#16284a' };
   const REAPER_ROWS = [
-    '......MMMMMM..........',
-    '....MMMMMMMMMM........',
-    '...MMKKMMMMKKMM.......',
-    '...MMKEMMMMKEMM.......',
-    '...MMMMMMMMMMMM.......',
-    '....MMMMMMMMMM........',
-    '.....MMMMMMMM.........',
-    '...MMMMMMMMMMMM.......',
-    '..MMMMMMMMMMMMMM......',
-    '..MM..MMMMMM..MM......',
-    '.MM...MMMMMM...MM.....',
-    '.M....MMMMMM....M.....',
-    '.....MMMMMMMM.........',
-    '.....MMMMMMMM.........',
-    '....MMMMMMMMMM........',
-    '....MMM....MMM........',
-    '....MMM....MMM........',
-    '...MMMM....MMMM.......'
+    '......MMMMMMMMMM........',
+    '....MMMMMMMMMMMMMM......',
+    '...MMMMMMMMMMMMMMMM.....',
+    '..MMMKKMMMMMMKKMMM......',
+    '..MMMKEMMMMMMKEMMM......',
+    '..MMMMMMMMMMMMMMMM......',
+    '...MMMMMMMMMMMMMM.......',
+    '....MMMMMMMMMMMM........',
+    '.MMMMMMMMMMMMMMMMMM.....',
+    'MMMMMMMMMMMMMMMMMMMM....',
+    'MMMM..MMMMMMMMMMMM..MMMM',
+    'MMM...MMMMMMMMMMMM...MMM',
+    'MM....MMMMMMMMMMMM....MM',
+    '......MMMMMMMMMMMM......',
+    '.....MMMMMMMMMMMMMM.....',
+    '.....MMMMM..MMMMM.......',
+    '....MMMMM....MMMMM......',
+    '...MMMMMM....MMMMMM.....'
   ];
   const REAPER_PAL = { M: '#b6a6e8', K: '#241a3a', E: '#7dfbff' };
 
@@ -769,32 +769,32 @@
     '.SSSSSSSSSSSS.',
     'SSKKSSSSSSKKSS',
     'SSSSSSSSSSSSSS',
-    '.SSSLLLLLLSSS.',
-    '..SSSSSSSSSS..',
+    'CCCLLLLLSSSSS.',
+    'CCCLLLLSSSSSS.',
     '...S......S...',
     '..SSS....SSS..',
     '...S......S...'
   ];
-  const DRONE_PAL = { S: '#6a7a90', K: '#7dfbff', L: '#3a4a60' };
+  const DRONE_PAL = { S: '#6a7a90', K: '#7dfbff', L: '#3a4a60', C: '#ffd24a' };
   const SHIPAI_ROWS = [
-    '..SSSSSSSSSSSSSSSS....',
-    '.SSSSSSSSSSSSSSSSSS...',
-    'SSSSLLLLLLLLLLLLSSSS..',
-    'SSSSLKKSSSSSSKKLSSSS..',
-    'SSSSLKCSSSSSSCKLSSSS..',
-    'SSSSLLLLLLLLLLLLSSSS..',
-    'SSSSSSSSSSSSSSSSSSSS..',
-    '.SSSSSSSSSSSSSSSSSS...',
-    '..SSSSSSSSSSSSSSSS....',
-    '...SS.SSSSSSSS.SS.....',
-    '...SS.SSSSSSSS.SS.....',
-    '...SS.SSSSSSSS.SS.....',
-    '....S.SSSSSSSS.S......',
-    '....SSSSSSSSSSSS......',
-    '.....SSS....SSS.......',
-    '....SSSS....SSSS......',
-    '...SSSSS....SSSSS.....',
-    '...SSSS......SSSS.....'
+    '....SSSSSSSSSSSS........',
+    '..SSSSSSSSSSSSSSSS......',
+    '.SSSSLLLLLLLLLLSSSS.....',
+    '.SSSSLKKSSSSKKLSSSS.....',
+    '.SSSSLKCSSSSCKLSSSS.....',
+    '.SSSSLLLLLLLLLLSSSS.....',
+    '..SSSSSSSSSSSSSSSS......',
+    '.SSSSSSSSSSSSSSSSSS.....',
+    'SSSSS..SSSSSSSS..SSSS...',
+    'SSSS...SSSSSSSS...SSS...',
+    'SSS....SSSSSSSS....SS...',
+    'SS.....SSS..SSS.....SS..',
+    '.......SSS..SSS.........',
+    '......SSSS..SSSS........',
+    '.....SSSS....SSSS.......',
+    '.....SSSS....SSSS.......',
+    '....SSSSS....SSSSS......',
+    '....SSSS......SSSS......'
   ];
   const SHIPAI_PAL = { S: '#6a7a90', L: '#3a4a60', K: '#7dfbff', C: '#ff4a3a' };
   const LASER_ROWS = [
@@ -818,6 +818,13 @@
     'CCLLLLCC',
     '.CCLLCC.',
     '..CCCC..'
+  ];
+  // Бластерный выстрел космических стрелков: яркий продолговатый сгусток (линия 64x16)
+  const BOLT_ROWS = [
+    '...CCCCCCCC.....',
+    '.CCWWWWWWWWCC...',
+    '.CCWWWWWWWWCC...',
+    '...CCCCCCCC.....'
   ];
 
   // Иконки перков
@@ -935,7 +942,7 @@
   ];
 
   /* ===================== СБОРКА СПРАЙТОВ ===================== */
-  const BOSS_SCALE = 6;   // боссы крупные: ширина 132..156 (~2x дино), высота 96..120 (< высоты прыжка ~136)
+  const BOSS_SCALE = 6;   // боссы крупные: ширина 132..156 (>2x дино), высота 108 (< высоты прыжка ~136 — перепрыгиваются)
   const DINO_STAND_SPR = buildSprite(D_HEAD.concat(D_BODY, D_LEGS_A), DINO_PAL);
 
   const SPR = {
@@ -987,6 +994,8 @@
     sand: buildSprite(SHARD_ROWS, { C: '#c98a3a', L: '#ffe0a0' }),
     acid: buildSprite(SHARD_ROWS, { C: '#9ee03a', L: '#e9ffb0' }),
     laser: buildSprite(LASER_ROWS, { R: '#ff4a6a', L: '#7dfbff' }),
+    bolt: buildSprite(BOLT_ROWS, { C: '#7dfbff', W: '#ffffff' }),          // бластер дрона (корабль)
+    moonBolt: buildSprite(BOLT_ROWS, { C: '#c8a8ff', W: '#ffffff' }),     // бластер пришельца (луна)
     iconTeeth: buildSprite(ICON_TEETH, { W: '#f3f6ff' }),
     iconSpeed: buildSprite(ICON_SPEED, { Y: '#ffd84a' }),
     iconArmor: buildSprite(ICON_ARMOR, { S: '#7fa8d8', W: '#eaf3ff' }),
@@ -1574,12 +1583,12 @@
                 shoot: { range: 320, tele: 0.45, cd: 2.4, speed: 200, proj: 'acid' } },
     toxicFly: { name: 'Токсичная мушка', spr: SPR.toxicFly, hp: 18, dmg: 11, speed: 152, heal: 6, ai: 'fly', color: '#7ae05a', spiky: true },
     moonAlien: { name: 'Лунный пришелец', spr: SPR.moonAlien, hp: 26, dmg: 10, speed: 78, heal: 7, ai: 'hop', color: '#b6a6e8',
-                shoot: { range: 340, tele: 0.4, cd: 2.3, speed: 230, proj: 'shard' } },
+                shoot: { range: 340, tele: 0.4, cd: 2.3, speed: 230, proj: 'moonBolt' } },
     ghost:    { name: 'Селеновый дух',  spr: SPR.ghost,    hp: 20, dmg: 11, speed: 140, heal: 6, ai: 'fly', color: '#9fd4ff' },
     android:  { name: 'Андроид-страж',  spr: SPR.android,  hp: 34, dmg: 11, speed: 104, heal: 7, ai: 'ground', color: '#9fb4c8',
                 charge: { range: 210, tele: 0.4, dur: 0.32, speed: 340, cd: 2.0 } },
     drone:    { name: 'Корабельный дрон', spr: SPR.drone,  hp: 22, dmg: 10, speed: 140, heal: 6, ai: 'fly', color: '#6a7a90',
-                shoot: { range: 320, tele: 0.4, cd: 2.2, speed: 240, proj: 'laser' } }
+                shoot: { range: 320, tele: 0.4, cd: 2.2, speed: 240, proj: 'bolt' } }
   };
 
   // У боссов HP x2 и урон x0.5 (бой дольше), а в фазах 2 и 3 — супер-атаки:
@@ -2095,6 +2104,24 @@
     }
     if (p.onGround && Math.abs(p.vx) > 20) p.animT += dt; else p.animT = 0;
 
+    // Дино не входит в монстра: касание — как о стену (отталкивает). Пройти сквозь можно,
+    // когда дино неуязвим (мигает после урона / дэш), а также когда враг в рывке (charge/дэш).
+    if (p.iframes <= 0) {
+      const pb = playerBox();
+      for (let i = 0; i < game.enemies.length; i++) {
+        const e = game.enemies[i];
+        if (e.dead || e.dying || e.flying) continue;                  // летуны ходу не мешают
+        if (e.dashT > 0 || (e.boss && e.state === 'dash')) continue;  // рывок проходит сквозь дино
+        if (e.boss && e.state === 'crash') continue;                  // упавший орёл лежит безвредно
+        const eb = enemyBox(e);
+        if (pb.x + pb.w <= eb.x || pb.x >= eb.x + eb.w) continue;
+        if (pb.y + pb.h <= eb.y || pb.y >= eb.y + eb.h) continue;
+        if (p.x + DINO_W / 2 < e.x + e.spr.w / 2) p.x = eb.x - PLAYER_HB.ox - PLAYER_HB.w;
+        else p.x = eb.x + eb.w - PLAYER_HB.ox;
+        pb.x = p.x + PLAYER_HB.ox;
+      }
+    }
+
     if (p.regen > 0 && p.hp > 0 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + p.regen * dt);
   }
 
@@ -2599,7 +2626,7 @@
           const sn = b.superNext; b.superNext = 0;
           if (startSuper(b, sn)) break;
         }
-        b.x += b.dir * spd * dt;
+        b.x += standOffDx(b, b.dir * spd * dt);
         if (b.timer <= 0 && Math.abs(dx) < 420) {
           b.state = 'tele';
           b.timer = teleT;
@@ -2875,6 +2902,27 @@
     e.x = nx;
   }
 
+  // Дино и антагонист не занимают одно место: наземный враг/босс подходит вплотную и
+  // останавливается (хитбоксы касаются). Пройти сквозь дино можно, только когда он
+  // неуязвим (мигает после урона / дэш), а также во время рывка (charge / дэш босса) —
+  // рывки этот шаг не режут.
+  function standOffDx(e, dx) {
+    const p = player;
+    if (!dx || p.iframes > 0) return dx;
+    const eb = enemyBox(e), pb = playerBox();
+    if (eb.y + eb.h <= pb.y || eb.y >= pb.y + pb.h) return dx;   // по вертикали не пересекаются
+    const ecx = e.x + e.spr.w / 2, pcx = p.x + DINO_W / 2;
+    const toP = pcx < ecx ? -1 : 1;                  // направление на дино
+    if (dx * toP <= 0) return dx;                    // шагает в сторону от дино — свободно
+    let need = e.spr.w / 2 + 13;                     // дистанция касания хитбоксов (полуширины + зазор)
+    const sh = e.def && e.def.shoot;
+    if (sh && !e.def.charge) need = Math.max(need, 140);   // стрелки держат дистанцию, чтобы стрелять
+    const gap = (pcx - ecx) * toP - need;
+    if (gap <= 0) return 0;                          // уже вплотную (или перекрылись) — не идём в дино
+    const step = dx * toP;
+    return step <= gap ? dx : toP * gap;             // подойти вплотную и встать
+  }
+
   function updateEnemies(dt) {
     const p = player;
     const px = p.x + 32;
@@ -2931,15 +2979,15 @@
           moveEnemy(e, e.dashDir * ch.speed * dt);   // рывок в сторону игрока (не в лужу)
           if (Math.random() < 0.35) spawnParticles(e.x + e.spr.w / 2, e.y + e.spr.h - 4, 1, e.color);
         } else {
-          moveEnemy(e, e.dir * e.speed * dt);
+          moveEnemy(e, standOffDx(e, e.dir * e.speed * dt));   // вплотную к дино, но не в него
           if ((ch || sh) && e.ai !== 'fly') {
             e.atkCd -= dt;
             const ad = Math.abs(distP);
-            if (e.atkCd <= 0 && ad > 100) {
+            if (e.atkCd <= 0 && (ch || ad > 100)) {
               if (ch && ad < ch.range) {
                 e.tele = ch.tele; e.dashDir = e.dir; e.nextShot = false;
                 e.atkCd = ch.cd * rnd(0.9, 1.25); sfx.warn(); sfx.snarl();
-              } else if (sh && ad < sh.range) {
+              } else if (sh && ad < sh.range && ad > 100) {
                 e.tele = sh.tele; e.nextShot = true;       // замах перед выстрелом
                 e.atkCd = sh.cd * rnd(0.9, 1.25); sfx.warn(); sfx.snarl();
               }
