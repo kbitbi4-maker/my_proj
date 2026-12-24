@@ -179,11 +179,12 @@ function playthrough(seed, opts) {
             if (de < 260) {
               // 1) впереди над нами настил выше (заход на верхний маршрут) — прыгаем на него
               let upDu = null;
+              const upMax = D.TIER_STEP * 2;             // подъём на ярус вверх (маршруты 0/2/4)
               for (let d = 8; d <= 240; d += 8) {
                 const x = pcx + dir * d;
                 if ((x - edge) * dir > 160) break;
-                const s = D.surfUnder(x, feet - 100);
-                if (s && s.y < feet - 30 && s.y >= feet - 100) { upDu = d; break; }
+                const s = D.surfUnder(x, feet - upMax + 2);
+                if (s && s.y < feet - 30 && s.y >= feet - upMax) { upDu = d; break; }
               }
               // 2) иначе — куда приземлимся за краем (разрыв впереди); с 16 px, чтобы не принять
               //    «зацеп» самого края (8 px) за площадку за разрывом
@@ -200,11 +201,11 @@ function playthrough(seed, opts) {
                 if (upDu <= 24) act = 'jump';          // у начала настила сверху — прыжок вверх
               } else if (gap != null) {
                 const fast = player.vx * dir >= 150;   // разбег: с места прыжок короче
-                if (gap <= 128) {                      // обычный разрыв — прыжок
+                if (gap <= D.GAP_J) {                  // обычный разрыв — прыжок
                   fwd = true;
-                  const lim = Math.max(10, 128 - gap); // прыгаем так, чтобы сесть на 16 px глубже берега
+                  const lim = Math.max(10, D.GAP_J - gap); // прыгаем так, чтобы сесть на 16 px глубже берега
                   if (de <= lim && (fast || de <= 8)) act = 'jump';
-                } else if (gap <= 240 && player.dashCharges > 0) {
+                } else if (gap <= D.GAP_DASH_MAX && player.dashCharges > 0) {
                   fwd = true;
                   if (de <= 44 && (fast || de <= 8)) act = 'dashJump';   // широкий разрыв — прыжок + дэш
                 } else stop = de < 60;                 // нет заряда дэша — ждём у края

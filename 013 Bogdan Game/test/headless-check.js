@@ -152,7 +152,7 @@ ok(sizeOk, 'все спрайты собраны и имеют ожидаемы�
 ok(LEVELS.length >= D.RUN_LEVELS, 'процедурная последовательность миров: ' + LEVELS.length + ' (буфер ' + D.RUN_LEVELS + ')');
 ok(D.BOSSES.toad && D.BOSSES.titan && D.BOSSES.wyrm, 'три босса');
 ok(Object.keys(SPR).length >= 25, 'спрайтов достаточно: ' + Object.keys(SPR).length);
-eq(D.PERKS.length, 5, 'пять перков (включая +HP)');
+eq(D.PERKS.length, 6, 'шесть перков (включая +HP и +скорость бега)');
 // плоский безопасный мир там, где тест не про ландшафт: одна земля яруса 0 без разрывов и настилов
 function noHazards() {
   game.grounds = [{ x0: -4000, x1: 900000, tier: 0 }];
@@ -271,7 +271,7 @@ for (let lvl = 0; lvl < RUN; lvl++) {
     D.step(DT); D.render();
   }
   eq(game.state, 'perk', 'после победы над боссом открывается выбор перка');
-  eq(game.perkChoices.length, 4, 'предложено 4 перка');
+  eq(game.perkChoices.length, 6, 'предложен весь пул — 6 перков');
   const before = { dmg: player.biteDmg, maxHp: player.maxHp };
   const dmgIdx = game.perkChoices.findIndex((p) => p.id === 'dmg');
   if (dmgIdx < 0) { game.perkChoices[0] = D.PERKS[0]; game.perkSel = 0; } else game.perkSel = dmgIdx;
@@ -304,6 +304,8 @@ applyPerk(2); ok(player.dmgMult < d0.mult, 'входящий урон: x' + play
 applyPerk(3); ok(player.regen > 0, 'регенерация: ' + player.regen + ' HP/с');
 const hpBefore = player.maxHp;
 applyPerk(4); ok(player.maxHp >= hpBefore + 25, 'перк «Крепкие кости» поднял макс. HP: ' + hpBefore + ' -> ' + player.maxHp);
+const spdBefore = player.moveSpeed;
+applyPerk(5); ok(player.moveSpeed > spdBefore, 'скорость бега от базы: ' + spdBefore + ' -> ' + player.moveSpeed.toFixed(1));
 applyPerk(1); applyPerk(1);
 ok(player.biteCdMax > 0.2 && player.biteCdMax < 0.45, 'стаки ускорения не ломают баланс: cd=' + player.biteCdMax.toFixed(3));
 applyPerk(0); applyPerk(0); applyPerk(0);
@@ -630,7 +632,8 @@ D.genLevels();
 
 console.log('\n=== 16. Многослойный рельеф (как в Contra): ярусы, опасность внизу, дэш-разрывы ===');
 {
-  const GY = 352, TS = 40, yT = (t) => GY - t * TS;
+  const GY = 352, TS = D.TIER_STEP, yT = (t) => GY - t * TS;
+  const GJ = D.GAP_J, GD0 = D.GAP_DASH_MIN, GD1 = D.GAP_DASH_MAX;
   const hazKindOk = (k) => k === 'liquid' || k === 'sand' || k === 'chasm';
   let hazOk = true, hazOnlyBottom = true, gapsOk = true, climbOk = true, dashOk = true, lanesOk = true;
   let twoLanes = 0, withDash = 0, lowlands = 0;
@@ -649,7 +652,7 @@ console.log('\n=== 16. Многослойный рельеф (как в Contra):
       for (const b of gs) if (b.tier === 0 && mid > b.x0 && mid < b.x1) hazOnlyBottom = false;
     }
     // 2) каждый настил достижим: либо запрыгивается снизу (подъём ≤ 2 ярусов), либо это «островок»
-    //    того же яруса через прыжковый разрыв ≤ 120 px (или помеченный дэш-разрыв)
+    //    того же яруса через прыжковый разрыв ≤ GAP_J (или помеченный дэш-разрыв)
     for (const p of pl) {
       const y = yT(p.tier);
       if (p.tier < 1 || p.tier > 4) climbOk = false;
@@ -660,14 +663,14 @@ console.log('\n=== 16. Многослойный рельеф (как в Contra):
       for (const q of pl) if (q.tier === p.tier && q.x1 <= p.x0) prevEnd = Math.max(prevEnd, q.x1);
       for (const gb of gs) if (gb.tier === p.tier && gb.x1 <= p.x0) prevEnd = Math.max(prevEnd, gb.x1);
       const gapL = p.x0 - prevEnd;
-      let fromLeft = gapL <= 136;
-      if (!fromLeft && gapL <= 232) {
+      let fromLeft = gapL <= GJ + 16;
+      if (!fromLeft && gapL <= GD1 + 16) {
         const midG = p.x0 - gapL / 2;
         if (dm.some((m) => m.tier === p.tier && midG > m.x0 - 16 && midG < m.x1 + 16)) fromLeft = true;
       }
       if (!fromBelow && !fromLeft) climbOk = false;
     }
-    // 3) разрывы земли: ≤ 120 прыжком, 176..216 — помеченный дэш-разрыв, длинные — с обходом сверху
+    // 3) разрывы земли: ≤ GAP_J прыжком, GAP_DASH_MIN..MAX — помеченный дэш-разрыв, длинные — с обходом сверху
     const unmarkedVoid = (x0, x1) => {
       let run = 0, mx = 0;
       for (let x = x0 + 2; x < x1; x += 8) {          // +2 — не попадаем точно на границу блоков (кратны 8)
@@ -681,13 +684,13 @@ console.log('\n=== 16. Многослойный рельеф (как в Contra):
       const g = g0[i + 1].x0 - g0[i].x1;
       if (g < 8) continue;
       const mark = dm.some((m) => m.tier === 0 && Math.abs(m.x0 - g0[i].x1) < 2 && Math.abs(m.x1 - g0[i + 1].x0) < 2);
-      if (mark) { if (g < 176 || g > 216) dashOk = false; }
-      else if (g > 120 && unmarkedVoid(g0[i].x1, g0[i + 1].x0) > 120) gapsOk = false;
+      if (mark) { if (g < GD0 || g > GD1) dashOk = false; }
+      else if (g > GJ && unmarkedVoid(g0[i].x1, g0[i + 1].x0) > GJ) gapsOk = false;
     }
     // 4) дэш-разрыв нельзя обойти: над/под ним нет другой поверхности того же яруса
     for (const m of dm) {
       const mid = (m.x0 + m.x1) / 2;
-      if (m.x1 - m.x0 < 176 || m.x1 - m.x0 > 216) dashOk = false;
+      if (m.x1 - m.x0 < GD0 || m.x1 - m.x0 > GD1) dashOk = false;
       for (const p of pl) if (p.tier === m.tier && mid > p.x0 && mid < p.x1) dashOk = false;
       if (m.tier === 0) for (const b of gs) if (b.tier === 0 && mid > b.x0 && mid < b.x1) dashOk = false;
     }
@@ -701,15 +704,17 @@ console.log('\n=== 16. Многослойный рельеф (как в Contra):
     }
     if (two) twoLanes++;
     if (low) lowlands++;
-    // 6) любой непомеченный провал в поверхностях не шире 120 px (берётся прыжком)
+    // 6) любой непомеченный провал в поверхностях не шире GAP_J (берётся прыжком)
     const vx0 = 20, vx1 = game.gen.x - 400;
-    if (unmarkedVoid(vx0, vx1) > 120) lanesOk = false;
+    if (unmarkedVoid(vx0, vx1) > GJ) lanesOk = false;
   }
   ok(hazOk, 'опасность в низинах — родная стихия биома');
   ok(hazOnlyBottom, 'опасные зоны бывают только на самом нижнем ярусе (0)');
   ok(climbOk, 'каждый настил запрыгивается с нижней поверхности (подъём ≤ 2 ярусов)');
-  ok(gapsOk, 'обычные разрывы ≤ 120 px (берутся прыжком)');
-  ok(dashOk, 'дэш-разрывы 176..216 px помечены и не обходятся другим ярусом');
+  ok(gapsOk, 'обычные разрывы ≤ ' + GJ + ' px (берутся прыжком)');
+  ok(dashOk, 'дэш-разрывы ' + GD0 + '..' + GD1 + ' px помечены и не обходятся другим ярусом');
+  ok(TS * 2 >= D.JUMP_H * 0.75 - 0.01, 'между маршрутами (ярусы 0/2/4) не меньше 3/4 высоты прыжка: ' +
+     TS * 2 + ' px при прыжке ' + Math.round(D.JUMP_H) + ' px');
   ok(withDash >= 4, 'на каждом уровне есть дэш-разрыв: ' + withDash + '/5');
   ok(twoLanes >= 2, 'бывают участки с 2+ параллельными маршрутами: ' + twoLanes + '/5');
   ok(lowlands >= 4, 'бывают длинные низины, где низ — сплошная опасность: ' + lowlands + '/5');
