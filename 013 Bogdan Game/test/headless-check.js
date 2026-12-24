@@ -121,12 +121,12 @@ function spriteToAscii(spr, scale) {
 
 if (process.argv.includes('--ascii')) {
   const list = ['dinoStand', 'dinoWalkB', 'dinoBite', 'dinoJump',
-    'slime', 'beetle', 'mushroom', 'toad',
+    'slime', 'hedgehog', 'mushroom', 'toad',
     'scorpion', 'skeleton', 'vulture', 'titan',
     'wolf', 'golem', 'wasp', 'wyrm', 'bone', 'shard', 'heart'];
   for (const key of list) {
     const spr = SPR[key];
-    const scale = (key === 'heart') ? 2 : 4;
+    const scale = (key === 'heart') ? 2 : (key === 'toad' || key === 'titan' || key === 'wyrm') ? 6 : 4;
     console.log('\n--- ' + key + ' (' + spr.w + 'x' + spr.h + ') ---');
     console.log(spriteToAscii(spr, scale));
   }
@@ -135,9 +135,9 @@ if (process.argv.includes('--ascii')) {
 console.log('\n=== 1. Спрайты и данные ===');
 const expectSizes = {
   dinoStand: [64, 64], dinoWalkB: [64, 64], dinoBite: [80, 64], dinoJump: [64, 64],
-  slime: [48, 36], beetle: [48, 36], mushroom: [48, 44], toad: [88, 72],
-  scorpion: [56, 40], skeleton: [48, 56], vulture: [64, 40], titan: [88, 80],
-  wolf: [56, 40], golem: [56, 56], wasp: [48, 36], wyrm: [96, 72],
+  slime: [48, 36], hedgehog: [48, 36], mushroom: [48, 44], toad: [132, 108],
+  scorpion: [56, 40], skeleton: [48, 56], vulture: [64, 40], titan: [144, 108],
+  wolf: [56, 40], golem: [56, 56], wasp: [48, 36], wyrm: [144, 108],
   bone: [40, 16], shard: [32, 24], heart: [20, 18]
 };
 let sizeOk = true;
@@ -167,12 +167,19 @@ eq(player.biteDmg, 10, 'базовый урон укуса = 10');
 eq(LEVELS[0].name, 'Изумрудные джунгли', 'первый уровень — джунгли');
 
 console.log('\n=== 3. Бот играет первый уровень (естественный бой) ===');
+let botLastX = 0, botStuck = 0;
 function botStep(dt) {
   const k = D.keys;
   k['ArrowLeft'] = false; k['ArrowRight'] = false;
   if (game.state === 'perk') { if (game.endT > 0.3) D.takePerk(); return; }
   if (game.state === 'dead') { if (game.endT > 0.6) D.press('Space'); return; }
   if (game.state !== 'play') return;
+  // встал в уступ яруса (рельеф высоты) — прыгаем, иначе дальше не пройти
+  let stuck = false;
+  if (Math.abs(player.x - botLastX) <= 0.5) stuck = (++botStuck > 8) && player.onGround;
+  else botStuck = 0;
+  botLastX = player.x;
+  if (stuck) { D.press('ArrowUp'); botStuck = 0; }
 
   let best = null, bd = 1e9;
   for (const e of game.enemies) {
@@ -217,7 +224,8 @@ for (let lvl = 0; lvl < RUN; lvl++) {
   eq(game.level, lvl, 'идёт уровень ' + (lvl + 1));
   noHazards();
   let guard = 0;
-  while (game.kills < 10 && guard++ < 400) {
+  const need = D.killsNeeded();               // растёт вместе с ДПС игрока (перки/уровни)
+  while (game.kills < need && guard++ < 400) {
     if (game.enemies.filter((e) => !e.dead && !e.boss).length === 0) {
       D.spawnEnemy(LEVELS[lvl].pool[0]);
     }
@@ -225,7 +233,7 @@ for (let lvl = 0; lvl < RUN; lvl++) {
     if (e) { e.hp = 1; D.damageEnemy(e, 5); D.step(DT); D.render(); }
     if (game.state !== 'play') break;
   }
-  eq(game.kills, 10, 'набрано 10 убийств на уровне ' + (lvl + 1));
+  eq(game.kills, need, 'набрано ' + need + ' убийств на уровне ' + (lvl + 1));
   ok(game.bossSpawned === true, 'включилась фаза босса');
   ok(game.bossPending > 0, 'таймер появления босса запущен');
   ok(player.hp > 50, 'перед боссом игрок подлечен (HP=' + Math.round(player.hp) + ')');
@@ -361,9 +369,9 @@ console.log('\n=== 8. Босс: HP, рывок, рост сложности ==='
 D.start();
 game.kills = 10; game.bossSpawned = true; D.spawnBoss();
 const b0 = game.boss;
-ok(b0 && b0.hp === 180, 'босс 1 имеет 180 HP');
+ok(b0 && b0.hp === 240, 'босс 1 имеет 240 HP');
 D.damageEnemy(b0, 30);
-ok(b0.hp === 150, 'босс получает урон');
+ok(b0.hp === 210, 'босс получает урон');
 ok(b0.dashSpeed > b0.speed, 'рывок быстрее шага');
 ok(LEVELS[1].hpMul > LEVELS[0].hpMul && LEVELS[2].dmgMul > LEVELS[1].dmgMul, 'сложность уровней растёт');
 
@@ -427,16 +435,16 @@ ok(player.vy < 0, 'после топтания дино отскакивает �
 ok(sl2.stun > 0, 'слизень оглушён от топтания');
 D.start();
 game.enemies = []; game.projectiles = [];
-D.spawnEnemy('beetle');
+D.spawnEnemy('hedgehog');
 const bt = game.enemies[game.enemies.length - 1];
 bt.speed = 0; bt.hp = 100; bt.maxHp = 100;
 const hpBeforeSpike = player.hp;
 player.y = bt.y - 120; player.vy = 300; player.onGround = false; player.iframes = 0;
 bt.x = player.x + 6;
 for (let i = 0; i < 14; i++) { D.step(DT); D.render(); }
-eq(bt.hp, 100, 'шипастого жука топтать нельзя (HP не изменилось)');
+eq(bt.hp, 100, 'шипастого ежа топтать нельзя (HP не изменилось)');
 ok(player.hp < hpBeforeSpike, 'шипы ранят игрока при прыжке сверху (' + player.hp + ')');
-ok(D.ENEMY_TYPES.beetle.spiky && D.ENEMY_TYPES.scorpion.spiky && D.ENEMY_TYPES.wasp.spiky, 'шипастые помечены spiky');
+ok(D.ENEMY_TYPES.hedgehog.spiky && D.ENEMY_TYPES.scorpion.spiky && D.ENEMY_TYPES.wasp.spiky, 'шипастые помечены spiky');
 ok(!D.ENEMY_TYPES.slime.spiky && !D.ENEMY_TYPES.mushroom.spiky, 'обычных монстров топтать можно');
 
 console.log('\n=== 12. Телеграф атаки врагов (рывок) ===');
@@ -475,9 +483,10 @@ console.log('\n=== 14. Тач-управление (экранные кнопк�
 D.start();
 game.enemies = []; game.projectiles = [];
 const btns = D.touchButtons();
-eq(btns.length, 5, 'пять экранных кнопок (◀ ▶ дэш ▲ зубы)');
-ok(btns.every((b) => b.x >= 0 && b.x + b.w <= 800 && b.y + b.h <= 450), 'кнопки внутри экрана 800x450');
-ok(btns.every((b) => b.y >= 352), 'кнопки ниже линии земли — не закрывают HUD и дино');
+eq(btns.length, 6, 'шесть экранных кнопок (◀ ▶ дэш ▼ ▲ зубы)');
+ok(btns.every((b) => b.x >= 0 && b.x + b.w <= 800 && b.y >= 264 && b.y + b.h <= 450), 'кнопки в зоне больших пальцев, внутри экрана 800x450');
+ok(btns.filter((b) => b.id !== 'dash').every((b) => b.y >= 352), 'кнопки ходьбы/прыжка/атаки ниже линии земли');
+ok(btns.filter((b) => b.id === 'dash').every((b) => b.x > 600), 'кнопка дэша в правом кластере (под правый большой палец)');
 ok(D.SPR.touch.left.w === 36 && D.SPR.touch.bite.h === 36, 'глифы кнопок 36x36 (9x9 x PIX=4)');
 function pev(x, y, id) { return { pointerType: 'touch', pointerId: id, clientX: x, clientY: y, preventDefault: function () {} }; }
 const rightBtn = btns.find((b) => b.id === 'right');

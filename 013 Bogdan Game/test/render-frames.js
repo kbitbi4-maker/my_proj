@@ -69,15 +69,33 @@ function parseColor(s) {
 const buf = new Uint8Array(W * H * 3);
 const raster = {
   fillStyle: '#000000', globalAlpha: 1,
-  _stack: [], _tx: 0, _ty: 0,
-  save() { this._stack.push({ tx: this._tx, ty: this._ty, a: this.globalAlpha }); },
-  restore() { const s = this._stack.pop(); if (s) { this._tx = s.tx; this._ty = s.ty; this.globalAlpha = s.a; } },
+  _stack: [], _tx: 0, _ty: 0, _clip: null, _path: null,
+  save() { this._stack.push({ tx: this._tx, ty: this._ty, a: this.globalAlpha, clip: this._clip }); },
+  restore() {
+    const s = this._stack.pop();
+    if (s) { this._tx = s.tx; this._ty = s.ty; this.globalAlpha = s.a; this._clip = s.clip; }
+  },
   translate(x, y) { this._tx += x; this._ty += y; },
+  // прямоугольная область отсечения (нужна рельефу: земля яруса рисуется в своей ячейке)
+  beginPath() { this._path = null; },
+  rect(x, y, w, h) { this._path = { x: x + this._tx, y: y + this._ty, w: w, h: h }; },
+  clip() {
+    const r = this._path, c = this._clip;
+    if (!r) return;
+    const x0 = Math.max(r.x, c ? c.x : r.x), y0 = Math.max(r.y, c ? c.y : r.y);
+    const x1 = Math.min(r.x + r.w, c ? c.x + c.w : r.x + r.w), y1 = Math.min(r.y + r.h, c ? c.y + c.h : r.y + r.h);
+    this._clip = { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
+  },
   fillRect(x, y, w, h) {
     const col = parseColor(this.fillStyle);
     const a = Math.max(0, Math.min(1, col[3] * this.globalAlpha));
-    const x0 = Math.round(x + this._tx), y0 = Math.round(y + this._ty);
-    const x1 = x0 + Math.round(w), y1 = y0 + Math.round(h);
+    let x0 = Math.round(x + this._tx), y0 = Math.round(y + this._ty);
+    let x1 = x0 + Math.round(w), y1 = y0 + Math.round(h);
+    const c = this._clip;
+    if (c) {
+      x0 = Math.max(x0, Math.round(c.x)); y0 = Math.max(y0, Math.round(c.y));
+      x1 = Math.min(x1, Math.round(c.x + c.w)); y1 = Math.min(y1, Math.round(c.y + c.h));
+    }
     for (let py = Math.max(0, y0); py < Math.min(H, y1); py++) {
       for (let px = Math.max(0, x0); px < Math.min(W, x1); px++) {
         const i = (py * W + px) * 3;
@@ -176,7 +194,7 @@ shot('01-title');
 D.start();
 ticks(30);
 place('slime', 240);
-place('beetle', 400);
+place('hedgehog', 400);
 place('mushroom', 520, 280);
 player.iframes = 0;
 ticks(24);

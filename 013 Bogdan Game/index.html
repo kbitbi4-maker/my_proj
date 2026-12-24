@@ -64,6 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
+  const VERSION = '1.7.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   const GRAVITY = 1900, JUMP_V = -720, MOVE_SPEED = 190;   // прыжок выше на треть и дальше
   const BITE_DUR = 0.16;
@@ -77,6 +78,19 @@
   const DASH_IFRAMES = 0.3;
   const SUPER_MULT = 3;                 // урон супер-атаки босса (x от обычного касания)
   const AGGRO_R = 460;                  // радиус агра наземных монстров (патруль → погоня)
+  // Ближний бой: монстры без charge/shoot при сближении делают короткий телеграфируемый выпад
+  // (иначе просто стояли бы рядом с дино): {range, tele, dur, speed, cd}
+  const MELEE = { range: 130, tele: 0.4, dur: 0.2, speed: 380, cd: 2.0 };
+  // ---- Ландшафт как в Марио: ярусы высоты (до 7), обрывы, ямы, озёра с кувшинками ----
+  const HAZ_CELL = 620;                 // ячейка рельефа и опасностей: внутри ячейки поверхность ровная
+  const TIER_STEP = 40;                 // высота одного яруса (px), ярусы 0..TIER_MAX
+  const TIER_MAX = 7;                   // максимум ярусов высоты на уровне
+  const TIER_SAFE = 3;                  // первые ячейки уровня — нижний ровный ярус (безопасный старт)
+  const PIT_DEPTH = 640;                // на сколько px вниз рисуются грунт и дно ям/озёр
+  const DROP_T = 0.45;                  // «вниз + прыжок»: столько секунд не цепляемся за покинутую кувшинку
+  const SINK_TIME = 0.75;               // сколько дино тонет в зыбучем песке до гибели
+  const SINK_SPEED = 46;                // скорость погружения в песок, px/с
+  const SINK_SURF = 10;                 // линия поверхности песка в лунке (clip при погружении)
 
   // Боевая система: комбо из 3 укусов, топтание, фазы боссов
   const COMBO_MAX = 3;                  // длина комбо
@@ -93,6 +107,15 @@
   const BOSS_PHASE_SPEED = [1, 1.12, 1.25];   // скорость шага по фазам
   const BOSS_PHASE_TELE = [0.55, 0.45, 0.36]; // длительность замаха по фазам
   const BOSS_PHASE_REST = [0.95, 0.85, 0.70]; // «отдых» (слабое место) по фазам
+  // Коэффициенты урона атак: урон атаки = базовый урон врага * коэффициент.
+  // Правятся в паузе → БАЛАНС (ATK_BASE — база для «изменённых»); особые (супер) атаки боссов усилены вдвое.
+  const SUPER_X2 = 2;
+  const ATK_BASE = { charge: CHARGE_DMG, shoot: 0.8, bossDash: BOSS_DASH_DMG, bossShot: 0.85,
+                     dive: 2, wave: 2 * SUPER_X2, bolts: 2 * SUPER_X2, meteor: SUPER_MULT * SUPER_X2 };
+  const ATK = Object.assign({}, ATK_BASE);   // текущие значения коэффициентов
+  // Лазерные выстрелы укусом не отбить (только уклоняться): дрон, лунный пришелец, пушка корабельного ИИ.
+  // Споры, кости, осколки, кислота, песок, угли, перья — отбиваются укусом (см. biteCheck).
+  const LASER_SHOTS = { bolt: 1, moonBolt: 1, laser: 1 };
 
   /* ============================ УТИЛИТЫ ============================ */
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -233,18 +256,19 @@
   ];
   const SLIME_PAL = { S: '#66d97c', K: '#123018', W: '#ffffff', D: '#2f8a4c' };
 
-  const BEETLE_ROWS = [
-    '..H..HH..H..',
-    '.PPPPPPPPPP.',
-    'PPPPPPPPPPP.',
-    'KWWPPPPPPPPP',
-    'KKPPPPPPPPPP',
+  // Ёжик (вместо «колючего жука»): шипы видны на самой модели — прыгать сверху не стоит
+  const HEDGEHOG_ROWS = [
+    '.S.S.S.S.S..',
+    'SSSSSSSSSS..',
+    'KPPPPPPPPPS.',
+    'KWWPPPPPPSS.',
+    'KKPPPPPPPPSS',
     '.PPPPPPPPPP.',
     '..PPPPPPPP..',
     '..K.K..K.K..',
     '.K..K..K..K.'
   ];
-  const BEETLE_PAL = { P: '#8b52d6', H: '#d9c2ff', K: '#2a1642', W: '#ffffff' };
+  const HEDGEHOG_PAL = { P: '#8b52d6', S: '#e6d6ff', K: '#2a1642', W: '#ffffff' };
 
   const MUSH_ROWS = [
     '....WWWW....',
@@ -333,26 +357,24 @@
 
   // Босс 2 — Костяной Титан
   const TITAN_ROWS = [
-    '.....WWWWWW...........',
-    '....WWWWWWWW..........',
-    '....WWRRWWWW..........',
-    '....WWRRWWWW..........',
-    '....WWWWWWWW..........',
-    '....WKWKWKWW..........',
-    '.....WWWWWW...........',
-    '......WWWW............',
-    '..WWWWWWWWWWWW........',
-    '.WWW..WWWW..WWW.......',
-    '.WW...WWWW...WW.......',
-    '.WW...WWWW...WW.......',
-    '.WW...WWWW...WW.......',
-    '.WW...WWWW...WW.......',
-    '.WW..WWWWWW..WW.......',
-    '......WW.WW...........',
-    '......WW.WW...........',
-    '.....WWW.WWW..........',
-    '.....WWW.WWW..........',
-    '....WWWW.WWWW.........'
+    '....WWWWWWWW............',
+    '..WWWWWWWWWWWW..........',
+    '.WWWWWWWWWWWWWW.........',
+    '.WWKRRWWWWKRRWW.........',
+    '..WWWWWWWWWWWW..........',
+    '..WWWWKKKKWWWW..........',
+    '...WWWWWWWWWW...........',
+    '.....WWWWWW.............',
+    '..WWWWWWWWWWWWWWWW......',
+    '.WWWW..WWWWWWWW..WW.....',
+    'WWWW...WWWWWWWW.....WWWW',
+    'WWW...WW.WW.WW.WW....WWW',
+    'WWW...WWWWWWWWWW.....WWW',
+    '.WW...WW.WWWW.WW.....WW.',
+    '.......WWWWWWWW.........',
+    '......WWW....WWW........',
+    '......WWW....WWW........',
+    '.....WWWW....WWWW.......'
   ];
   const TITAN_PAL = { W: '#e9e3cf', R: '#ff503a', K: '#2a2a34' };
 
@@ -393,14 +415,14 @@
     '..WWW..WWW..',
     '.WWWWWWWWWW.',
     '..BBBBBBBB..',
-    'KBKBBBBBBBB.',
-    'BBBKBBBBBBB.',
-    '..BBBBBKBBB.',
-    '...BBBBBBB..',
+    'KBKBBBBBBB..',
+    'BBBKBBBBBBSS',
+    '..BBBBBKBBS.',
+    '...BBBBBB...',
     '....K..K....',
     '...K....K...'
   ];
-  const WASP_PAL = { W: '#cfeaff', B: '#6a8fe0', K: '#16243d' };
+  const WASP_PAL = { W: '#cfeaff', B: '#6a8fe0', K: '#16243d', S: '#eaf6ff' };   // S — жало
 
   // Босс 3 — Ледяной Дракон
   const WYRM_ROWS = [
@@ -453,24 +475,24 @@
   ];
   const MAGMA_BAT_PAL = { W: '#ff8a3a', B: '#8a2a4a', K: '#2a0a18' };
   const IFRIT_ROWS = [
-    '...Y....Y....Y........',
-    '...YY..YYY..YY........',
-    '....YYYYYYYYY.........',
-    '...YYYYYYYYYYY........',
-    '..YYKKYYYYKKYYY.......',
-    '..YYKEYYYYKEYYY.......',
-    '..YYYYYYYYYYYYY.......',
-    '..YYYKKKKKKKYYY.......',
-    '...YYYYYYYYYYY........',
-    '..YYYYYYYYYYYYY.......',
-    '.YYY..YYYY..YYY.......',
-    '.YY....YY....YY.......',
-    '.YY....YY....YY.......',
-    '.YY....YY....YY.......',
-    '..Y....YY....Y........',
-    '...Y...YY...Y.........',
-    '......YYY..YYY........',
-    '.....YYYY..YYYY.......'
+    '...Y.....Y.....Y........',
+    '..YYYY..YYY...YYYY......',
+    '..YYYYYYYYYYYYYYYY......',
+    '.YYYYYYYYYYYYYYYYY......',
+    '.YYKKYYYYYYKKYYYYY......',
+    '.YYKEYYYYYYKEYYYYY......',
+    '.YYYYYYYYYYYYYYYYY......',
+    '.YYYKKKKKKKYYYYYYY......',
+    '..YYYYYYYYYYYYYYY.......',
+    '.YYYYYYYYYYYYYYYYYY.....',
+    'YYYY..YYYYYYYYYY..YY....',
+    'YYYY..YYYYYYYYYY..YYYY..',
+    'YYY...YY.YYYY.YY...YYY..',
+    '.YY...YYYYYYYYYY...YY...',
+    '......YYYYYYYYYY........',
+    '.....YYYY..YYYY.........',
+    '.....YYY....YYY.........',
+    '....YYYY....YYYY........'
   ];
   const IFRIT_PAL = { Y: '#ff7a2a', E: '#ffe14a', K: '#3a1208' };
 
@@ -502,24 +524,24 @@
   ];
   const DUNE_CRAB_PAL = { C: '#c98a3a', K: '#3a2410' };
   const COLOSSUS_ROWS = [
-    '....SSSSSS............',
-    '...SSSSSSSS...........',
-    '...SSKSSKSS...........',
-    '...SSSSSSSS...........',
-    '....SSSSSS............',
-    '..SSSSSSSSSSSS........',
-    '.SSSSSSSSSSSSSS.......',
-    '.SSDDDDDDDDDDSS.......',
-    'SSSSDDDDDDDDSSSS......',
-    'SS..SSSSSSSS..SS......',
-    'SS..SS....SS..SS......',
-    'SS..SS....SS..SS......',
-    'SS..SS....SS..SS......',
-    '....SS....SS..........',
-    '....SS....SS..........',
-    '...SSS....SSS.........',
-    '..SSSS....SSSS........',
-    '..SSSS....SSSS........'
+    '.....SSSSSSSSSS.........',
+    '...SSSSSSSSSSSSSS.......',
+    '..SSSSSSSSSSSSSSSS......',
+    '..SSKKSSSSSSKKSSSS......',
+    '..SSSSSSSSSSSSSSSS......',
+    '...SSSSKKKKKKSSSS.......',
+    '..SSSSSSSSSSSSSSSS......',
+    '.SSSSSSSSSSSSSSSSSS.....',
+    'SSSSSDDDDDDDDDDDSSSS....',
+    'SSSS.DDDDDDDDDD.SSSS....',
+    'SSS..SSSSSSSSSS..SSS....',
+    'SSS..SSS....SSS..SSSS...',
+    'SS...SSS....SSS...SS....',
+    '.....SSS....SSS.........',
+    '.....SSS....SSS.........',
+    '....SSSS....SSSS........',
+    '...SSSSS....SSSSS.......',
+    '...SSSS......SSSS.......'
   ];
   const COLOSSUS_PAL = { S: '#d9a04a', K: '#3a2410', D: '#8a5a24' };
 
@@ -537,8 +559,8 @@
   ];
   const FSPIDER_PAL = { P: '#3d7a4a', K: '#14240f' };
   const TREANT_ROWS = [
-    '..L..LLL..L...',
-    '.LLLLLLLLLLL..',
+    '.L.L.L.L.L.L..',
+    'LLLLLLLLLLLL..',
     '..LDDDDDDDL...',
     '.DDDDDDDDDDD..',
     '.DDKKDDDDKKD..',
@@ -552,24 +574,24 @@
   ];
   const TREANT_PAL = { L: '#3d8a3a', D: '#6b4a2a', K: '#2a1a10' };
   const ELDER_ROWS = [
-    '....LLL....LLL........',
-    '...LLLLL..LLLLL.......',
-    '....LLLLLLLLLLL.......',
-    '..LLLLLLLLLLLLLLL.....',
-    '...LLLLLLLLLLLLL......',
-    '.....DDDDDDDDD........',
-    '...DDDDDDDDDDDDD......',
-    '..DDDDDDDDDDDDDDD.....',
-    '..DDKKKDDDDDKKKDD.....',
-    '..DDKEKDDDDDKEKDD.....',
-    '..DDDDDDDDDDDDDDD.....',
-    '...DDDDDDDDDDDDD......',
-    '..DDDDDDDDDDDDDDD.....',
-    '.DDDD.DDDDDDD.DDDD....',
-    '.DDD...DDDDD...DDD....',
-    '.DD....DDDDD....DD....',
-    '.......DDDDD..........',
-    '......DDDDDDD.........'
+    '..LLL..LLLLLL..LLL......',
+    '.LLLLLLLLLLLLLLLLLL.....',
+    'LLLLLLLLLLLLLLLLLLLL....',
+    '.LLLLLLLLLLLLLLLLLL.....',
+    '..LLLLLLLLLLLLLLLL......',
+    '....DDDDDDDDDDDD........',
+    '..DDDDDDDDDDDDDDDD......',
+    '.DDDDKKKDDDDDKKKDDD.....',
+    '.DDDKEKDDDDDKEKDDDD.....',
+    '..DDDDDDDDDDDDDDDD......',
+    '.DDDDDDDDDDDDDDDDDD.....',
+    'DDDD..DDDDDDDDDD..DDD...',
+    'DDD...DDDDDDDDDD...DDD..',
+    'DD....DDDDDDDDDD....DD..',
+    '.....DDDDDDDDDDD........',
+    '....DDDD.DDDD.DDDD......',
+    '...DDDD...DDD...DDD.....',
+    '..DDDDD...DDDD...DDD....'
   ];
   const ELDER_PAL = { L: '#3d8a3a', D: '#6b4a2a', K: '#2a1a10', E: '#ffe14a' };
 
@@ -590,9 +612,9 @@
   ];
   const TROLL_PAL = { R: '#8a8a96', K: '#22222a' };
   const EAGLE_ROWS = [
-    'W...........W.',
+    'WS.........SW.',
     'WW.........WW.',
-    'WWWW.....WWWW.',
+    'WWWW..S.S..WWW',
     '.WWWWWWWWWWW..',
     '..WWKKWWWWWW..',
     '..WWWWWWWWW...',
@@ -600,7 +622,7 @@
     '....WWWW......',
     '...YY..YY.....'
   ];
-  const EAGLE_PAL = { W: '#5a5a72', K: '#1a1a24', Y: '#e8b23a' };
+  const EAGLE_PAL = { W: '#5a5a72', K: '#1a1a24', Y: '#e8b23a', S: '#c9c9e0' };
   const ROCKBOSS_ROWS = [
     '.....RRRRRR...........',
     '....RRRRRRRR..........',
@@ -624,6 +646,29 @@
   const ROCKBOSS_PAL = { R: '#8a8a96', K: '#22222a' };
 
   // 5. Кислотно-токсичный
+  // Босс «ЯРОСТЬ ВЕРШИН» — большой злой орёл (летающий босс «Каменных кряжей», 26x16 ячеек)
+  const SKYRAGE_ROWS = [
+    '.SSS..................SSS.',
+    '.SSSS................SSSS.',
+    '..SSSSS............SSSSS..',
+    '...SSSSSHHHHHHHHHHSSSSS...',
+    '....SSSSHHHKKHHHHKKHSSSS..',
+    '.....SSSHHKEKHHHHKEKSSS...',
+    '......SSHHHHHHHHHHHHSS....',
+    '......YYYKWWWWWWWWK.......',
+    '.....YYYYKWWWWWWWWWK......',
+    '......YYKKBBBBBBBBKK......',
+    '........KBBBBBBBBBBK......',
+    '.......KBBBHHHBBBBBBK.....',
+    '.......KBBBHHHBBBBBBK.....',
+    '........KBBBBBBBBBBK......',
+    '.......YYYY....YYYY.......',
+    '......YYYY......YYYY......',
+    '.....YYYY........YYYY.....',
+    '....YYYY..........YYYY....'
+  ];
+  const SKYRAGE_PAL = { K: '#241a12', B: '#9a6a2a', H: '#e8c27a', W: '#f3ead2', S: '#5a5a72', Y: '#ffb020', E: '#ff5a3a' };
+
   const ACID_SLUG_ROWS = [
     '...AAAAAA...',
     '..AAAAAAAA..',
@@ -637,9 +682,9 @@
   ];
   const ACID_SLUG_PAL = { A: '#9ee03a', K: '#1a2a08', L: '#d9ff7a' };
   const TOXIC_FLY_ROWS = [
-    'W..WWWWWW..W',
-    'WW.WWKKWW.WW',
+    'S.S.SSSSSS.S',
     '.WWWWWWWWWW.',
+    'WWWWWWWWWWWW',
     '..WWWWWWWW..',
     '..WWKWWKWW..',
     '...WWWWWW...',
@@ -647,28 +692,28 @@
     '...K....K...',
     '..K......K..'
   ];
-  const TOXIC_FLY_PAL = { W: '#7ae05a', K: '#12240c' };
+  const TOXIC_FLY_PAL = { W: '#7ae05a', K: '#12240c', S: '#d9ff7a' };
   const HYDRA_ROWS = [
-    '..HH......HH..........',
-    '.HHHH....HHHH.........',
-    '.HEEH....HEEH.........',
-    '.HHHH....HHHH.........',
-    '..HHHH..HHHH..........',
-    '...HHHHHHHH...........',
-    '....HHHHHH............',
-    '...HHHHHHHH...........',
-    '..HHHHHHHHHH..........',
-    '.HHHHHHHHHHHH.........',
-    '.HHHHHHHHHHHHHH.......',
-    'HHHHHHHHHHHHHHHH......',
-    'HHH..HHHHHHHH..HH.....',
-    'HH...HHHHHHHH...H.....',
-    '.....HHHHHHHH.........',
-    '....HHHHHHHHHH........',
-    '...HHHH....HHHH.......',
-    '..HHHH......HHHH......'
+    '..HHH...HHH...HHH.......',
+    '.HHEHH.HHEHH.HHEHH......',
+    '.HHHHH.HHHHH.HHHHH......',
+    '..HHH...HHH...HHH.......',
+    '...HH...HHH...HH........',
+    '...HH...HH...HH.........',
+    '...HHHHHHHHHHHH.........',
+    '..HHHHHHHHHHHHHH........',
+    '.HHHHHHHHHHHHHHHH.......',
+    '.HHHHSHHHSHHHSHHHHHH....',
+    'HHHHHHSSHHSSHHSSHHHHHH..',
+    'HHHHHSSHHSSHHSSHHHHHHH..',
+    'HHHHHHHHHHHHHHHHHHHHHH..',
+    'SHHHHHHHHHHHHHHHHHHHHH..',
+    '.HHHHHHHHHHHHHHHHHHHH...',
+    '..HHHHHHH..HHHHHHHHH....',
+    '..HHHHHH....HHHHHHH.....',
+    '.HHHHHH......HHHHHH.....'
   ];
-  const HYDRA_PAL = { H: '#8ad43a', E: '#ff5a3a' };
+  const HYDRA_PAL = { H: '#8ad43a', S: '#5fae2a', E: '#ff5a3a' };
 
   // 6. Лунный
   const MOON_ALIEN_ROWS = [
@@ -677,14 +722,14 @@
     '..MMKMMKMM..',
     '..MMMMMMMM..',
     '...MMMMMM...',
-    '....MMMM....',
-    '..MMMMMMMM..',
-    '.MM.MMMM.MM.',
+    'CC..MMMM....',
+    'CLMMMMMMMM..',
+    'CMM.MMMM.MM.',
     '.MM.MMMM.MM.',
     '...MM..MM...',
     '...M....M...'
   ];
-  const MOON_ALIEN_PAL = { M: '#b6a6e8', K: '#2a1a3a' };
+  const MOON_ALIEN_PAL = { M: '#b6a6e8', K: '#2a1a3a', C: '#ffd24a', L: '#5a4a8a' };
   const GHOST_ROWS = [
     '...GGGGGG...',
     '..GGGGGGGG..',
@@ -697,27 +742,29 @@
     '..G..GG..G..'
   ];
   const GHOST_PAL = { G: '#9fd4ff', K: '#16284a' };
+  // Лунный жнец: в левой руке лунный жезл (навершие-полумесяц), за спиной (справа)
+  // развевается красный плащ, лицо в капюшоне — нахмуренные брови, узкие глаза, клыкастая пасть.
   const REAPER_ROWS = [
-    '......MMMMMM..........',
-    '....MMMMMMMMMM........',
-    '...MMKKMMMMKKMM.......',
-    '...MMKEMMMMKEMM.......',
-    '...MMMMMMMMMMMM.......',
-    '....MMMMMMMMMM........',
-    '.....MMMMMMMM.........',
-    '...MMMMMMMMMMMM.......',
-    '..MMMMMMMMMMMMMM......',
-    '..MM..MMMMMM..MM......',
-    '.MM...MMMMMM...MM.....',
-    '.M....MMMMMM....M.....',
-    '.....MMMMMMMM.........',
-    '.....MMMMMMMM.........',
-    '....MMMMMMMMMM........',
-    '....MMM....MMM........',
-    '....MMM....MMM........',
-    '...MMMM....MMMM.......'
+    '...YY...................',
+    '..YYY...................',
+    '.YYW....................',
+    '.YYW...MMMMMM...........',
+    '.YYW.MMMMMMMMMMM........',
+    '..YYYMMMMMMMMMMMM.......',
+    '...YSMKKMMMKKMMMMM......',
+    '...YSMMKKMKKMMMMMM......',
+    '...YSMMEEKEEMDMMMMRRR...',
+    '...YSMMKKKKKMDMMMMRRRRR.',
+    '...YSMMTKTKTMDMMMMRRRRRR',
+    '...YSMMMKKKMDMMMMRRRRRr.',
+    '...YTMMDMMMMMMMMDMRRRRRR',
+    '...YSMMDMMMMMDMMMMRRRRRR',
+    '...YSMMDMMMMDMMMMRRRRRr.',
+    '...YSMMMMMMM..MMMMRRRRRr',
+    '...YSMMMMM...MMMM.RRR.RR',
+    '...YYMMMM...MMMM..RR..R.'
   ];
-  const REAPER_PAL = { M: '#b6a6e8', K: '#241a3a', E: '#7dfbff' };
+  const REAPER_PAL = { M: '#b6a6e8', D: '#7f6cb8', K: '#241a3a', E: '#7dfbff', T: '#f4f0ff', R: '#c8243a', r: '#8a1526', Y: '#ffe66a', S: '#6f5f9e', W: '#fff6c0' };
 
   // 7. Космический корабль
   const ANDROID_ROWS = [
@@ -740,32 +787,32 @@
     '.SSSSSSSSSSSS.',
     'SSKKSSSSSSKKSS',
     'SSSSSSSSSSSSSS',
-    '.SSSLLLLLLSSS.',
-    '..SSSSSSSSSS..',
+    'CCCLLLLLSSSSS.',
+    'CCCLLLLSSSSSS.',
     '...S......S...',
     '..SSS....SSS..',
     '...S......S...'
   ];
-  const DRONE_PAL = { S: '#6a7a90', K: '#7dfbff', L: '#3a4a60' };
+  const DRONE_PAL = { S: '#6a7a90', K: '#7dfbff', L: '#3a4a60', C: '#ffd24a' };
   const SHIPAI_ROWS = [
-    '..SSSSSSSSSSSSSSSS....',
-    '.SSSSSSSSSSSSSSSSSS...',
-    'SSSSLLLLLLLLLLLLSSSS..',
-    'SSSSLKKSSSSSSKKLSSSS..',
-    'SSSSLKCSSSSSSCKLSSSS..',
-    'SSSSLLLLLLLLLLLLSSSS..',
-    'SSSSSSSSSSSSSSSSSSSS..',
-    '.SSSSSSSSSSSSSSSSSS...',
-    '..SSSSSSSSSSSSSSSS....',
-    '...SS.SSSSSSSS.SS.....',
-    '...SS.SSSSSSSS.SS.....',
-    '...SS.SSSSSSSS.SS.....',
-    '....S.SSSSSSSS.S......',
-    '....SSSSSSSSSSSS......',
-    '.....SSS....SSS.......',
-    '....SSSS....SSSS......',
-    '...SSSSS....SSSSS.....',
-    '...SSSS......SSSS.....'
+    '....SSSSSSSSSSSS........',
+    '..SSSSSSSSSSSSSSSS......',
+    '.SSSSLLLLLLLLLLSSSS.....',
+    '.SSSSLKKSSSSKKLSSSS.....',
+    '.SSSSLKCSSSSCKLSSSS.....',
+    '.SSSSLLLLLLLLLLSSSS.....',
+    '..SSSSSSSSSSSSSSSS......',
+    '.SSSSSSSSSSSSSSSSSS.....',
+    'SSSSS..SSSSSSSS..SSSS...',
+    'SSSS...SSSSSSSS...SSS...',
+    'SSS....SSSSSSSS....SS...',
+    'SS.....SSS..SSS.....SS..',
+    '.......SSS..SSS.........',
+    '......SSSS..SSSS........',
+    '.....SSSS....SSSS.......',
+    '.....SSSS....SSSS.......',
+    '....SSSSS....SSSSS......',
+    '....SSSS......SSSS......'
   ];
   const SHIPAI_PAL = { S: '#6a7a90', L: '#3a4a60', K: '#7dfbff', C: '#ff4a3a' };
   const LASER_ROWS = [
@@ -789,6 +836,13 @@
     'CCLLLLCC',
     '.CCLLCC.',
     '..CCCC..'
+  ];
+  // Бластерный выстрел космических стрелков: яркий продолговатый сгусток (линия 64x16)
+  const BOLT_ROWS = [
+    '...CCCCCCCC.....',
+    '.CCWWWWWWWWCC...',
+    '.CCWWWWWWWWCC...',
+    '...CCCCCCCC.....'
   ];
 
   // Иконки перков
@@ -893,6 +947,17 @@
     'W.W.W.W.W',
     'WWWWWWWWW'
   ];
+  const T_DOWN = [
+    '.........',
+    '...WWW...',
+    '...WWW...',
+    '...WWW...',
+    'WWWWWWWWW',
+    '.WWWWWWW.',
+    '..WWWWW..',
+    '...WWW...',
+    '....W....'
+  ];
   const T_DASH = [
     '.W..W....',
     '.W..W....',
@@ -906,6 +971,7 @@
   ];
 
   /* ===================== СБОРКА СПРАЙТОВ ===================== */
+  const BOSS_SCALE = 6;   // боссы крупные: ширина 132..156 (>2x дино), высота 108 (< высоты прыжка ~136 — перепрыгиваются)
   const DINO_STAND_SPR = buildSprite(D_HEAD.concat(D_BODY, D_LEGS_A), DINO_PAL);
 
   const SPR = {
@@ -916,46 +982,49 @@
     dinoJump: buildSprite(D_HEAD.concat(D_BODY, D_LEGS_JUMP), DINO_PAL),
     dinoBiteJump: buildSprite(D_HEAD_BITE.concat(padBite(D_BODY), padBite(D_LEGS_JUMP)), DINO_PAL),
     slime: buildSprite(SLIME_ROWS, SLIME_PAL),
-    beetle: buildSprite(BEETLE_ROWS, BEETLE_PAL),
+    hedgehog: buildSprite(HEDGEHOG_ROWS, HEDGEHOG_PAL),
     mushroom: buildSprite(MUSH_ROWS, MUSH_PAL),
-    toad: buildSprite(TOAD_ROWS, TOAD_PAL),
+    toad: buildSprite(TOAD_ROWS, TOAD_PAL, BOSS_SCALE),
     scorpion: buildSprite(SCORPION_ROWS, SCORPION_PAL),
     skeleton: buildSprite(SKELETON_ROWS, SKELETON_PAL),
     vulture: buildSprite(VULTURE_ROWS, VULTURE_PAL),
-    titan: buildSprite(TITAN_ROWS, TITAN_PAL),
+    titan: buildSprite(TITAN_ROWS, TITAN_PAL, BOSS_SCALE),
     wolf: buildSprite(WOLF_ROWS, WOLF_PAL),
     golem: buildSprite(GOLEM_ROWS, GOLEM_PAL),
     wasp: buildSprite(WASP_ROWS, WASP_PAL),
-    wyrm: buildSprite(WYRM_ROWS, WYRM_PAL),
+    wyrm: buildSprite(WYRM_ROWS, WYRM_PAL, BOSS_SCALE),
     // новые биомы
     lavaImp: buildSprite(LAVA_IMP_ROWS, LAVA_IMP_PAL),
     magmaBat: buildSprite(MAGMA_BAT_ROWS, MAGMA_BAT_PAL),
-    ifrit: buildSprite(IFRIT_ROWS, IFRIT_PAL),
+    ifrit: buildSprite(IFRIT_ROWS, IFRIT_PAL, BOSS_SCALE),
     sandWorm: buildSprite(SAND_WORM_ROWS, SAND_WORM_PAL),
     duneCrab: buildSprite(DUNE_CRAB_ROWS, DUNE_CRAB_PAL),
-    colossus: buildSprite(COLOSSUS_ROWS, COLOSSUS_PAL),
+    colossus: buildSprite(COLOSSUS_ROWS, COLOSSUS_PAL, BOSS_SCALE),
     fspider: buildSprite(FSPIDER_ROWS, FSPIDER_PAL),
     treant: buildSprite(TREANT_ROWS, TREANT_PAL),
-    elder: buildSprite(ELDER_ROWS, ELDER_PAL),
+    elder: buildSprite(ELDER_ROWS, ELDER_PAL, BOSS_SCALE),
     troll: buildSprite(TROLL_ROWS, TROLL_PAL),
     eagle: buildSprite(EAGLE_ROWS, EAGLE_PAL),
-    rockboss: buildSprite(ROCKBOSS_ROWS, ROCKBOSS_PAL),
+    skyrage: buildSprite(SKYRAGE_ROWS, SKYRAGE_PAL, BOSS_SCALE),
     acidSlug: buildSprite(ACID_SLUG_ROWS, ACID_SLUG_PAL),
     toxicFly: buildSprite(TOXIC_FLY_ROWS, TOXIC_FLY_PAL),
-    hydra: buildSprite(HYDRA_ROWS, HYDRA_PAL),
+    hydra: buildSprite(HYDRA_ROWS, HYDRA_PAL, BOSS_SCALE),
     moonAlien: buildSprite(MOON_ALIEN_ROWS, MOON_ALIEN_PAL),
     ghost: buildSprite(GHOST_ROWS, GHOST_PAL),
-    reaper: buildSprite(REAPER_ROWS, REAPER_PAL),
+    reaper: buildSprite(REAPER_ROWS, REAPER_PAL, BOSS_SCALE),
     android: buildSprite(ANDROID_ROWS, ANDROID_PAL),
     drone: buildSprite(DRONE_ROWS, DRONE_PAL),
-    shipai: buildSprite(SHIPAI_ROWS, SHIPAI_PAL),
+    shipai: buildSprite(SHIPAI_ROWS, SHIPAI_PAL, BOSS_SCALE),
     bone: buildSprite(BONE_ROWS, { W: '#efeadb' }),
     shard: buildSprite(SHARD_ROWS, { C: '#a8e0ff', L: '#eaf8ff' }),
+    feather: buildSprite(SHARD_ROWS, { C: '#e8b23a', L: '#fff0b0' }),   // перо-снаряд орла
     spore: buildSprite(SHARD_ROWS, { C: '#8fe07a', L: '#e2ffcc' }),   // снаряд гриба
     ember: buildSprite(SHARD_ROWS, { C: '#ff7a2a', L: '#ffe07a' }),
     sand: buildSprite(SHARD_ROWS, { C: '#c98a3a', L: '#ffe0a0' }),
     acid: buildSprite(SHARD_ROWS, { C: '#9ee03a', L: '#e9ffb0' }),
     laser: buildSprite(LASER_ROWS, { R: '#ff4a6a', L: '#7dfbff' }),
+    bolt: buildSprite(BOLT_ROWS, { C: '#7dfbff', W: '#ffffff' }),          // бластер дрона (корабль)
+    moonBolt: buildSprite(BOLT_ROWS, { C: '#c8a8ff', W: '#ffffff' }),     // бластер пришельца (луна)
     iconTeeth: buildSprite(ICON_TEETH, { W: '#f3f6ff' }),
     iconSpeed: buildSprite(ICON_SPEED, { Y: '#ffd84a' }),
     iconArmor: buildSprite(ICON_ARMOR, { S: '#7fa8d8', W: '#eaf3ff' }),
@@ -973,12 +1042,14 @@
       left: buildSprite(T_LEFT, { W: '#dfe9f2' }),
       right: buildSprite(T_RIGHT, { W: '#dfe9f2' }),
       jump: buildSprite(T_JUMP, { W: '#8fe6a0' }),
+      down: buildSprite(T_DOWN, { W: '#ff9a6a' }),
       bite: buildSprite(T_BITE, { W: '#ffd85a' }),
       dash: buildSprite(T_DASH, { W: '#7dfbff' })
     }
   };
 
   let canvas = null, ctx = null;
+  let GY = GROUND_Y;                     // экранная линия земли для фона/погоды (едет за камерой по высоте)
 
   /* ===================== ФОН И ЛОКАЦИИ ===================== */
   function px(x, y, w, h, col) {
@@ -1046,76 +1117,76 @@
   function bgJungle(cam, t) {
     px(0, 0, W, 128, '#3ea98a');
     px(0, 128, W, 122, '#7ed1a0');
-    px(0, 250, W, GROUND_Y - 250, '#bfe9c2');
+    px(0, 250, W, GY - 250, '#bfe9c2');
     const sx = wrap(660 - cam * 0.03, 1500) - 200;
     pxCircle(sx, 86, 38, '#f7f2a4');
     pxCircle(sx, 86, 26, '#fffcd2');
     let off = wrap(cam * 0.14, 460);
-    for (let x = -off - 460; x < W + 460; x += 460) pxHill(x + 240, GROUND_Y - 8, 280, 150, '#2f8b6f');
+    for (let x = -off - 460; x < W + 460; x += 460) pxHill(x + 240, GY - 8, 280, 150, '#2f8b6f');
     off = wrap(cam * 0.26, 340);
-    for (let x = -off - 340; x < W + 340; x += 340) pxHill(x + 170, GROUND_Y - 4, 210, 95, '#226b5a');
+    for (let x = -off - 340; x < W + 340; x += 340) pxHill(x + 170, GY - 4, 210, 95, '#226b5a');
     off = wrap(cam * 0.48, 420);
     for (let x = -off - 420; x < W + 420; x += 420) {
-      pxPalm(x + 110, GROUND_Y, 150);
-      pxPalm(x + 290, GROUND_Y, 112);
-      pxPalm(x + 380, GROUND_Y, 88);
+      pxPalm(x + 110, GY, 150);
+      pxPalm(x + 290, GY, 112);
+      pxPalm(x + 380, GY, 88);
     }
   }
 
   function groundJungle(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#2e7a3f');
-    px(0, GROUND_Y, W, 12, '#55b65c');
-    px(0, GROUND_Y + 12, W, 4, '#3c9148');
+    px(0, GY, W, H - GY, '#2e7a3f');
+    px(0, GY, W, 12, '#55b65c');
+    px(0, GY + 12, W, 4, '#3c9148');
     const p = 108, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 6, GROUND_Y - 8, 4, 8, '#55b65c');
-      px(x + 14, GROUND_Y - 14, 4, 14, '#6bcc70');
-      px(x + 62, GROUND_Y - 10, 4, 10, '#55b65c');
-      px(x + 16, GROUND_Y + 30, 24, 4, '#24622f');
-      px(x + 58, GROUND_Y + 50, 18, 4, '#24622f');
-      px(x + 30, GROUND_Y + 70, 30, 4, '#1f5528');
-      px(x + 80, GROUND_Y + 40, 10, 4, '#1f5528');
+      px(x + 6, GY - 8, 4, 8, '#55b65c');
+      px(x + 14, GY - 14, 4, 14, '#6bcc70');
+      px(x + 62, GY - 10, 4, 10, '#55b65c');
+      px(x + 16, GY + 30, 24, 4, '#24622f');
+      px(x + 58, GY + 50, 18, 4, '#24622f');
+      px(x + 30, GY + 70, 30, 4, '#1f5528');
+      px(x + 80, GY + 40, 10, 4, '#1f5528');
     }
   }
 
   function bgDesert(cam, t) {
     px(0, 0, W, 118, '#6b3a72');
     px(0, 118, W, 112, '#c85f45');
-    px(0, 230, W, GROUND_Y - 230, '#eda85f');
+    px(0, 230, W, GY - 230, '#eda85f');
     const sx = wrap(200 - cam * 0.03, 1600) - 200;
     pxCircle(sx, 242, 52, '#ffd98a');
     pxCircle(sx, 242, 38, '#ffeeb8');
     let off = wrap(cam * 0.13, 560);
     for (let x = -off - 560; x < W + 560; x += 560) {
-      pxMesa(x + 150, GROUND_Y - 6, 170, 140, '#8f4a5a');
-      pxMesa(x + 420, GROUND_Y - 6, 100, 86, '#8f4a5a');
+      pxMesa(x + 150, GY - 6, 170, 140, '#8f4a5a');
+      pxMesa(x + 420, GY - 6, 100, 86, '#8f4a5a');
     }
     off = wrap(cam * 0.27, 440);
     for (let x = -off - 440; x < W + 440; x += 440) {
-      pxMesa(x + 90, GROUND_Y - 2, 120, 74, '#5e2f40');
-      pxMesa(x + 300, GROUND_Y - 2, 74, 46, '#5e2f40');
-      pxCactus(x + 226, GROUND_Y, 56, '#3f2238');
+      pxMesa(x + 90, GY - 2, 120, 74, '#5e2f40');
+      pxMesa(x + 300, GY - 2, 74, 46, '#5e2f40');
+      pxCactus(x + 226, GY, 56, '#3f2238');
     }
   }
 
   function groundDesert(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#b8763f');
-    px(0, GROUND_Y, W, 12, '#e6b877');
-    px(0, GROUND_Y + 12, W, 4, '#c98a4b');
+    px(0, GY, W, H - GY, '#b8763f');
+    px(0, GY, W, 12, '#e6b877');
+    px(0, GY + 12, W, 4, '#c98a4b');
     const p = 120, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 10, GROUND_Y + 32, 26, 4, '#8f5527');
-      px(x + 64, GROUND_Y + 54, 18, 4, '#8f5527');
-      px(x + 40, GROUND_Y + 74, 32, 4, '#7a4520');
-      px(x + 86, GROUND_Y - 8, 16, 4, '#e9e3cf');
-      px(x + 88, GROUND_Y - 12, 4, 8, '#e9e3cf');
+      px(x + 10, GY + 32, 26, 4, '#8f5527');
+      px(x + 64, GY + 54, 18, 4, '#8f5527');
+      px(x + 40, GY + 74, 32, 4, '#7a4520');
+      px(x + 86, GY - 8, 16, 4, '#e9e3cf');
+      px(x + 88, GY - 12, 4, 8, '#e9e3cf');
     }
   }
 
   function bgIce(cam, t) {
     px(0, 0, W, 112, '#0b1730');
     px(0, 112, W, 110, '#16274d');
-    px(0, 222, W, GROUND_Y - 222, '#2c4a7d');
+    px(0, 222, W, GY - 222, '#2c4a7d');
     for (let i = 0; i < 70; i++) {
       const sx = wrap(i * 149.7 - cam * 0.04, W + 80) - 40;
       const sy = (i * 67) % 190;
@@ -1129,30 +1200,30 @@
     pxCircle(mx - 14, 76, 30, '#0b1730');
     let off = wrap(cam * 0.12, 420);
     for (let x = -off - 420; x < W + 420; x += 420) {
-      pxPeak(x + 130, GROUND_Y - 6, 190, 235, '#1d3863');
-      pxPeak(x + 330, GROUND_Y - 6, 140, 170, '#1d3863');
-      pxPeak(x + 330, GROUND_Y - 6 - 170 + 26, 140 * 26 / 170, 26, '#3a5f96');
+      pxPeak(x + 130, GY - 6, 190, 235, '#1d3863');
+      pxPeak(x + 330, GY - 6, 140, 170, '#1d3863');
+      pxPeak(x + 330, GY - 6 - 170 + 26, 140 * 26 / 170, 26, '#3a5f96');
     }
     off = wrap(cam * 0.26, 340);
     for (let x = -off - 340; x < W + 340; x += 340) {
-      pxPeak(x + 90, GROUND_Y - 2, 130, 150, '#2b4f86');
-      pxPeak(x + 90, GROUND_Y - 2 - 150 + 34, 130 * 34 / 150, 34, '#cfe6ff');
-      pxPeak(x + 240, GROUND_Y - 2, 92, 100, '#2b4f86');
-      pxPeak(x + 240, GROUND_Y - 2 - 100 + 24, 92 * 24 / 100, 24, '#cfe6ff');
+      pxPeak(x + 90, GY - 2, 130, 150, '#2b4f86');
+      pxPeak(x + 90, GY - 2 - 150 + 34, 130 * 34 / 150, 34, '#cfe6ff');
+      pxPeak(x + 240, GY - 2, 92, 100, '#2b4f86');
+      pxPeak(x + 240, GY - 2 - 100 + 24, 92 * 24 / 100, 24, '#cfe6ff');
     }
   }
 
   function groundIce(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#8fb6dc');
-    px(0, GROUND_Y, W, 12, '#e6f4ff');
-    px(0, GROUND_Y + 12, W, 4, '#b6d5ef');
+    px(0, GY, W, H - GY, '#8fb6dc');
+    px(0, GY, W, 12, '#e6f4ff');
+    px(0, GY + 12, W, 4, '#b6d5ef');
     const p = 132, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 12, GROUND_Y + 34, 30, 4, '#7aa3cc');
-      px(x + 70, GROUND_Y + 56, 20, 4, '#7aa3cc');
-      px(x + 44, GROUND_Y + 76, 34, 4, '#6d93bb');
-      px(x + 90, GROUND_Y - 10, 8, 10, '#e6f4ff');
-      px(x + 100, GROUND_Y - 18, 8, 18, '#f4fbff');
+      px(x + 12, GY + 34, 30, 4, '#7aa3cc');
+      px(x + 70, GY + 56, 20, 4, '#7aa3cc');
+      px(x + 44, GY + 76, 34, 4, '#6d93bb');
+      px(x + 90, GY - 10, 8, 10, '#e6f4ff');
+      px(x + 100, GY - 18, 8, 18, '#f4fbff');
     }
   }
 
@@ -1160,113 +1231,113 @@
   function bgVolcano(cam, t) {
     px(0, 0, W, 120, '#2a0d16');
     px(0, 120, W, 110, '#5c1a1e');
-    px(0, 230, W, GROUND_Y - 230, '#a3332a');
+    px(0, 230, W, GY - 230, '#a3332a');
     const sx = wrap(620 - cam * 0.03, 1600) - 200;
     pxCircle(sx, 90, 34, '#ff7a3a'); pxCircle(sx, 90, 22, '#ffd98a');
     let off = wrap(cam * 0.12, 520);
     for (let x = -off - 520; x < W + 520; x += 520) {
-      pxPeak(x + 180, GROUND_Y - 6, 230, 230, '#4a1418');
-      px(x + 164, GROUND_Y - 242, 32, 10, '#ff6a2a');
-      px(x + 196, GROUND_Y - 186, 8, 64, '#ff6a2a');
-      pxPeak(x + 400, GROUND_Y - 6, 150, 140, '#3a1014');
+      pxPeak(x + 180, GY - 6, 230, 230, '#4a1418');
+      px(x + 164, GY - 242, 32, 10, '#ff6a2a');
+      px(x + 196, GY - 186, 8, 64, '#ff6a2a');
+      pxPeak(x + 400, GY - 6, 150, 140, '#3a1014');
     }
     off = wrap(cam * 0.26, 360);
     for (let x = -off - 360; x < W + 360; x += 360) {
-      pxPeak(x + 120, GROUND_Y - 2, 130, 110, '#2a0a0e');
-      px(x + 112, GROUND_Y - 116, 16, 14, '#ff8a3a');
+      pxPeak(x + 120, GY - 2, 130, 110, '#2a0a0e');
+      px(x + 112, GY - 116, 16, 14, '#ff8a3a');
     }
   }
   function groundVolcano(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#2e1a1a');
-    px(0, GROUND_Y, W, 12, '#5a3030');
-    px(0, GROUND_Y + 12, W, 4, '#3e2222');
+    px(0, GY, W, H - GY, '#2e1a1a');
+    px(0, GY, W, 12, '#5a3030');
+    px(0, GY + 12, W, 4, '#3e2222');
     const p = 120, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 14, GROUND_Y + 34, 28, 4, '#ff6a2a');
-      px(x + 52, GROUND_Y + 58, 16, 4, '#c94a1a');
-      px(x + 82, GROUND_Y + 78, 22, 4, '#7a2a18');
-      px(x + 30, GROUND_Y - 6, 10, 6, '#4a2424');
+      px(x + 14, GY + 34, 28, 4, '#ff6a2a');
+      px(x + 52, GY + 58, 16, 4, '#c94a1a');
+      px(x + 82, GY + 78, 22, 4, '#7a2a18');
+      px(x + 30, GY - 6, 10, 6, '#4a2424');
     }
   }
 
   function bgBarhan(cam, t) {
     px(0, 0, W, 130, '#e88a4a');
     px(0, 130, W, 110, '#f2b06a');
-    px(0, 240, W, GROUND_Y - 240, '#f7d79a');
+    px(0, 240, W, GY - 240, '#f7d79a');
     const sx = wrap(180 - cam * 0.02, 1700) - 200;
     pxCircle(sx, 96, 60, '#fff0b0'); pxCircle(sx, 96, 44, '#fffbe0');
     let off = wrap(cam * 0.1, 600);
     for (let x = -off - 600; x < W + 600; x += 600) {
-      pxHill(x + 200, GROUND_Y - 4, 420, 120, '#d99a4a');
-      pxHill(x + 520, GROUND_Y - 4, 300, 84, '#d99a4a');
+      pxHill(x + 200, GY - 4, 420, 120, '#d99a4a');
+      pxHill(x + 520, GY - 4, 300, 84, '#d99a4a');
     }
     off = wrap(cam * 0.24, 480);
     for (let x = -off - 480; x < W + 480; x += 480) {
-      pxHill(x + 140, GROUND_Y - 2, 300, 96, '#c47f36');
-      pxHill(x + 400, GROUND_Y - 2, 210, 62, '#c47f36');
-      pxCactus(x + 300, GROUND_Y, 46, '#8a5a2a');
+      pxHill(x + 140, GY - 2, 300, 96, '#c47f36');
+      pxHill(x + 400, GY - 2, 210, 62, '#c47f36');
+      pxCactus(x + 300, GY, 46, '#8a5a2a');
     }
   }
   function groundBarhan(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#c98a44');
-    px(0, GROUND_Y, W, 12, '#f2c97a');
-    px(0, GROUND_Y + 12, W, 4, '#b07a38');
+    px(0, GY, W, H - GY, '#c98a44');
+    px(0, GY, W, 12, '#f2c97a');
+    px(0, GY + 12, W, 4, '#b07a38');
     const p = 96, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 10, GROUND_Y + 34, 46, 4, '#a86e30');
-      px(x + 54, GROUND_Y + 56, 26, 4, '#93602a');
-      px(x + 26, GROUND_Y + 76, 34, 4, '#8a5826');
+      px(x + 10, GY + 34, 46, 4, '#a86e30');
+      px(x + 54, GY + 56, 26, 4, '#93602a');
+      px(x + 26, GY + 76, 34, 4, '#8a5826');
     }
   }
 
   function bgForest(cam, t) {
     px(0, 0, W, 120, '#12301e');
     px(0, 120, W, 120, '#1e4a2a');
-    px(0, 240, W, GROUND_Y - 240, '#2f6a3a');
+    px(0, 240, W, GY - 240, '#2f6a3a');
     let off = wrap(cam * 0.08, 480);
-    for (let x = -off - 480; x < W + 480; x += 480) pxHill(x + 200, GROUND_Y - 4, 360, 210, '#1c3f28');
+    for (let x = -off - 480; x < W + 480; x += 480) pxHill(x + 200, GY - 4, 360, 210, '#1c3f28');
     off = wrap(cam * 0.2, 300);
     for (let x = -off - 300; x < W + 300; x += 300) {
-      px(x + 60, GROUND_Y - 190, 16, 190, '#2a1c12');
-      pxHill(x + 68, GROUND_Y - 170, 74, 96, '#23582f');
-      px(x + 200, GROUND_Y - 140, 12, 140, '#241810');
-      pxHill(x + 206, GROUND_Y - 126, 56, 74, '#1c4a28');
+      px(x + 60, GY - 190, 16, 190, '#2a1c12');
+      pxHill(x + 68, GY - 170, 74, 96, '#23582f');
+      px(x + 200, GY - 140, 12, 140, '#241810');
+      pxHill(x + 206, GY - 126, 56, 74, '#1c4a28');
     }
     off = wrap(cam * 0.42, 260);
     for (let x = -off - 260; x < W + 260; x += 260) {
-      px(x + 40, GROUND_Y - 110, 10, 110, '#1a120c');
-      pxHill(x + 45, GROUND_Y - 96, 40, 60, '#2f6a3a');
+      px(x + 40, GY - 110, 10, 110, '#1a120c');
+      pxHill(x + 45, GY - 96, 40, 60, '#2f6a3a');
     }
   }
   function groundForest(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#2a4a24');
-    px(0, GROUND_Y, W, 12, '#4a7a34');
-    px(0, GROUND_Y + 12, W, 4, '#35592a');
+    px(0, GY, W, H - GY, '#2a4a24');
+    px(0, GY, W, 12, '#4a7a34');
+    px(0, GY + 12, W, 4, '#35592a');
     const p = 104, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 6, GROUND_Y - 8, 4, 8, '#4a7a34');
-      px(x + 12, GROUND_Y - 14, 4, 14, '#5f9442');
-      px(x + 58, GROUND_Y - 10, 4, 10, '#4a7a34');
-      px(x + 20, GROUND_Y + 34, 30, 4, '#1e3a1c');
-      px(x + 64, GROUND_Y + 58, 20, 4, '#1e3a1c');
+      px(x + 6, GY - 8, 4, 8, '#4a7a34');
+      px(x + 12, GY - 14, 4, 14, '#5f9442');
+      px(x + 58, GY - 10, 4, 10, '#4a7a34');
+      px(x + 20, GY + 34, 30, 4, '#1e3a1c');
+      px(x + 64, GY + 58, 20, 4, '#1e3a1c');
     }
   }
 
   function bgMountain(cam, t) {
     px(0, 0, W, 116, '#3a5a86');
     px(0, 116, W, 110, '#6d90b8');
-    px(0, 226, W, GROUND_Y - 226, '#a9c1d8');
+    px(0, 226, W, GY - 226, '#a9c1d8');
     let off = wrap(cam * 0.06, 700);
     for (let x = -off - 700; x < W + 700; x += 700) {
-      pxPeak(x + 220, GROUND_Y - 4, 300, 280, '#4c5f78');
-      pxPeak(x + 220, GROUND_Y - 224, 300 * 60 / 280, 60, '#dfeaf5');
-      pxPeak(x + 560, GROUND_Y - 4, 220, 200, '#556b86');
+      pxPeak(x + 220, GY - 4, 300, 280, '#4c5f78');
+      pxPeak(x + 220, GY - 224, 300 * 60 / 280, 60, '#dfeaf5');
+      pxPeak(x + 560, GY - 4, 220, 200, '#556b86');
     }
     off = wrap(cam * 0.18, 420);
     for (let x = -off - 420; x < W + 420; x += 420) {
-      pxPeak(x + 120, GROUND_Y - 2, 210, 170, '#3d4d63');
-      pxPeak(x + 120, GROUND_Y - 136, 210 * 36 / 170, 36, '#c9d8e8');
-      pxPeak(x + 330, GROUND_Y - 2, 150, 110, '#35455a');
+      pxPeak(x + 120, GY - 2, 210, 170, '#3d4d63');
+      pxPeak(x + 120, GY - 136, 210 * 36 / 170, 36, '#c9d8e8');
+      pxPeak(x + 330, GY - 2, 150, 110, '#35455a');
     }
     off = wrap(cam * 0.1 + t * 8, 900);
     for (let x = -off - 900; x < W + 900; x += 900) {
@@ -1275,55 +1346,55 @@
     }
   }
   function groundMountain(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#4a5568');
-    px(0, GROUND_Y, W, 12, '#8a98ab');
-    px(0, GROUND_Y + 12, W, 4, '#66748a');
+    px(0, GY, W, H - GY, '#4a5568');
+    px(0, GY, W, 12, '#8a98ab');
+    px(0, GY + 12, W, 4, '#66748a');
     const p = 116, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 16, GROUND_Y + 34, 26, 4, '#39445a');
-      px(x + 60, GROUND_Y + 56, 20, 4, '#39445a');
-      px(x + 40, GROUND_Y + 78, 34, 4, '#2f3a4c');
-      px(x + 86, GROUND_Y - 8, 12, 8, '#8a98ab');
+      px(x + 16, GY + 34, 26, 4, '#39445a');
+      px(x + 60, GY + 56, 20, 4, '#39445a');
+      px(x + 40, GY + 78, 34, 4, '#2f3a4c');
+      px(x + 86, GY - 8, 12, 8, '#8a98ab');
     }
   }
 
   function bgAcid(cam, t) {
     px(0, 0, W, 124, '#1a2a14');
     px(0, 124, W, 112, '#31481c');
-    px(0, 236, W, GROUND_Y - 236, '#5e7a26');
+    px(0, 236, W, GY - 236, '#5e7a26');
     const sx = wrap(520 - cam * 0.03, 1600) - 200;
     pxCircle(sx, 96, 46, '#b6e04a'); pxCircle(sx, 96, 32, '#e6ff8a');
     let off = wrap(cam * 0.12, 460);
     for (let x = -off - 460; x < W + 460; x += 460) {
-      pxHill(x + 160, GROUND_Y - 4, 260, 150, '#3a5220');
-      px(x + 130, GROUND_Y - 90, 60, 12, '#7ad43a');
-      pxHill(x + 380, GROUND_Y - 4, 180, 100, '#2f441a');
+      pxHill(x + 160, GY - 4, 260, 150, '#3a5220');
+      px(x + 130, GY - 90, 60, 12, '#7ad43a');
+      pxHill(x + 380, GY - 4, 180, 100, '#2f441a');
     }
     off = wrap(cam * 0.28, 320);
     for (let x = -off - 320; x < W + 320; x += 320) {
-      px(x + 60, GROUND_Y - 120, 14, 120, '#22300f');
-      px(x + 60, GROUND_Y - 132, 54, 14, '#22300f');
-      px(x + 100, GROUND_Y - 118, 8, 40, '#7ad43a');
-      px(x + 220, GROUND_Y - 80, 10, 80, '#1c2810');
+      px(x + 60, GY - 120, 14, 120, '#22300f');
+      px(x + 60, GY - 132, 54, 14, '#22300f');
+      px(x + 100, GY - 118, 8, 40, '#7ad43a');
+      px(x + 220, GY - 80, 10, 80, '#1c2810');
     }
   }
   function groundAcid(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#3c4a1c');
-    px(0, GROUND_Y, W, 12, '#7a9a34');
-    px(0, GROUND_Y + 12, W, 4, '#55692a');
+    px(0, GY, W, H - GY, '#3c4a1c');
+    px(0, GY, W, 12, '#7a9a34');
+    px(0, GY + 12, W, 4, '#55692a');
     const p = 112, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 12, GROUND_Y + 34, 30, 4, '#2a3514');
-      px(x + 58, GROUND_Y + 56, 18, 4, '#8ad43a');
-      px(x + 36, GROUND_Y + 76, 28, 4, '#2a3514');
-      px(x + 88, GROUND_Y - 8, 10, 8, '#7a9a34');
+      px(x + 12, GY + 34, 30, 4, '#2a3514');
+      px(x + 58, GY + 56, 18, 4, '#8ad43a');
+      px(x + 36, GY + 76, 28, 4, '#2a3514');
+      px(x + 88, GY - 8, 10, 8, '#7a9a34');
     }
   }
 
   function bgMoon(cam, t) {
     px(0, 0, W, 140, '#05060f');
     px(0, 140, W, 100, '#0d1124');
-    px(0, 240, W, GROUND_Y - 240, '#1e2340');
+    px(0, 240, W, GY - 240, '#1e2340');
     for (let i = 0; i < 80; i++) {
       const sx = wrap(i * 137.3 - cam * 0.02, W + 60) - 30;
       const sy = (i * 53) % 230;
@@ -1336,33 +1407,33 @@
     pxCircle(ex - 20, 106, 16, '#3f8a3a'); pxCircle(ex + 22, 138, 12, '#e8e8d0');
     let off = wrap(cam * 0.1, 520);
     for (let x = -off - 520; x < W + 520; x += 520) {
-      pxHill(x + 180, GROUND_Y - 4, 300, 120, '#2c3358');
-      pxHill(x + 430, GROUND_Y - 4, 220, 78, '#2c3358');
-      pxCircle(x + 200, GROUND_Y - 60, 16, '#232a4a');
+      pxHill(x + 180, GY - 4, 300, 120, '#2c3358');
+      pxHill(x + 430, GY - 4, 220, 78, '#2c3358');
+      pxCircle(x + 200, GY - 60, 16, '#232a4a');
     }
     off = wrap(cam * 0.24, 380);
     for (let x = -off - 380; x < W + 380; x += 380) {
-      pxHill(x + 110, GROUND_Y - 2, 200, 76, '#363e66');
-      pxHill(x + 300, GROUND_Y - 2, 130, 46, '#363e66');
+      pxHill(x + 110, GY - 2, 200, 76, '#363e66');
+      pxHill(x + 300, GY - 2, 130, 46, '#363e66');
     }
   }
   function groundMoon(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#6a6f8a');
-    px(0, GROUND_Y, W, 12, '#9a9fb8');
-    px(0, GROUND_Y + 12, W, 4, '#7e83a0');
+    px(0, GY, W, H - GY, '#6a6f8a');
+    px(0, GY, W, 12, '#9a9fb8');
+    px(0, GY + 12, W, 4, '#7e83a0');
     const p = 128, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 14, GROUND_Y + 34, 28, 4, '#565b74');
-      px(x + 66, GROUND_Y + 58, 20, 4, '#565b74');
-      px(x + 40, GROUND_Y + 78, 34, 4, '#4e536a');
-      pxCircle(x + 100, GROUND_Y + 40, 10, '#5e6480');
+      px(x + 14, GY + 34, 28, 4, '#565b74');
+      px(x + 66, GY + 58, 20, 4, '#565b74');
+      px(x + 40, GY + 78, 34, 4, '#4e536a');
+      pxCircle(x + 100, GY + 40, 10, '#5e6480');
     }
   }
 
   function bgShip(cam, t) {
     px(0, 0, W, 150, '#0c1220');
     px(0, 150, W, 120, '#18243a');
-    px(0, 270, W, GROUND_Y - 270, '#243450');
+    px(0, 270, W, GY - 270, '#243450');
     let off = wrap(cam * 0.1, 260);
     for (let x = -off - 260; x < W + 260; x += 260) {
       px(x + 30, 40, 150, 70, '#060a14');
@@ -1389,51 +1460,63 @@
     }
   }
   function groundShip(cam, t) {
-    px(0, GROUND_Y, W, H - GROUND_Y, '#2a3a56');
-    px(0, GROUND_Y, W, 12, '#6a80a4');
-    px(0, GROUND_Y + 12, W, 4, '#44597c');
+    px(0, GY, W, H - GY, '#2a3a56');
+    px(0, GY, W, 12, '#6a80a4');
+    px(0, GY + 12, W, 4, '#44597c');
     const p = 64, off = wrap(cam, p);
     for (let x = -off - p; x < W + p; x += p) {
-      px(x + 2, GROUND_Y + 26, 2, 4, '#1c2a42');
-      px(x + 30, GROUND_Y + 60, 4, 4, '#ffd85a');
-      px(x + 10, GROUND_Y + 60, 8, 4, '#3f5478');
-      px(x, GROUND_Y + 20, p - 4, 4, '#33486a');
+      px(x + 2, GY + 26, 2, 4, '#1c2a42');
+      px(x + 30, GY + 60, 4, 4, '#ffd85a');
+      px(x + 10, GY + 60, 8, 4, '#3f5478');
+      px(x, GY + 20, p - 4, 4, '#33486a');
     }
   }
 
   // ---- Миры: последовательность уровней генерируется процедурно ----
   // 10 биомов: 3 базовых + 7 новых. У каждого свой пул монстров, босс,
   // погода, музыка и опасный ландшафт (лужи/пропасти, которые надо перепрыгивать).
+  // terrain — палитра рельефа (ярусов и обрывов) биома (kind: grass/sand/rock/ice/lava/moon/ship);
+  // hazard.pad — чем засыпаны широкие озёра: 'lily' кувшинки, 'floe' льдины, 'stone' камни над лавой.
   const WORLDS = [
-    { name: 'Изумрудные джунгли', pool: ['slime', 'slime', 'beetle', 'mushroom', 'mushroom'],
+    { name: 'Изумрудные джунгли', pool: ['slime', 'slime', 'hedgehog', 'mushroom', 'mushroom'],
       boss: 'toad', weather: 'pollen', bg: bgJungle, ground: groundJungle, weatherColor: '#f2f7a8', music: 'jungle',
-      hazard: { name: 'БОЛОТО', kind: 'liquid', deep: '#0f2a18', body: '#2f8a4c', surf: '#7ed1a0', bubb: '#c8f5d0', edge: '#2a1c12', pebbles: true } },
+      terrain: { kind: 'grass', top: '#55b65c', top2: '#6bcc70', edge: '#3c9148', body: '#6b4a2a', body2: '#52381e', dark: '#3a2814' },
+      hazard: { name: 'БОЛОТО', kind: 'liquid', pad: 'lily', deep: '#0f2a18', body: '#2f8a4c', surf: '#7ed1a0', bubb: '#c8f5d0', edge: '#2a1c12', pebbles: true } },
     { name: 'Костяная пустошь', pool: ['scorpion', 'skeleton', 'vulture', 'scorpion', 'skeleton'],
       boss: 'titan', weather: 'dust', bg: bgDesert, ground: groundDesert, weatherColor: '#ffd9a0', music: 'desert',
-      hazard: { name: 'ЗЫБУЧИЕ ПЕСКИ', kind: 'sand', deep: '#3a2410', body: '#8a5a24', surf: '#d9a04a', bubb: '#f2c97a', edge: '#6b4a2a' } },
+      terrain: { kind: 'sand', top: '#e6b877', top2: '#f7dca8', edge: '#d9a860', body: '#7a5228', body2: '#9a6a3a', dark: '#5a3a1c' },
+      hazard: { name: 'ЗЫБУЧИЕ ПЕСКИ', kind: 'sand', deep: '#7a4f1e', body: '#c08a44', surf: '#f2d08a', bubb: '#ffe8b8', edge: '#a8743a' } },
     { name: 'Ледяные пики', pool: ['wolf', 'golem', 'wasp', 'wolf', 'golem'],
       boss: 'wyrm', weather: 'snow', bg: bgIce, ground: groundIce, weatherColor: '#ffffff', music: 'ice',
-      hazard: { name: 'ЛЕДЯНАЯ ПОЛЫНЬЯ', kind: 'liquid', deep: '#08182e', body: '#2c5a8c', surf: '#bfe8ff', bubb: '#eaf8ff', edge: '#cfe6ff' } },
+      terrain: { kind: 'ice', top: '#e6f4ff', top2: '#ffffff', edge: '#bfe8ff', body: '#8fb6dc', body2: '#6d93bb', dark: '#4a6f9c' },
+      hazard: { name: 'ЛЕДЯНАЯ ПОЛЫНЬЯ', kind: 'liquid', pad: 'floe', deep: '#08182e', body: '#2c5a8c', surf: '#bfe8ff', bubb: '#eaf8ff', edge: '#cfe6ff' } },
     { name: 'Лавовое жерло', pool: ['lavaImp', 'lavaImp', 'magmaBat', 'lavaImp'],
       boss: 'ifrit', weather: 'embers', bg: bgVolcano, ground: groundVolcano, weatherColor: '#ffb347', music: 'volcano',
-      hazard: { name: 'ЛАВОВАЯ ЛУЖА', kind: 'liquid', deep: '#1a0806', body: '#ff5a1a', surf: '#ffd24a', bubb: '#fff0a0', edge: '#4a2c22' } },
-    { name: 'Барханы', pool: ['sandWorm', 'duneCrab', 'sandWorm'],
+      terrain: { kind: 'lava', top: '#5a3030', top2: '#7a4038', edge: '#ff6a2a', body: '#2e1a1a', body2: '#241414', dark: '#160c0c' },
+      hazard: { name: 'ЛАВОВАЯ ЛУЖА', kind: 'liquid', pad: 'stone', deep: '#1a0806', body: '#ff5a1a', surf: '#ffd24a', bubb: '#fff0a0', edge: '#4a2c22' } },
+    { name: 'Барханы', pool: ['sandWorm', 'scorpion', 'sandWorm'],
       boss: 'colossus', weather: 'sand', bg: bgBarhan, ground: groundBarhan, weatherColor: '#ffe0a0', music: 'barhan',
-      hazard: { name: 'ЗЫБУЧИЕ ПЕСКИ', kind: 'sand', deep: '#2e1c0c', body: '#a06a2a', surf: '#e6b062', bubb: '#ffe0a0', edge: '#7a5024' } },
+      terrain: { kind: 'sand', top: '#f2c878', top2: '#ffe4a8', edge: '#f0c070', body: '#966a2e', body2: '#b8843c', dark: '#6e4c20' },
+      hazard: { name: 'ЗЫБУЧИЕ ПЕСКИ', kind: 'sand', deep: '#805420', body: '#cc964c', surf: '#f6d896', bubb: '#fff0c0', edge: '#b07c3a' } },
     { name: 'Гиблый лес', pool: ['fspider', 'treant', 'fspider', 'treant'],
       boss: 'elder', weather: 'leaves', bg: bgForest, ground: groundForest, weatherColor: '#a8e08a', music: 'forest',
-      hazard: { name: 'ЛЕСНОЕ ОЗЕРО', kind: 'liquid', deep: '#0e2418', body: '#1e5a4a', surf: '#63c0a0', bubb: '#b6f0e0', edge: '#2a3a22', pebbles: true } },
+      terrain: { kind: 'grass', top: '#4a7a34', top2: '#5f9442', edge: '#35592a', body: '#4a3a24', body2: '#35291a', dark: '#241b10' },
+      hazard: { name: 'ЛЕСНОЕ ОЗЕРО', kind: 'liquid', pad: 'lily', deep: '#0e2418', body: '#1e5a4a', surf: '#63c0a0', bubb: '#b6f0e0', edge: '#2a3a22', pebbles: true } },
     { name: 'Каменные кряжи', pool: ['troll', 'eagle', 'troll'],
-      boss: 'rockboss', weather: 'rocks', bg: bgMountain, ground: groundMountain, weatherColor: '#dbe8f4', music: 'mountain',
+      boss: 'skyrage', weather: 'rocks', bg: bgMountain, ground: groundMountain, weatherColor: '#dbe8f4', music: 'mountain',
+      terrain: { kind: 'rock', top: '#8a98ab', top2: '#b6c4d4', edge: '#a8b6c8', body: '#5b6678', body2: '#48536a', dark: '#333c4e' },
       hazard: { name: 'ГОРНАЯ ПРОПАСТЬ', kind: 'chasm', bgc: '#a9c1d8', deep: '#5b7496', edge: '#7a8698' } },
     { name: 'Кислотные топи', pool: ['acidSlug', 'toxicFly', 'acidSlug', 'toxicFly'],
       boss: 'hydra', weather: 'acid', bg: bgAcid, ground: groundAcid, weatherColor: '#c8ff6a', music: 'acid',
-      hazard: { name: 'КИСЛОТНОЕ ОЗЕРО', kind: 'liquid', deep: '#14200a', body: '#7ac42a', surf: '#d9ff7a', bubb: '#f2ffb0', edge: '#37481a' } },
+      terrain: { kind: 'grass', top: '#7a9a34', top2: '#9abd4a', edge: '#55692a', body: '#3c4a1c', body2: '#2c3814', dark: '#1c240c' },
+      hazard: { name: 'КИСЛОТНОЕ ОЗЕРО', kind: 'liquid', pad: 'lily', deep: '#14200a', body: '#7ac42a', surf: '#d9ff7a', bubb: '#f2ffb0', edge: '#37481a' } },
     { name: 'Лунные пустоши', pool: ['moonAlien', 'ghost', 'moonAlien'],
       boss: 'reaper', weather: 'stars', bg: bgMoon, ground: groundMoon, weatherColor: '#e8f0ff', music: 'moon',
+      terrain: { kind: 'moon', top: '#9a9fb8', top2: '#b6bbd0', edge: '#7e83a0', body: '#6a6f8a', body2: '#565b74', dark: '#3a3e56' },
       hazard: { name: 'ЛУННЫЙ КРАТЕР', kind: 'chasm', bgc: '#1e2340', deep: '#0d1124', edge: '#8a90a8', stars: true } },
-    { name: 'Космический корабль', pool: ['android', 'drone', 'android', 'drone'],
+    { name: 'Космический корабль', pool: ['android', 'drone', 'moonAlien', 'android', 'drone'],
       boss: 'shipai', weather: 'stars', bg: bgShip, ground: groundShip, weatherColor: '#7dfbff', music: 'ship',
+      terrain: { kind: 'ship', top: '#6a80a4', top2: '#8fa8cc', edge: '#7dfbff', body: '#33486a', body2: '#243450', dark: '#141d30' },
       hazard: { name: 'ПРОБОИНА В КОРПУСЕ', kind: 'chasm', bgc: '#243450', deep: '#141d30', edge: '#6a80a4', stars: true } }
   ];
   const RUN_LEVELS = 24;                 // буфер процедурных уровней (забег бесконечный, генерируется дальше по ходу)
@@ -1470,7 +1553,7 @@
     const w = WORLDS[wi];
     return {
       name: w.name, world: wi, pool: w.pool.slice(), boss: w.boss, weather: w.weather,
-      bg: w.bg, ground: w.ground, weatherColor: w.weatherColor, music: w.music, hazard: w.hazard,
+      bg: w.bg, ground: w.ground, weatherColor: w.weatherColor, music: w.music, hazard: w.hazard, terrain: w.terrain,
       hpMul: Math.round((1 + 0.16 * i) * 100) / 100,
       dmgMul: Math.round((1 + 0.09 * i) * 100) / 100,
       maxAlive: Math.min(5, 2 + Math.floor(i / 2)),
@@ -1498,7 +1581,7 @@
       const x = wrap(i * 97.3 - cam * (sp + (i % 5) * 0.13) + Math.sin(t * (fall ? 1.1 : 1.5) + i) * (fall ? 24 : 12), W + 40) - 20;
       let y;
       if (up) y = H - ((i * 53.7 + t * (50 + (i % 7) * 14)) % (H + 20));
-      else if (w === 'stars') y = (i * 47.3) % (GROUND_Y - 30);
+      else if (w === 'stars') y = (i * 47.3) % (GY - 30);
       else y = (i * 61.7 + t * (w === 'sand' ? 120 : 55 + (i % 7) * 12)) % (H + 20) - 10;
       ctx.globalAlpha = w === 'stars' ? (0.3 + 0.5 * Math.abs(Math.sin(t * 1.5 + i))) : (0.35 + 0.35 * Math.sin(t * 2 + i));
       const s = w === 'rocks' ? 6 : w === 'leaves' ? 5 : w === 'stars' ? 2 : (i % 3) + 2;
@@ -1510,93 +1593,218 @@
   /* ===================== ТИПЫ ВРАГОВ ===================== */
   // spiky — на такого нельзя прыгать сверху (топтание ранит игрока)
   // charge — телеграфируемый рывок: {range, tele, dur, speed, cd}
+  // desc — краткое описание для меню «БИОМЫ» (пауза → БИОМЫ)
   const ENEMY_TYPES = {
-    slime:    { name: 'Слизень',        spr: SPR.slime,    hp: 16, dmg: 7,  speed: 58,  heal: 5,  ai: 'ground', color: '#66d97c' },
-    beetle:   { name: 'Колючий жук',    spr: SPR.beetle,   hp: 24, dmg: 8,  speed: 104, heal: 6,  ai: 'ground', color: '#8b52d6', spiky: true },
+    slime:    { name: 'Слизень',        spr: SPR.slime,    hp: 16, dmg: 7,  speed: 58,  heal: 5,  ai: 'ground', color: '#66d97c',
+                desc: 'Медленный слизень: ползёт к дино и бьёт вплотную.' },
+    hedgehog: { name: 'Ёжик',           spr: SPR.hedgehog, hp: 24, dmg: 8,  speed: 104, heal: 6,  ai: 'ground', color: '#d9c2ff', spiky: true,
+                desc: 'Колючий: сверху не прыгать — только кусать.' },
     mushroom: { name: 'Гриб-кусун',     spr: SPR.mushroom, hp: 20, dmg: 7,  speed: 68,  heal: 5,  ai: 'hop',    color: '#d9434f',
-                shoot: { range: 320, tele: 0.45, cd: 2.8, speed: 190, proj: 'spore' } },
+                shoot: { range: 320, tele: 0.45, cd: 2.8, speed: 190, proj: 'spore' },
+                desc: 'Плюётся спорами — их можно отбить укусом.' },
     scorpion: { name: 'Скорпион',       spr: SPR.scorpion, hp: 20, dmg: 7,  speed: 158, heal: 6,  ai: 'ground', color: '#b8462a', spiky: true,
-                charge: { range: 190, tele: 0.5, dur: 0.36, speed: 300, cd: 2.4 } },
+                charge: { range: 190, tele: 0.5, dur: 0.36, speed: 300, cd: 2.4 },
+                desc: 'Колючий, делает рывок после замаха «!».' },
     skeleton: { name: 'Скелет-воин',    spr: SPR.skeleton, hp: 30, dmg: 10, speed: 84,  heal: 6,  ai: 'ground', color: '#e9e3cf',
-                shoot: { range: 360, tele: 0.4, cd: 2.6, speed: 230, proj: 'bone' } },
-    vulture:  { name: 'Гриф-падальщик', spr: SPR.vulture,  hp: 16, dmg: 9,  speed: 128, heal: 6,  ai: 'fly',    color: '#e8c24a' },
+                shoot: { range: 360, tele: 0.4, cd: 2.6, speed: 230, proj: 'bone' },
+                desc: 'Мечет кости — их можно отбить укусом.' },
+    vulture:  { name: 'Гриф-падальщик', spr: SPR.vulture,  hp: 16, dmg: 9,  speed: 128, heal: 6,  ai: 'fly',    color: '#e8c24a',
+                desc: 'Пикирует с воздуха вниз или по диагонали.' },
     wolf:     { name: 'Ледяной волк',   spr: SPR.wolf,     hp: 26, dmg: 9,  speed: 168, heal: 6,  ai: 'ground', color: '#5f9bd6',
-                charge: { range: 210, tele: 0.4, dur: 0.32, speed: 340, cd: 2.0 } },
+                charge: { range: 210, tele: 0.4, dur: 0.32, speed: 340, cd: 2.0 },
+                desc: 'Быстрый рывок после короткого замаха.' },
     golem:    { name: 'Снежный голем',  spr: SPR.golem,    hp: 34, dmg: 11, speed: 66,  heal: 8,  ai: 'ground', color: '#9fcbe8',
-                shoot: { range: 340, tele: 0.45, cd: 3.0, speed: 200, proj: 'shard' } },
-    wasp:     { name: 'Ледяная оса',    spr: SPR.wasp,     hp: 18, dmg: 10, speed: 148, heal: 6,  ai: 'fly',    color: '#6a8fe0', spiky: true },
+                shoot: { range: 340, tele: 0.45, cd: 3.0, speed: 200, proj: 'shard' },
+                desc: 'Кидает ледяные осколки — отбиваются укусом.' },
+    wasp:     { name: 'Ледяная оса',    spr: SPR.wasp,     hp: 18, dmg: 10, speed: 148, heal: 6,  ai: 'fly',    color: '#6a8fe0', spiky: true,
+                desc: 'Колючая, пикирует с воздуха на дино.' },
     // --- новые биомы ---
     lavaImp:  { name: 'Лавовый бесёнок', spr: SPR.lavaImp, hp: 26, dmg: 10, speed: 120, heal: 6, ai: 'ground', color: '#e0522a',
-                charge: { range: 200, tele: 0.42, dur: 0.34, speed: 330, cd: 2.1 } },
-    magmaBat: { name: 'Огненная летучка', spr: SPR.magmaBat, hp: 18, dmg: 10, speed: 150, heal: 6, ai: 'fly', color: '#ff8a3a' },
+                charge: { range: 200, tele: 0.42, dur: 0.34, speed: 330, cd: 2.1 },
+                desc: 'Рывок после короткого замаха «!».' },
+    magmaBat: { name: 'Огненная летучка', spr: SPR.magmaBat, hp: 18, dmg: 10, speed: 150, heal: 6, ai: 'fly', color: '#ff8a3a',
+                desc: 'Летает и пикирует на дино сверху.' },
     sandWorm: { name: 'Барханный червь', spr: SPR.sandWorm, hp: 30, dmg: 10, speed: 74, heal: 7, ai: 'hop', color: '#d9a04a',
-                shoot: { range: 330, tele: 0.42, cd: 2.5, speed: 210, proj: 'sand' } },
+                shoot: { range: 330, tele: 0.42, cd: 2.5, speed: 210, proj: 'sand' },
+                desc: 'Плюётся песком с расстояния — отбивается укусом.' },
     duneCrab: { name: 'Песчаный краб',  spr: SPR.duneCrab, hp: 26, dmg: 9,  speed: 112, heal: 6, ai: 'ground', color: '#c98a3a', spiky: true,
-                charge: { range: 170, tele: 0.5, dur: 0.34, speed: 290, cd: 2.3 } },
+                charge: { range: 170, tele: 0.5, dur: 0.34, speed: 290, cd: 2.3 },
+                desc: 'Колючий, таранит рывком после замаха.' },
     fspider:  { name: 'Лесной паук',    spr: SPR.fspider,  hp: 24, dmg: 9,  speed: 150, heal: 6, ai: 'ground', color: '#3d7a4a',
-                charge: { range: 200, tele: 0.38, dur: 0.3, speed: 350, cd: 1.9 } },
-    treant:   { name: 'Древень',        spr: SPR.treant,   hp: 40, dmg: 12, speed: 62,  heal: 8, ai: 'ground', color: '#6b4a2a', spiky: true },
+                charge: { range: 200, tele: 0.38, dur: 0.3, speed: 350, cd: 1.9 },
+                desc: 'Быстрый рывок после короткого замаха.' },
+    treant:   { name: 'Древень',        spr: SPR.treant,   hp: 40, dmg: 12, speed: 62,  heal: 8, ai: 'ground', color: '#6b4a2a', spiky: true,
+                desc: 'Колючий великан: медленный, но живучий.' },
     troll:    { name: 'Горный тролль',  spr: SPR.troll,    hp: 36, dmg: 12, speed: 96,  heal: 8, ai: 'ground', color: '#8a8a96',
-                charge: { range: 200, tele: 0.55, dur: 0.38, speed: 300, cd: 2.4 } },
-    eagle:    { name: 'Горный орёл',    spr: SPR.eagle,    hp: 20, dmg: 10, speed: 146, heal: 6, ai: 'fly', color: '#5a5a72', spiky: true },
+                charge: { range: 200, tele: 0.55, dur: 0.38, speed: 300, cd: 2.4 },
+                desc: 'Тяжёлый рывок с долгим замахом.' },
+    eagle:    { name: 'Горный орёл',    spr: SPR.eagle,    hp: 20, dmg: 10, speed: 146, heal: 6, ai: 'fly', color: '#5a5a72', spiky: true,
+                desc: 'Колючий, пикирует с неба на дино.' },
     acidSlug: { name: 'Кислотный слизень', spr: SPR.acidSlug, hp: 28, dmg: 9, speed: 72, heal: 7, ai: 'ground', color: '#9ee03a',
-                shoot: { range: 320, tele: 0.45, cd: 2.4, speed: 200, proj: 'acid' } },
-    toxicFly: { name: 'Токсичная мушка', spr: SPR.toxicFly, hp: 18, dmg: 11, speed: 152, heal: 6, ai: 'fly', color: '#7ae05a', spiky: true },
+                shoot: { range: 320, tele: 0.45, cd: 2.4, speed: 200, proj: 'acid' },
+                desc: 'Плюётся кислотой — отбивается укусом.' },
+    toxicFly: { name: 'Токсичная мушка', spr: SPR.toxicFly, hp: 18, dmg: 11, speed: 152, heal: 6, ai: 'fly', color: '#7ae05a', spiky: true,
+                desc: 'Колючая и быстрая, атакует с воздуха.' },
     moonAlien: { name: 'Лунный пришелец', spr: SPR.moonAlien, hp: 26, dmg: 10, speed: 78, heal: 7, ai: 'hop', color: '#b6a6e8',
-                shoot: { range: 340, tele: 0.4, cd: 2.3, speed: 230, proj: 'shard' } },
-    ghost:    { name: 'Селеновый дух',  spr: SPR.ghost,    hp: 20, dmg: 11, speed: 140, heal: 6, ai: 'fly', color: '#9fd4ff' },
+                shoot: { range: 340, tele: 0.4, cd: 2.3, speed: 230, proj: 'moonBolt' },
+                desc: 'Стреляет лазером — укусом НЕ отбить, уклоняйся.' },
+    ghost:    { name: 'Селеновый дух',  spr: SPR.ghost,    hp: 20, dmg: 11, speed: 140, heal: 6, ai: 'fly', color: '#9fd4ff',
+                desc: 'Летает и пикирует, не колючий.' },
     android:  { name: 'Андроид-страж',  spr: SPR.android,  hp: 34, dmg: 11, speed: 104, heal: 7, ai: 'ground', color: '#9fb4c8',
-                charge: { range: 210, tele: 0.4, dur: 0.32, speed: 340, cd: 2.0 } },
+                charge: { range: 210, tele: 0.4, dur: 0.32, speed: 340, cd: 2.0 },
+                desc: 'Крепкий страж: рывок после замаха.' },
     drone:    { name: 'Корабельный дрон', spr: SPR.drone,  hp: 22, dmg: 10, speed: 140, heal: 6, ai: 'fly', color: '#6a7a90',
-                shoot: { range: 320, tele: 0.4, cd: 2.2, speed: 240, proj: 'laser' } }
+                shoot: { range: 320, tele: 0.4, cd: 2.2, speed: 240, proj: 'bolt' },
+                desc: 'Летает и бьёт лазером — укусом НЕ отбить.' }
   };
 
   // У боссов HP x2 и урон x0.5 (бой дольше), а в фазах 2 и 3 — супер-атаки:
-  // super: [фаза 2, фаза 3] = { name, kind: 'meteor'|'wave'|'bolts', tip, color, mult? }.
+  // super: [фаза 2, фаза 3] = { name, kind, tip, color, mult?, count?, ... }.
+  // kind: 'meteor' — ливень по арене кроме прохода; 'wave' — волны по земле (перепрыгивать);
+  //   'bolts' — точечные удары под дино (look:'dive' — пикирование орла);
+  //   'blobs' — сгустки по дуге (invuln: босс неуязвим, каждый 3-й — в сторону уклонения);
+  //   'wall' — стена с проёмом (верхний — прыжок, нижний — стой; или дэш сквозь; look:'laser' — решётка);
+  //   'beam' — струя по земле от босса (перепрыгнуть/зайти за спину);
+  //   'fountains' — столбы по всей арене (стоять в промежутке);
+  //   'zones' — зоны под дино (выйти из круга; linger — лужа остаётся);
+  //   'volley' — низкие/высокие серпы (низкий — прыжок, высокий — стой); 'ram' — таран из края в край.
   // tip — короткая подсказка, как уклоняться (показывается в паузе → БОССЫ).
   const BOSSES = {
-    toad:  { name: 'ЖАБА-ВЛАДЫКА',   spr: SPR.toad,  hp: 180, dmg: 4.5, speed: 108, dashSpeed: 400, ranged: false, proj: null,    projSpeed: 0,   shots: 1, color: '#f2d24b',
+    toad:  { name: 'ЖАБА-ВЛАДЫКА',   spr: SPR.toad,  hp: 240, dmg: 4.5, speed: 108, dashSpeed: 400, ranged: false, proj: null,    projSpeed: 0,   shots: 1, color: '#f2d24b',
              super: [
-               { name: 'ЯДОВИТЫЕ КАПЛИ', kind: 'bolts', mult: 2, color: '#9ef06a', tip: 'капли бьют по очереди туда, где ты стоишь — не стой на месте' },
+               { name: 'ЯДОВИТЫЕ СГУСТКИ', kind: 'blobs', mult: 4, invuln: true, color: '#8fe85a', core: '#e6ffc0',
+                 tip: 'босс неуязвим, сгустки летят по дуге туда, где дино — уходи в сторону или перепрыгивай' },
                { name: 'ПРЫЖОК-ЗЕМЛЕТРЯСЕНИЕ', kind: 'wave', mult: 2, color: '#c8f5d0', tip: 'волны идут по земле в обе стороны — перепрыгивай' } ] },
-    titan: { name: 'КОСТЯНОЙ ТИТАН', spr: SPR.titan, hp: 240, dmg: 6,   speed: 118, dashSpeed: 430, ranged: true,  proj: 'bone',  projSpeed: 230, shots: 1, color: '#e9e3cf', spiky: true,
+    titan: { name: 'КОСТЯНОЙ ТИТАН', spr: SPR.titan, hp: 320, dmg: 6,   speed: 118, dashSpeed: 430, ranged: true,  proj: 'bone',  projSpeed: 230, shots: 1, color: '#e9e3cf',
              super: [
-               { name: 'КОСТЯНЫЕ КОПЬЯ', kind: 'bolts', mult: 2, color: '#e9e3cf', tip: 'копья падают по очереди под дино — двигайся' },
+               { name: 'КОСТЯНАЯ СТЕНА', kind: 'wall', mult: 4, color: '#e9e3cf',
+                 tip: 'стена костей летит с проёмом: верхний — прыжок, нижний — стой на земле (или дэш сквозь)' },
                { name: 'КРУГОВОЙ ВЗМАХ', kind: 'wave', mult: 2, color: '#e9e3cf', tip: 'костяные волны идут по земле в обе стороны — перепрыгивай' } ] },
-    wyrm:  { name: 'ЛЕДЯНОЙ ДРАКОН', spr: SPR.wyrm,  hp: 320, dmg: 7.5, speed: 128, dashSpeed: 460, ranged: true,  proj: 'shard', projSpeed: 260, shots: 2, color: '#8ad4f2', spiky: true,
+    wyrm:  { name: 'ЛЕДЯНОЙ ДРАКОН', spr: SPR.wyrm,  hp: 425, dmg: 7.5, speed: 128, dashSpeed: 460, ranged: true,  proj: 'shard', projSpeed: 260, shots: 2, color: '#8ad4f2',
              super: [
-               { name: 'ГРАД СОСУЛЕК', kind: 'meteor', color: '#bfe8ff', tip: 'сосульки падают по всей арене, кроме прохода без меток — беги в него' },
+               { name: 'ЛЕДЯНОЕ ДЫХАНИЕ', kind: 'beam', mult: 4, color: '#bfe8ff',
+                 tip: 'струя стужи бьёт по земле в сторону дино — перепрыгни её или зайди за спину' },
                { name: 'ЛЕДЯНЫЕ ШИПЫ', kind: 'bolts', mult: 2, color: '#8ad4f2', tip: 'шипы бьют из-под земли по очереди под дино — двигайся' } ] },
     // --- боссы новых биомов ---
-    ifrit:    { name: 'ИФРИТ-ВУЛКАН',      spr: SPR.ifrit,    hp: 260, dmg: 6.5, speed: 122, dashSpeed: 440, ranged: true,  proj: 'ember', projSpeed: 250, shots: 2, color: '#ff7a2a',
+    ifrit:    { name: 'ИФРИТ-ВУЛКАН',      spr: SPR.ifrit,    hp: 345, dmg: 6.5, speed: 122, dashSpeed: 440, ranged: true,  proj: 'ember', projSpeed: 250, shots: 2, color: '#ff7a2a',
              super: [
-               { name: 'МЕТЕОРИТНЫЙ ДОЖДЬ', kind: 'meteor', color: '#ff7a2a', tip: 'метеоры бьют по всей арене, кроме одного прохода — беги в него' },
+               { name: 'ЛАВОВЫЕ ФОНТАНЫ', kind: 'fountains', mult: 4, color: '#ff9a3a',
+                 tip: 'лавовые столбы бьют по всей арене — встань в промежуток между ними' },
                { name: 'ОГНЕННАЯ ВОЛНА', kind: 'wave', mult: 2, color: '#ffd24a', tip: 'волна лавы идёт по земле в обе стороны — перепрыгивай' } ] },
-    colossus: { name: 'ХАН БАРХАНОВ',      spr: SPR.colossus, hp: 280, dmg: 6.5, speed: 112, dashSpeed: 420, ranged: false, proj: null,    projSpeed: 0,   shots: 1, color: '#d9a04a', spiky: true,
+    colossus: { name: 'ХАН БАРХАНОВ',      spr: SPR.colossus, hp: 375, dmg: 6.5, speed: 112, dashSpeed: 420, ranged: false, proj: null,    projSpeed: 0,   shots: 1, color: '#d9a04a',
              super: [
-               { name: 'ПЕСЧАНЫЕ ВИХРИ', kind: 'bolts', mult: 2, color: '#ffe0a0', tip: 'вихри бьют по очереди под дино — двигайся' },
+               { name: 'ТАРАННЫЙ БЕГ', kind: 'ram', mult: 4, color: '#e6b062',
+                 tip: 'босс носится из края в край — перепрыгивай его или проходи дэшем' },
                { name: 'ПЕСЧАНАЯ БУРЯ', kind: 'meteor', color: '#e6b062', tip: 'камни падают по всей арене, кроме прохода — стой в проходе' } ] },
-    elder:    { name: 'ДРЕВЕНЬ-СТАРЕЙШИНА', spr: SPR.elder,   hp: 300, dmg: 7,   speed: 110, dashSpeed: 410, ranged: true,  proj: 'spore', projSpeed: 220, shots: 3, color: '#6b4a2a', spiky: true,
+    elder:    { name: 'ДРЕВЕНЬ-СТАРЕЙШИНА', spr: SPR.elder,   hp: 400, dmg: 7,   speed: 110, dashSpeed: 410, ranged: true,  proj: 'spore', projSpeed: 220, shots: 3, color: '#6b4a2a',
              super: [
-               { name: 'КОРНИ-ПЛЕТИ', kind: 'wave', mult: 2, color: '#a8e08a', tip: 'корни бьют из земли в обе стороны — перепрыгивай' },
+               { name: 'ЦЕПКИЕ КОРНИ', kind: 'zones', mult: 4, count: 4, delay: 0.85, interval: 0.62, radius: 54, color: '#a8e08a',
+                 tip: 'корни рвутся из-под земли под дино — успей выйти из круга-метки' },
                { name: 'ГРАД ШИШЕК', kind: 'meteor', color: '#8a5a2a', tip: 'шишки падают по всей арене, кроме прохода — стой в проходе' } ] },
-    rockboss: { name: 'КАМЕННЫЙ КОЛОСС',   spr: SPR.rockboss, hp: 310, dmg: 7.5, speed: 116, dashSpeed: 430, ranged: false, proj: null,    projSpeed: 0,   shots: 1, color: '#8a8a96', spiky: true,
+    // Летающий босс: стреляет перьями и пикирует на дино. Увернулся — орёл врезается в землю
+    // и на 2.4 с становится уязвим (b.vuln): только тогда его можно топтать (см. stompCheck).
+    skyrage:  { name: 'ЯРОСТЬ ВЕРШИН', spr: SPR.skyrage, hp: 410, dmg: 7.5, speed: 150, dashSpeed: 0, ranged: true, proj: 'feather', projSpeed: 250, shots: 3, color: '#e8b23a', fly: true, diveSpeed: 620,
              super: [
-               { name: 'КАМНЕПАД', kind: 'meteor', color: '#c9ccd6', tip: 'валуны падают по всей арене, кроме прохода — стой в проходе' },
-               { name: 'СЕЙСМИЧЕСКИЙ УДАР', kind: 'wave', mult: 2, color: '#ffd85a', tip: 'ударные волны идут по земле в обе стороны — перепрыгивай' } ] },
-    hydra:    { name: 'ТОКСИЧНАЯ ГИДРА',   spr: SPR.hydra,    hp: 290, dmg: 7,   speed: 120, dashSpeed: 430, ranged: true,  proj: 'acid',  projSpeed: 240, shots: 2, color: '#8ad43a',
+               { name: 'ПИКИРОВАНИЕ', kind: 'bolts', mult: 4, count: 5, radius: 34, look: 'dive', color: '#e8b23a',
+                 tip: 'орёл пикирует в метку под дино — сойди с метки до удара' },
+               { name: 'ГНЕВ ВЕРШИН', kind: 'bolts', mult: 2, color: '#ffe07a', tip: 'перья-молнии бьют по очереди под дино — двигайся' } ] },
+    hydra:    { name: 'ТОКСИЧНАЯ ГИДРА',   spr: SPR.hydra,    hp: 385, dmg: 7,   speed: 120, dashSpeed: 430, ranged: true,  proj: 'acid',  projSpeed: 240, shots: 2, color: '#8ad43a',
              super: [
-               { name: 'КИСЛОТНЫЙ ЗАЛП', kind: 'bolts', mult: 2, color: '#d9ff7a', tip: 'плевки кислоты бьют по очереди под дино — двигайся' },
+               { name: 'КИСЛОТНЫЕ ЛУЖИ', kind: 'zones', mult: 4, count: 3, delay: 0.7, interval: 0.95, radius: 46, linger: 2.4, color: '#9ee03a',
+                 tip: 'под дино плюются кислотой, лужи остаются — не наступай в них' },
                { name: 'КИСЛОТНЫЙ ДОЖДЬ', kind: 'meteor', color: '#9ee03a', tip: 'капли падают по всей арене, кроме прохода — стой в проходе' } ] },
-    reaper:   { name: 'ЛУННЫЙ ЖНЕЦ',       spr: SPR.reaper,   hp: 300, dmg: 7.5, speed: 124, dashSpeed: 450, ranged: true,  proj: 'shard', projSpeed: 260, shots: 2, color: '#b6a6e8',
+    reaper:   { name: 'ЛУННЫЙ ЖНЕЦ',       spr: SPR.reaper,   hp: 400, dmg: 7.5, speed: 124, dashSpeed: 450, ranged: true,  proj: 'shard', projSpeed: 260, shots: 2, color: '#b6a6e8',
              super: [
-               { name: 'СЕРПЫ ТЬМЫ', kind: 'bolts', mult: 2, color: '#b6a6e8', tip: 'серпы бьют по очереди под дино — двигайся' },
+               { name: 'СЕРПЫ ТЬМЫ', kind: 'volley', mult: 4, color: '#b6a6e8',
+                 tip: 'низкие серпы перепрыгивай, под высокими просто стой на земле' },
                { name: 'ЗВЁЗДНЫЙ ДОЖДЬ', kind: 'meteor', color: '#e8f0ff', tip: 'звёзды падают по всей арене, кроме прохода — стой в проходе' } ] },
-    shipai:   { name: 'КОРАБЕЛЬНЫЙ ИИ',    spr: SPR.shipai,   hp: 320, dmg: 8,   speed: 126, dashSpeed: 460, ranged: true,  proj: 'laser', projSpeed: 300, shots: 3, color: '#6a7a90', spiky: true,
+    shipai:   { name: 'КОРАБЕЛЬНЫЙ ИИ',    spr: SPR.shipai,   hp: 425, dmg: 8,   speed: 126, dashSpeed: 460, ranged: true,  proj: 'laser', projSpeed: 300, shots: 3, color: '#6a7a90',
              super: [
-               { name: 'ОРБИТАЛЬНЫЕ ЗАЛПЫ', kind: 'bolts', mult: 2, color: '#7dfbff', tip: 'лучи бьют по очереди под дино — двигайся' },
+               { name: 'ЛАЗЕРНАЯ РЕШЁТКА', kind: 'wall', mult: 4, look: 'laser', color: '#7dfbff',
+                 tip: 'лучевая стена летит с проёмом: верхний — прыжок, нижний — стой (или дэш сквозь)' },
                { name: 'ОРБИТАЛЬНЫЙ ОБСТРЕЛ', kind: 'meteor', color: '#7dfbff', tip: 'лучи бьют по всей арене, кроме прохода — стой в проходе' } ] }
   };
+
+  /* ===================== БАЛАНС (пауза → БАЛАНС) ===================== */
+  // Значения читаются из таблиц ENEMY_TYPES/BOSSES и ATK; в `bal` хранятся ТОЛЬКО изменённые
+  // относительно базы (BAL_BASE/ATK_BASE) параметры — их и копируем в буфер для ассистента.
+  const BAL_BASE = {};
+  (function () {
+    for (const id in ENEMY_TYPES) {
+      BAL_BASE['enemy:' + id + ':dmg'] = ENEMY_TYPES[id].dmg;
+      BAL_BASE['enemy:' + id + ':hp'] = ENEMY_TYPES[id].hp;
+    }
+    for (const id in BOSSES) {
+      BAL_BASE['boss:' + id + ':dmg'] = BOSSES[id].dmg;
+      BAL_BASE['boss:' + id + ':hp'] = BOSSES[id].hp;
+    }
+  })();
+  const bal = {};
+  function balBase(key) { return key.indexOf('atk:') === 0 ? ATK_BASE[key.slice(4)] : BAL_BASE[key]; }
+  function balGet(key) {
+    if (key.indexOf('atk:') === 0) return ATK[key.slice(4)];
+    const p = key.split(':');
+    return (p[0] === 'boss' ? BOSSES : ENEMY_TYPES)[p[1]][p[2]];
+  }
+  function balSet(key, v) {
+    v = Math.max(0.1, Math.round(v * 100) / 100);
+    if (key.indexOf('atk:') === 0) ATK[key.slice(4)] = v;
+    else { const p = key.split(':'); (p[0] === 'boss' ? BOSSES : ENEMY_TYPES)[p[1]][p[2]] = v; }
+    if (v === balBase(key)) delete bal[key]; else bal[key] = v;
+  }
+  function balReset() {
+    for (const key in BAL_BASE) balSet(key, BAL_BASE[key]);
+    for (const k in ATK_BASE) balSet('atk:' + k, ATK_BASE[k]);
+    for (const k in bal) delete bal[k];
+  }
+  // Плоский список строк меню: коэффициенты атак, затем монстры, затем боссы
+  const BAL_ROWS = [];
+  (function () {
+    const atk = [['charge', 'РЫВОК МОНСТРА'], ['shoot', 'ВЫСТРЕЛ МОНСТРА'], ['bossDash', 'РЫВОК БОССА'], ['bossShot', 'ВЫСТРЕЛ БОССА'],
+                 ['dive', 'ПИКЕ ОРЛА'], ['wave', 'ВОЛНА'], ['bolts', 'МОЛНИИ'], ['meteor', 'МЕТЕОР']];
+    for (let i = 0; i < atk.length; i++) BAL_ROWS.push({ key: 'atk:' + atk[i][0], label: atk[i][1], step: 0.1, min: 0.1 });
+    for (const id in ENEMY_TYPES) {
+      BAL_ROWS.push({ key: 'enemy:' + id + ':dmg', label: ENEMY_TYPES[id].name + ' · УРОН', step: 0.5, min: 1 });
+      BAL_ROWS.push({ key: 'enemy:' + id + ':hp', label: ENEMY_TYPES[id].name + ' · HP', step: 5, min: 1 });
+    }
+    for (const id in BOSSES) {
+      BAL_ROWS.push({ key: 'boss:' + id + ':dmg', label: BOSSES[id].name + ' · УРОН', step: 0.5, min: 1 });
+      BAL_ROWS.push({ key: 'boss:' + id + ':hp', label: BOSSES[id].name + ' · HP', step: 25, min: 1 });
+    }
+  })();
+  function balChanged() {
+    const out = [];
+    for (const key in bal) out.push({ key: key, val: bal[key], base: balBase(key) });
+    return out;
+  }
+  // Текст для буфера: только изменённые параметры в виде key = значение (база)
+  function balClipText() {
+    const list = balChanged(), df = DIFFS[game.diff];
+    let s = 'БАЛАНС • DINO: ТРИ МИРА v' + VERSION + ' • изменённых параметров: ' + list.length;
+    for (let i = 0; i < list.length; i++) s += '\n' + list[i].key + ' = ' + list[i].val + '   (база ' + list[i].base + ')';
+    s += '\n# сложность: ' + df.name + ' (hp x' + df.hp + ', урон x' + df.dmg + ', спавн x' + df.spawn + ')';
+    return s;
+  }
+  function copyText(str) {
+    const fb = function () {                    // фолбэк для file:// и старых браузеров
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = str; ta.style.position = 'fixed'; ta.style.left = '-2000px';
+        document.body.appendChild(ta); ta.select();
+        if (document.execCommand) document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (e) { /* не критично */ }
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        const pr = navigator.clipboard.writeText(str);
+        if (pr && pr.catch) pr.catch(fb);
+        return true;
+      }
+    } catch (e) { /* не критично */ }
+    fb();
+    return true;
+  }
 
   /* ===================== ПЕРКИ ===================== */
   const PERKS = [
@@ -1608,7 +1816,7 @@
   ];
 
   // Настройки (пауза -> ползунки): ориентация экрана и цифры урона
-  const settings = { screen: 0, dmgNumbers: 0 };   // screen: 0 свободно, 1 горизонтально, 2 вертикально
+  const settings = { screen: 0, dmgNumbers: 0, touchMode: 0 };   // screen: 0 свободно, 1 горизонтально, 2 вертикально; touchMode: 0 авто, 1 вкл, 2 выкл
   let rot90 = false;
 
   /* ===================== ЗВУК ===================== */
@@ -1727,6 +1935,8 @@
     dmgMult: 1, regen: 0,
     dashT: 0, dashVx: 0, dashCharges: DASH_CHARGES, dashRe: 0,   // дэш: 3 заряда, общий КД
     stompGrace: 0,                       // короткая неуязвимость после топтания (чтобы касание не било)
+    plat: null, dropT: 0, dropFrom: null,   // кувшинка/льдина под ногами и «спрыгнуть» (вниз+прыжок)
+    sinkT: 0, sinkH: null,               // погружение в зыбучий песок
     animT: 0, jumpBuf: 0, perkCounts: {}
   };
 
@@ -1755,9 +1965,27 @@
     spawnT: 1.2, banner: null,
     perkChoices: [], perkSel: 0,
     damageTaken: 0, runTime: 0, diff: 1,
-    hazards: [], hazardKeys: {}, floaters: [], deathByPit: false,
+    hazards: [], hazardKeys: {},           // опасный ландшафт и ярусы рельефа (генерируются по ячейкам)
+    tiers: {}, flat: null,                 // кэш ярусов высоты и ровная арена босса {k0,k1,tier}
+    camYo: 0, floorY: GROUND_Y,            // камера по высоте (плавно) и пол арены босса
+    floaters: [], deathByPit: false, deathBySand: false,
     superAtk: null                       // активная супер-атака босса (см. startSuper)
   };
+
+  // ---- Скорость монстров и путь до босса зависят от ДПС игрока ----
+  // База — старт забега: укус 10 за 0.45 с. Взял +30% урона/скорости укуса — ДПС x1.3:
+  // монстры спавнятся на 30% чаще, одновременно их больше, а до босса надо убить на 30% больше.
+  const PLAYER_BASE_DPS = 10 / 0.45;
+  function dpsScale() {
+    return Math.max(1, (player.biteDmg / player.biteCdMax) / PLAYER_BASE_DPS);
+  }
+  function killsNeeded() {
+    return Math.max(KILLS_PER_LEVEL, Math.round(KILLS_PER_LEVEL * dpsScale()));
+  }
+  // Босс в таране (супер-атака 'ram'): урон считает супер-атака, а не обычное касание
+  function bossRamming(e) {
+    return !!(e.boss && e.state === 'super' && game.superAtk && game.superAtk.kind === 'ram');
+  }
 
   const keys = Object.create(null);
   let perkRects = [];
@@ -1786,32 +2014,62 @@
     player.dmgMult = 1; player.regen = 0;
     player.dashT = 0; player.dashVx = 0; player.dashCharges = DASH_CHARGES; player.dashRe = 0;
     player.animT = 0; player.jumpBuf = 0; player.perkCounts = {};
+    player.plat = null; player.dropT = 0; player.dropFrom = null; player.sinkT = 0; player.sinkH = null;
   }
 
-  // ---- Опасный ландшафт (лужи/пропасти): детерминированная генерация вокруг камеры ----
+  // ---- Опасный ландшафт и ярусы рельефа: детерминированная генерация вокруг камеры ----
   function hash2(a, b) {
     const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
     return s - Math.floor(s);
+  }
+  // Описание опасности текущего уровня (ширины и кувшинки зависят от её вида)
+  function hazDef() { return LEVELS[clamp(game.level, 0, LEVELS.length - 1)].hazard; }
+  // Геометрия опасности в ячейке k (чисто, без регистрации): яма, озеро или зыбучий песок
+  function hazardGeom(k, seed, hz) {
+    if (hash2(k, seed + 13) < 0.34) return null;           // часть ячеек — ровная земля без опасностей
+    // яма/озеро — только на ровной площадке: соседние ячейки не выше (после прыжка есть куда приземлиться)
+    const tk = cellTier(k, seed);
+    if (cellTier(k - 1, seed) > tk || cellTier(k + 1, seed) > tk) return null;
+    const kind = hz.kind || 'liquid';
+    let w;
+    if (kind === 'sand') w = 80 + Math.floor(hash2(k, seed + 7) * 32);            // песчаная лунка 80..112
+    else if (kind === 'chasm') w = 92 + Math.floor(hash2(k, seed + 7) * 28);     // большая пропасть 92..120
+    else w = hash2(k, seed + 11) < 0.32 ? 280 + Math.floor(hash2(k, seed + 7) * 60)   // озеро с кувшинками 280..340
+                                        : 68 + Math.floor(hash2(k, seed + 7) * 34);   // лужа 68..102
+    // в пределах своей ячейки с запасом до соседней (между опасностями всегда ≥ 220 px)
+    const room = Math.max(1, HAZ_CELL - w - 220);
+    const x = k * HAZ_CELL + 110 + Math.floor(hash2(k, seed) * room);
+    if (Math.abs(x + w / 2 - 160) < 320) return null;      // безопасный старт уровня
+    return { x: x, w: w, kind: kind };
   }
   function addHazard(k, seed) {
     const key = String(k);
     if (game.hazardKeys[key]) return;
     game.hazardKeys[key] = 1;
-    const x = k * 620 + 130 + Math.floor(hash2(k, seed) * 280);
-    const w = 60 + Math.floor(hash2(k, seed + 7) * 36);
-    if (Math.abs(x + w / 2 - 160) < 320) return;           // безопасный старт уровня
-    game.hazards.push({ x: x, w: w, k: k });
+    const hz = hazDef();
+    const g = hazardGeom(k, seed, hz);
+    if (!g) return;
+    const h = { x: g.x, w: g.w, k: k, kind: g.kind, y: floorAt(g.x + g.w / 2) };   // y — поверхность земли этой ячейки
+    if (g.kind === 'liquid' && hz.pad && g.w >= 280) {
+      // озеро: две кувшинки/льдины/камня с шагом 144 px — ровно длина полного прыжка (190 px/с),
+      // поэтому с любой точки кувшинки попадаешь на следующую: берег → кувшинка → кувшинка → берег
+      h.pad = hz.pad;
+      h.pads = [];
+      const pw = 72, py = h.y - 2;
+      for (let n = 0; n < 2; n++) h.pads.push({ x: g.x + 112 + n * 144 - pw / 2, w: pw, y: py });
+    }
+    game.hazards.push(h);
   }
   function buildHazards(camX, seed) {
     game.hazards = [];
     game.hazardKeys = {};
-    const k0 = Math.floor((camX - 900) / 620), k1 = Math.floor((camX + 900) / 620);
+    const k0 = Math.floor((camX - 900) / HAZ_CELL), k1 = Math.floor((camX + 900) / HAZ_CELL);
     for (let k = k0; k <= k1; k++) addHazard(k, seed);
     game.hazards.sort(function (a, b) { return a.x - b.x; });
   }
   function updateHazards() {
     const seed = game.level * 31 + 5;
-    const k0 = Math.floor((game.camX - 900) / 620), k1 = Math.floor((game.camX + 900) / 620);
+    const k0 = Math.floor((game.camX - 900) / HAZ_CELL), k1 = Math.floor((game.camX + 900) / HAZ_CELL);
     let changed = false;
     for (let k = k0; k <= k1; k++) {
       if (!game.hazardKeys[String(k)]) { addHazard(k, seed); changed = true; }
@@ -1833,6 +2091,73 @@
     return null;
   }
 
+  // ---- Ярусы высоты (как в Марио): земля идёт сплошными уступами на разной высоте.
+  // Внутри ячейки HAZ_CELL поверхность ровная, на границе ячеек — обрыв или уступ.
+  // Ярус 0 — нижний (GROUND_Y), TIER_MAX (7) — верхний: вверх только прыжком, вниз — шагом
+  // с обрыва (тупики и обрывы сами разворачивают назад). Первые ячейки уровня и арена босса — ровные.
+  function tierSeed() { return game.level * 31 + 5; }
+  function nextTier(i, prev, seed) {
+    const h1 = hash2(i, seed + 61), h2 = hash2(i, seed + 67);
+    if (h1 < 0.26) return prev;                        // ровная площадка продолжается
+    let d;
+    if (h2 < 0.42) d = -1; else if (h2 < 0.72) d = 1;
+    else if (h2 < 0.86) d = 2; else d = -2;
+    let t = prev + d;
+    if (t > TIER_MAX) t = prev - 1;                    // выше некуда — обрыв вниз
+    if (t < 0) t = prev + 1;                           // ниже дна некуда — уступ вверх
+    return clamp(t, 0, TIER_MAX);
+  }
+  // Ярус ячейки k: детерминированно от сида уровня, считается лениво и кэшируется
+  function cellTier(k, seed) {
+    if (k < TIER_SAFE) return 0;
+    const key = String(k);
+    if (game.tiers[key] != null) return game.tiers[key];
+    let start = k - 1, t = 0;
+    while (start >= TIER_SAFE && game.tiers[String(start)] == null) start--;
+    if (start >= TIER_SAFE) t = game.tiers[String(start)];
+    for (let i = start + 1; i <= k; i++) {
+      t = nextTier(i, t, seed);
+      game.tiers[String(i)] = t;
+    }
+    return t;
+  }
+  // Ярус в точке мира x (арена босса ровная — см. game.flat)
+  function tierAt(x) {
+    const k = Math.floor(x / HAZ_CELL);
+    if (game.flat && k >= game.flat.k0 && k <= game.flat.k1) return game.flat.tier;
+    return cellTier(k, tierSeed());
+  }
+  // Верхняя поверхность земли в точке x (мировые координаты)
+  function floorAt(x) { return GROUND_Y - tierAt(x) * TIER_STEP; }
+  // Уступ вверх по ходу движения (стена): наземный монстр в него не заходит,
+  // а с обрыва вниз — сваливается (см. fallEnemy)
+  function tierBlocked(cx, half, dir) {
+    if (!dir) return false;
+    const edge = dir > 0 ? cx + half : cx - half;
+    return floorAt(edge) < floorAt(cx) - 2;
+  }
+  // Стена-уступ: поверхность впереди выше ног (в крутой обрыв не войти, нужен прыжок)
+  function wallBlocked(px0, feetY) {
+    const l = px0 + PLAYER_HB.ox, r = px0 + PLAYER_HB.ox + PLAYER_HB.w;
+    return Math.min(floorAt(l), floorAt(r)) < feetY - 5;
+  }
+  // Кувшинка/льдина/камень под точкой cx, верх которой пересекли ногами сверху вниз за этот кадр.
+  // dropFrom — «вниз+прыжок»: площадки не ниже покинутой не цепляют.
+  function landPlat(cx, f0, f1, dropFrom) {
+    let best = null;
+    for (let i = 0; i < game.hazards.length; i++) {
+      const h = game.hazards[i];
+      if (!h.pads) continue;
+      for (let j = 0; j < h.pads.length; j++) {
+        const pd = h.pads[j];
+        if (cx < pd.x - 8 || cx > pd.x + pd.w + 8) continue;
+        if (!(f0 <= pd.y + 2 && f1 >= pd.y)) continue;
+        if (dropFrom != null && pd.y >= dropFrom - 2) continue;
+        if (!best || pd.y < best.y) best = pd;
+      }
+    }
+    return best;
+  }
   function startLevel(i) {
     ensureLevel(i);
     game.level = i;
@@ -1845,7 +2170,7 @@
     game.spawnT = 1.3;
     game.shake = 0;
     game.floaters = [];
-    game.deathByPit = false;
+    game.deathByPit = false; game.deathBySand = false;
     game.superAtk = null;
     // новый уровень — чистый старт на безопасной площадке
     player.x = 160; player.y = GROUND_Y - DINO_H;
@@ -1853,7 +2178,9 @@
     player.facing = 1; player.onGround = true;
     player.dashT = 0; player.dashVx = 0; player.dashCharges = DASH_CHARGES; player.dashRe = 0;
     player.jumpBuf = 0; player.combo = 0; player.comboT = 0; player.biteT = 0; player.stompGrace = 0;
+    player.plat = null; player.dropT = 0; player.dropFrom = null; player.sinkT = 0; player.sinkH = null;
     game.camX = player.x + DINO_W / 2 - W / 2;
+    game.camYo = 0; game.flat = null; game.tiers = {}; game.floorY = GROUND_Y;
     buildHazards(game.camX, i * 31 + 5);
     game.banner = { text: 'УРОВЕНЬ ' + (i + 1), sub: LEVELS[i].name.toUpperCase(), t: 0, dur: 2.4 };
   }
@@ -1873,21 +2200,23 @@
     const def = ENEMY_TYPES[typeId];
     const lv = LEVELS[game.level];
     const dm = diffMuls();
+    const ds = dpsScale();                       // рост ДПС: монстров больше, лечение за убийство меньше
     const spr = def.spr;
     const flying = def.ai === 'fly';
     const e = {
       type: typeId, def: def, spr: spr, color: def.color,
       x: game.camX + W + 40 + rnd(0, 60),
-      y: flying ? GROUND_Y - spr.h - 80 : GROUND_Y - spr.h,
+      y: GROUND_Y - spr.h,
       hp: Math.max(1, Math.round(def.hp * lv.hpMul * dm.hp)),
       dmg: Math.max(2, Math.round(def.dmg * lv.dmgMul * dm.dmg)),
       speed: def.speed * rnd(0.92, 1.1),
-      heal: def.heal,
+      heal: Math.max(1, Math.round(def.heal / ds)),
       ai: def.ai, flying: flying, spiky: !!def.spiky,
       dir: -1, t: rnd(0, 6), hopT: rnd(0, 3),
       flash: 0, biteId: -1, dead: false,
       knockVx: 0, stun: 0,                 // отбрасывание и оглушение
       tele: 0, dashT: 0, dashDir: -1,      // телеграфируемый рывок
+      lunge: false,                        // выпад ближнего боя (урон базовый, не x2 как у charge)
       atkCd: rnd(0.7, 1.8), nextShot: false,
       mode: 'hover', diveCd: rnd(0.5, 1.6), life: 0,
       dvx: 0, dvy: 0, atkKind: 'vert',     // пике: вектор и тип (вертикальное/угловое)
@@ -1896,8 +2225,9 @@
     e.maxHp = e.hp;
     avoidHazard(e);                              // не спавним монстра в луже/пропасти
     const ec = e.x + spr.w / 2;
-    const fr = freeRange(ec, spr.w / 2 + 8);     // свой участок патруля (с учётом луж/обрывов)
+    const fr = freeRange(ec, spr.w / 2 + 8);     // свой участок патруля (с учётом луж и обрывов ярусов)
     e.patrolL = fr.l; e.patrolR = fr.r;
+    e.y = floorAt(ec) - spr.h - (flying ? 80 : 0);   // высота яруса в точке выхода
     e.patrolDir = Math.random() < 0.5 ? -1 : 1;
     e.dir = e.patrolDir;
     game.enemies.push(e);
@@ -1913,13 +2243,14 @@
     const dmg = Math.max(2, Math.round(def.dmg * lv.dmgMul * dm.dmg));
     const b = {
       boss: true, def: def, spr: spr, color: def.color,
-      x: game.camX + W + 20, y: GROUND_Y - spr.h,
+      x: game.camX + W + 20, y: floorAt(game.camX + W + 20 + spr.w / 2) - spr.h,
       hp: hp, maxHp: hp, dmg: dmg,
       speed: def.speed, dashSpeed: def.dashSpeed,
       state: 'walk', timer: 1.2, t: 0, dir: -1, dashDir: -1,
       next: 'dash', alt: false, flash: 0, heal: 0,
       dead: false, dying: false, dyingT: 0, biteId: -1,
-      shotsLeft: 0, shotT: 0, phase: 1, spiky: !!def.spiky,
+      shotsLeft: 0, shotT: 0, phase: 1,
+      fly: !!def.fly, vuln: 0, dvx: 0, dvy: 0,   // летающий босс, таймер уязвимости (можно топтать), вектор пике
       superNext: 0, superDone: {}          // супер-атаки: очередь на фазу и отметка «отыграна»
     };
     game.enemies.push(b);
@@ -1939,12 +2270,23 @@
       p.dashRe -= dt;
       if (p.dashRe <= 0) { p.dashCharges++; p.dashRe = DASH_RECHARGE; }
     }
+    // Зыбучий песок: дино уже тонет — не управляется, погружается и гибнет
+    if (p.sinkT > 0) {
+      p.sinkT += dt;
+      p.vx *= Math.pow(0.01, dt); p.knockVx = 0;
+      p.y += SINK_SPEED * dt;
+      const sy = (p.sinkH ? p.sinkH.y : floorAt(p.x + DINO_W / 2)) + SINK_SURF;
+      if (Math.random() < 0.35) spawnParticles(p.x + 20 + Math.random() * 24, sy, 1, (p.sinkH && p.sinkH.surf) || '#e6b877');
+      if (p.sinkT >= SINK_TIME) pitDeath(true);
+      return;
+    }
 
     let ax = 0;
     if (keys['ArrowLeft']) ax -= 1;
     if (keys['ArrowRight']) ax += 1;
     if (ax !== 0 && p.dashT <= 0) p.facing = ax;
 
+    const xPrev = p.x;
     if (p.dashT > 0) {                     // рывок/отскок: движение по вектору дэша
       p.dashT -= dt;
       p.x += p.dashVx * dt;
@@ -1955,30 +2297,83 @@
       p.x += (p.vx + p.knockVx) * dt;
     }
     p.knockVx *= Math.pow(0.0025, dt);
+    // Крутой уступ — стена: в обрыв не войти, только запрыгнуть сверху (ноги выше кромки)
+    if (wallBlocked(p.x, p.y + DINO_H)) { p.x = xPrev; p.vx = 0; if (p.dashT > 0) p.dashT = 0; }
 
+    const cx = p.x + DINO_W / 2;
+    const overPit = !!hazardAt(cx);
+    const fy = floorAt(cx);                // поверхность яруса под дино
     if (p.jumpBuf > 0) {
       p.jumpBuf -= dt;
       if (p.onGround) {
-        p.vy = JUMP_V; p.onGround = false; p.jumpBuf = 0;
-        sfx.jump();
-      }
-    }
-    const overPit = !!hazardAt(p.x + DINO_W / 2);
-    if (!p.onGround) {
-      p.vy += GRAVITY * dt;
-      p.y += p.vy * dt;
-      if (p.vy > 0 && !overPit) stompCheck();     // падаем сверху — пробуем приземлиться на врага
-      if (p.y >= GROUND_Y - DINO_H) {
-        if (overPit) {                            // провалились в лужу/пропасть — проигрыш
-          if (p.y > GROUND_Y + 2) pitDeath();
+        const wantDown = keys['ArrowDown'] || keys['KeyS'];
+        if (wantDown && p.plat && !overPit) {
+          // вниз + прыжок: спрыгнуть с кувшинки на высоту пониже (сквозь площадку)
+          p.onGround = false; p.vy = 90; p.jumpBuf = 0;
+          p.dropT = DROP_T; p.dropFrom = p.plat.y; p.plat = null;
+          spawnParticles(cx, p.y + DINO_H, 5, '#dfe9f2');
+          sfx.jump();
         } else {
-          p.y = GROUND_Y - DINO_H; p.vy = 0; p.onGround = true;
+          p.vy = JUMP_V; p.onGround = false; p.jumpBuf = 0;
+          sfx.jump();
         }
       }
+    }
+    if (p.dropT > 0) { p.dropT -= dt; if (p.dropT <= 0) p.dropFrom = null; }
+    if (p.dropFrom != null && p.y + DINO_H > p.dropFrom + 12) p.dropFrom = null;   // уже ниже покинутого уступа
+    if (!p.onGround) {
+      p.vy += GRAVITY * dt;
+      const f0 = p.y + DINO_H;
+      p.y += p.vy * dt;
+      const f1 = p.y + DINO_H;
+      if (p.vy > 0 && !overPit) stompCheck();     // падаем сверху — пробуем приземлиться на врага
+      const lp = p.vy >= 0 ? landPlat(cx, f0, f1, p.dropFrom) : null;
+      if (lp) {                                   // приземлились на кувшинку/льдину/камень
+        p.y = lp.y - DINO_H; p.vy = 0; p.onGround = true; p.plat = lp; p.dropFrom = null;
+      } else if (f1 >= fy) {
+        if (overPit) {
+          const hz = hazardAt(cx);
+          if (hz && hz.kind === 'sand') {         // зыбучий песок: не провал, а медленное погружение
+            p.y = fy - DINO_H; p.vy = 0; p.onGround = true; p.plat = null;
+            p.sinkT = 0.001; p.sinkH = hz; p.vx = 0; sfx.warn();
+          } else if (p.y > (hz ? hz.y : fy) + 2) pitDeath();   // провалились в лужу/пропасть — проигрыш
+        } else {
+          p.y = fy - DINO_H; p.vy = 0; p.onGround = true; p.plat = null; p.dropFrom = null;
+        }
+      }
+    } else if (p.plat) {
+      // стоим на кувшинке: сошли центром за край — падаем вниз
+      if (cx < p.plat.x - 6 || cx > p.plat.x + p.plat.w + 6) { p.onGround = false; p.vy = 0; p.plat = null; }
     } else if (overPit) {
-      p.onGround = false; p.vy = 0;               // шагнули в пропасть — начинаем падать
+      const hz = hazardAt(cx);
+      if (hz && hz.kind === 'sand') { p.sinkT = 0.001; p.sinkH = hz; p.vx = 0; p.vy = 0; sfx.warn(); }
+      else { p.onGround = false; p.vy = 0; }      // шагнули в пропасть — начинаем падать
+    } else if (fy > p.y + DINO_H + 1) {
+      p.onGround = false; p.vy = 0;               // сошли с обрыва на ярус ниже — падаем вниз
     }
     if (p.onGround && Math.abs(p.vx) > 20) p.animT += dt; else p.animT = 0;
+
+    // Дино не входит в монстра: касание — как о стену (отталкивает). Пройти сквозь можно,
+    // когда дино неуязвим (мигает после урона / дэш), а также когда враг в рывке (charge/дэш).
+    if (p.iframes <= 0) {
+      const pb = playerBox();
+      const feet = p.y + DINO_H;
+      for (let i = 0; i < game.enemies.length; i++) {
+        const e = game.enemies[i];
+        if (e.dead || e.dying || e.flying) continue;                  // летуны ходу не мешают
+        if (e.dashT > 0 || (e.boss && e.state === 'dash') || bossRamming(e)) continue;  // рывок/таран проходит сквозь дино
+        if (e.boss && e.state === 'crash') continue;                  // упавший орёл лежит безвредно
+        if (feet <= e.y + e.spr.h * 0.62) continue;                   // дино сверху (топтание) — не отталкиваем
+        const eb = enemyBox(e);
+        if (pb.x + pb.w <= eb.x || pb.x >= eb.x + eb.w) continue;
+        if (pb.y + pb.h <= eb.y || pb.y >= eb.y + eb.h) continue;
+        // выталкиваем плавно (за кадр не быстрее 450 px/с) — иначе камера дёргается от рывка дино
+        const push = 450 * dt;
+        if (p.x + DINO_W / 2 < e.x + e.spr.w / 2) p.x = Math.max(eb.x - PLAYER_HB.ox - PLAYER_HB.w, p.x - push);
+        else p.x = Math.min(eb.x + eb.w - PLAYER_HB.ox, p.x + push);
+        pb.x = p.x + PLAYER_HB.ox;
+      }
+    }
 
     if (p.regen > 0 && p.hp > 0 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + p.regen * dt);
   }
@@ -1986,7 +2381,7 @@
   // Дэш: dirAbs = -1 назад / +1 вперёд (относительно взгляда). Назад — отскок без разворота.
   function tryDash(dirAbs) {
     const p = player;
-    if (game.state !== 'play' || p.dashT > 0 || p.dashCharges <= 0) return false;
+    if (game.state !== 'play' || p.dashT > 0 || p.dashCharges <= 0 || p.sinkT > 0) return false;
     const back = dirAbs !== p.facing;
     const cfg = back ? DASH_BACK : DASH_FWD;
     p.dashCharges--;
@@ -2000,12 +2395,13 @@
     return true;
   }
 
-  // Падение в опасную зону (лужа/пропасть/лава) = мгновенный проигрыш
-  function pitDeath() {
+  // Падение в опасную зону (лужа/пропасть/лава) = мгновенный проигрыш; sand=true — утонул в зыбучем песке
+  function pitDeath(sand) {
     const p = player;
     if (game.state !== 'play') return;
     p.hp = 0;
     game.deathByPit = true;
+    game.deathBySand = !!sand;
     game.state = 'dead';
     game.endT = 0;
     game.shake = 0.8;
@@ -2023,6 +2419,12 @@
       if (e.dead || e.dying) continue;
       if (!aabb(pb, enemyBox(e))) continue;
       if (feet > e.y + e.spr.h * 0.62) continue;   // касание сбоку/снизу — не топтание
+      if (e.boss && !(e.vuln > 0)) {
+        // босса нельзя топтать вне уязвимости (отдых / упавший орёл): без урона, лёгкий отскок
+        p.vy = STOMP_BOUNCE * 0.6; p.onGround = false; p.stompGrace = 0.22;
+        game.shake = Math.max(game.shake, 0.12);
+        return;
+      }
       if (e.spiky) {
         // шипы: урон игроку и лёгкий подскок, чтобы не застрять в монстре
         game.shake = Math.max(game.shake, 0.3);
@@ -2044,7 +2446,7 @@
 
   function tryBite() {
     const p = player;
-    if (p.biteCd > 0 || game.state !== 'play') return;
+    if (p.biteCd > 0 || game.state !== 'play' || p.sinkT > 0) return;
     if (p.comboT <= 0) p.combo = 0;
     p.combo = (p.combo % COMBO_MAX) + 1;            // 1 -> 2 -> 3 (добивающий) -> 1
     const fin = p.combo === COMBO_MAX;
@@ -2072,6 +2474,7 @@
     for (let i = 0; i < game.projectiles.length; i++) {
       const pr = game.projectiles[i];
       if (pr.dead) continue;
+      if (LASER_SHOTS[pr.type]) continue;        // лазер укусом не разрушить — только уклоняться
       if (aabb(box, { x: pr.x + 4, y: pr.y + 2, w: pr.w - 8, h: pr.h - 4 })) {
         pr.dead = true;
         spawnParticles(pr.x + pr.w / 2, pr.y + pr.h / 2, 12, '#ffffff');
@@ -2085,8 +2488,12 @@
   function damageEnemy(e, dmg, opts) {
     if (e.dead || e.dying) return;
     opts = opts || {};
+    if (e.boss && e.invuln && e.state === 'super') {   // босс неуязвим во время своей супер-атаки (сгустки жабы)
+      spawnParticles(e.x + e.spr.w / 2, e.y + e.spr.h * 0.4, 4, '#9fd4ff');
+      return;
+    }
     let real = dmg;
-    const weak = !!e.boss && e.state === 'rest';     // слабое место босса — в «отдыхе»
+    const weak = !!e.boss && (e.vuln > 0 || e.state === 'rest');   // уязвимость босса (отдых / орёл упал)
     if (weak) { real *= WEAK_MULT; sfx.weak(); }
     e.hp -= real;
     e.flash = 0.12;
@@ -2125,16 +2532,20 @@
     spawnParticles(e.x + e.spr.w / 2, e.y + e.spr.h / 2, 14, e.color);
     game.shake = Math.max(game.shake, 0.14);
     sfx.kill();
-    if (game.kills >= KILLS_PER_LEVEL && !game.bossSpawned) beginBossPhase();
+    if (game.kills >= killsNeeded() && !game.bossSpawned) beginBossPhase();
   }
 
   function beginBossPhase() {
     game.bossSpawned = true;
     game.bossPending = 1.9;
-    // арена босса: убираем лужи/пропасти рядом, чтобы рывки босса не сбрасывали игрока вниз
+    // арена босса: ярус под дино становится ровной площадкой на 5 ячеек (±1550 px),
+    // лужи/пропасти и обрывы на ней убираем — бой идёт на ровной земле
+    const pcx = player.x + DINO_W / 2;
+    const kc = Math.floor(pcx / HAZ_CELL), tier = tierAt(pcx);
+    game.flat = { k0: kc - 2, k1: kc + 2, tier: tier };
     for (let i = game.hazards.length - 1; i >= 0; i--) {
       const h = game.hazards[i];
-      if (h.x + h.w > player.x - 760 && h.x < player.x + 940) {
+      if (h.k >= game.flat.k0 && h.k <= game.flat.k1) {
         game.hazardKeys[String(h.k)] = 2;
         game.hazards.splice(i, 1);
       }
@@ -2164,14 +2575,14 @@
     p.combo = 0; p.comboT = 0;            // удар сбивает комбо
     game.shake = Math.max(game.shake, 0.35);
     const dir = (p.x + 32) < fromX ? -1 : 1;
-    p.knockVx = dir * 230;
+    p.knockVx = dir * 140;                 // отбрасывание мягкое: у края ямы/озера не сбрасывает вниз
     p.vy = Math.min(p.vy, -190);
-    p.onGround = false;
+    p.onGround = false; p.plat = null; p.dropFrom = null; p.dropT = 0;
     spawnParticles(p.x + 32, p.y + 26, 10, '#ff5a4a');
     sfx.hurt();
     if (p.hp <= 0) {
       p.hp = 0;
-      game.deathByPit = false;
+      game.deathByPit = false; game.deathBySand = false;
       game.state = 'dead';
       game.endT = 0;
       game.shake = 0.7;
@@ -2214,7 +2625,8 @@
       p.vy += 620 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      if (p.y > GROUND_Y + 20) { p.y = GROUND_Y + 20; p.vy *= -0.3; p.vx *= 0.6; }
+      const py = floorAt(p.x) + 20;
+      if (p.y > py) { p.y = py; p.vy *= -0.3; p.vx *= 0.6; }
     }
     game.particles = arr.filter(function (p) { return p.life > 0; });
   }
@@ -2223,13 +2635,18 @@
     const def = b.def;
     const spr = SPR[def.proj];
     const dir = b.dir;
+    let sx = b.x + (dir < 0 ? -spr.w + 12 : b.spr.w - 12), sy = game.floorY - spr.h - 4;
+    let vx = dir * def.projSpeed, vy = 0;
+    if (def.fly) {                               // летающий босс стреляет с высоты прицельно в дино
+      sy = b.y + b.spr.h * 0.5;
+      const dx = (player.x + 32) - (sx + spr.w / 2), dy = (player.y + 30) - (sy + spr.h / 2);
+      const len = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+      vx = (dx / len) * def.projSpeed; vy = (dy / len) * def.projSpeed;
+    }
     game.projectiles.push({
-      type: def.proj, spr: spr,
-      x: b.x + (dir < 0 ? -spr.w + 12 : b.spr.w - 12),
-      y: GROUND_Y - spr.h - 4,
-      w: spr.w, h: spr.h,
-      vx: dir * def.projSpeed,
-      dmg: Math.max(2, Math.round(b.dmg * 0.85)),
+      type: def.proj, spr: spr, x: sx, y: sy, w: spr.w, h: spr.h,
+      vx: vx, vy: vy,
+      dmg: Math.max(2, Math.round(b.dmg * ATK.bossShot)),
       dead: false, t: 0
     });
     sfx.shot();
@@ -2237,18 +2654,23 @@
 
   /* ---------- СУПЕР-АТАКИ БОССОВ (фазы 2 и 3) ---------- */
   // Пока идёт супер-атака, босс стоит (state='super') и не бьёт — работает только супер.
-  // 'meteor' — ливень по всей арене, кроме одного прохода без меток (урон x3);
-  // 'wave'   — волны по земле в обе стороны (перепрыгивать);
-  // 'bolts'  — удары по очереди туда, где стоит дино (не стоять на месте).
+  // Виды атак описаны у таблицы BOSSES. Урон = dmg босса * ATK[kind] либо * mult (новые виды — x4).
   function startSuper(b, ph) {
     const sup = b.def.super && b.def.super[ph - 2];
     if (!sup) return false;
-    const dmg = Math.max(3, Math.round(b.dmg * (sup.mult || SUPER_MULT)));
+    const dmg = Math.max(3, Math.round(b.dmg * (ATK[sup.kind] || sup.mult || SUPER_MULT)));
     const S = {
       kind: sup.kind, def: sup, boss: b, t: 0, dmg: dmg, done: false,
       cols: [], waves: [], bolts: [], bursts: [], tele: 1.2,
       wavePairs: 0, waveNeed: ph >= 3 ? 2 : 1, waveT: 0,
-      boltsNeed: ph >= 3 ? 7 : 5, nextBolt: 0, gapX: 0, gapW: 0
+      boltsNeed: sup.count || (ph >= 3 ? 7 : 5), nextBolt: 0, gapX: 0, gapW: 0, rad: sup.radius || 30,
+      blobs: [], blobNeed: sup.count || (ph >= 3 ? 9 : 6), blobT: 0.1, blobN: 0,      // дуговые сгустки
+      walls: [], wallNeed: sup.count || (ph >= 3 ? 2 : 1), wallT: 0.1, wallN: 0,      // стены с проёмом
+      jets: [], jetNeed: sup.count || (ph >= 3 ? 3 : 2), jetT: 0.1, jetN: 0,          // струя по земле
+      founts: [], fountWaves: 0, fountNeed: sup.count || (ph >= 3 ? 3 : 2), fountT: 0, // столбы по арене
+      zones: [], zoneNeed: sup.count || (ph >= 3 ? 5 : 4), zoneT: 0.1, zoneN: 0,      // зоны под дино
+      shots: [], volleyNeed: sup.count || (ph >= 3 ? 6 : 4), volleyT: 0.25, volleyN: 0, // серпы
+      ramNeed: sup.count || (ph >= 3 ? 4 : 3), ramDir: 1, ramT: 0.45, ramRun: false, ramN: 0 // таран
     };
     if (sup.kind === 'meteor') {
       const gapW = 132;
@@ -2261,11 +2683,27 @@
       S.tele = 1.3;
     } else if (sup.kind === 'wave') {
       S.tele = 0.95;
-    } else {
+    } else if (sup.kind === 'blobs') {
+      S.tele = 0.7;
+    } else if (sup.kind === 'wall') {
+      S.tele = 0.85;
+    } else if (sup.kind === 'beam') {
+      S.tele = 0.75;
+    } else if (sup.kind === 'fountains') {
+      S.tele = 0.95;
+    } else if (sup.kind === 'zones') {
       S.tele = 0.55;
+    } else if (sup.kind === 'volley') {
+      S.tele = 0.7;
+    } else if (sup.kind === 'ram') {
+      S.tele = 0.85;
+    } else {
+      S.tele = 0.55;                                     // 'bolts'
     }
     b.state = 'super';
     b.timer = 9;
+    b.vuln = 0;
+    b.invuln = !!sup.invuln;                             // неуязвимость на время атаки (сгустки жабы)
     game.superAtk = S;
     game.shake = Math.max(game.shake, 0.45);
     game.banner = { text: sup.name, sub: 'СУПЕР-АТАКА!', t: 0, dur: 1.7, boss: false };
@@ -2273,12 +2711,78 @@
     return true;
   }
 
+  // ---- Формы и отрисовка новых супер-атак ----
+  const WALL_H = 210;                            // высота стены с проёмом (выше прыжка дино)
+  // Клякса-сгусток: рваная продолговатая форма из блоков 4 px вдоль оси полёта
+  function makeBlobCells(len, thick) {
+    const cells = [];
+    const n = Math.max(3, Math.round(len / PIX));
+    const wob = rnd(-1, 1);
+    for (let i = 0; i < n; i++) {
+      const tt = n > 1 ? i / (n - 1) - 0.5 : 0;
+      const prof = Math.sqrt(Math.max(0.08, 0.6 - tt * tt * 2.0));
+      const half = Math.max(1, Math.round(thick * prof / PIX));
+      const shift = Math.round(wob * (0.4 + Math.abs(tt) * 1.6)) * PIX;
+      for (let k = -half; k <= half; k++) {
+        if (Math.abs(k) === half && Math.random() < 0.4) continue;   // рваные края кляксы
+        cells.push({ u: i * PIX - (n - 1) * PIX * 0.5, v: k * PIX + shift, edge: Math.abs(k) === half });
+      }
+    }
+    return cells;
+  }
+  function drawBlobCells(bl, col, core) {
+    const sp = Math.sqrt(bl.vx * bl.vx + bl.vy * bl.vy) || 1;
+    const ca = bl.vx / sp, sa = bl.vy / sp;
+    for (let i = 0; i < bl.cells.length; i++) {
+      const c = bl.cells[i];
+      const wx = bl.x + c.u * ca - c.v * sa, wy = bl.y + c.u * sa + c.v * ca;
+      px(wx - PIX / 2, wy - PIX / 2, PIX, PIX, c.edge ? col : core);
+    }
+  }
+  // Дуга серпа (тьмы/луны) для залпа по арене
+  function makeCrescentCells() {
+    const cells = [];
+    for (let i = 0; i < 9; i++) {
+      const a = -1.05 + i * 0.26;
+      const u = Math.round(Math.cos(a) * 18 / PIX) * PIX, v = Math.round(Math.sin(a) * 18 / PIX) * PIX;
+      cells.push({ u: u, v: v });
+      cells.push({ u: u - 4, v: v + 4 });
+    }
+    return cells;
+  }
+  // Стена с проёмом: сплошные участки от земли до gy0 и от gy1 вверх (проём — окно для прохода)
+  function drawWallSegs(wl, col, look) {
+    const x = Math.round(wl.x);
+    const segs = [];
+    if (wl.gy0 > 0) segs.push([0, wl.gy0]);
+    segs.push([wl.gy1, WALL_H]);
+    for (let s = 0; s < segs.length; s++) {
+      const y0 = segs[s][0], y1 = segs[s][1];
+      ctx.globalAlpha = 0.35;
+      px(x - 12, game.floorY - y1, 24, y1 - y0, col);
+      ctx.globalAlpha = 1;
+      if (look === 'laser') {                       // лазерная решётка: тонкие яркие лучи
+        px(x - 8, game.floorY - y1, 4, y1 - y0, '#ffffff');
+        px(x + 4, game.floorY - y1, 4, y1 - y0, '#ffffff');
+        px(x - 2, game.floorY - y1, 4, y1 - y0, col);
+      } else {                                      // костяная стена: блоки с прожилками
+        for (let yy = y0; yy < y1; yy += 20) {
+          const hh = Math.min(14, y1 - yy);
+          px(x - 12, game.floorY - yy - hh, 24, hh, col);
+          px(x - 4, game.floorY - yy - hh + 3, 8, Math.max(2, hh - 6), '#fff6c0');
+        }
+      }
+    }
+  }
+
   function updateSuper(dt) {
     const S = game.superAtk;
     if (!S || S.done) return;
     S.t += dt;
     const sb = S.boss;
-    if (!sb || sb.dead || sb.dying) { S.done = true; return; }
+    if (!sb || sb.dead || sb.dying) { S.done = true; if (sb) sb.invuln = false; return; }
+    sb.invuln = !!S.def.invuln;                  // неуязвимость держится, пока идёт атака (сгустки жабы)
+    const col = S.def.color || '#ff7a5a';
     const pcx = player.x + 32, pfoot = player.y + DINO_H;
     if (S.kind === 'meteor') {
       if (S.t >= S.tele) {
@@ -2288,13 +2792,13 @@
           if (c.done) continue;
           if (S.t < S.tele + c.delay) { alive = true; continue; }
           c.y += c.vy * dt;
-          const gy = GROUND_Y - 16;
+          const gy = game.floorY - 16;
           if (c.y >= gy) {
             c.y = gy; c.done = true;
             S.bursts.push({ x: c.x, t: 0 });
             game.shake = Math.max(game.shake, 0.1);
             sfx.hit();
-            if (Math.abs(pcx - c.x) < 26 && pfoot > GROUND_Y - 46) hurtPlayer(S.dmg, c.x);
+            if (Math.abs(pcx - c.x) < 26 && pfoot > game.floorY - 46) hurtPlayer(S.dmg, c.x);
           } else alive = true;
         }
         if (!alive && S.t > S.tele + 0.6) S.done = true;
@@ -2315,10 +2819,10 @@
         wv.x += wv.dir * 300 * dt; wv.dist += 300 * dt;
         if (wv.dist > 680) { wv.dead = true; continue; }
         alive = true;
-        if (!wv.hit && Math.abs(pcx - wv.x) < 22 && pfoot > GROUND_Y - 28) { wv.hit = true; hurtPlayer(S.dmg, wv.x); }
+        if (!wv.hit && Math.abs(pcx - wv.x) < 22 && pfoot > game.floorY - 28) { wv.hit = true; hurtPlayer(S.dmg, wv.x); }
       }
       if (S.wavePairs >= S.waveNeed && !alive) S.done = true;
-    } else {                                     // 'bolts'
+    } else if (S.kind === 'bolts') {
       S.nextBolt -= dt;
       if (S.boltsNeed > 0 && S.t >= S.tele && S.nextBolt <= 0) {
         S.bolts.push({ x: clamp(pcx + rnd(-18, 18), game.camX + 24, game.camX + W - 24), t: 0, struck: false, dead: false });
@@ -2334,19 +2838,237 @@
           bl.struck = true;
           S.bursts.push({ x: bl.x, t: 0 });
           game.shake = Math.max(game.shake, 0.3);
-          spawnParticles(bl.x, GROUND_Y - 8, 12, S.def.color);
+          spawnParticles(bl.x, game.floorY - 8, 12, col);
           sfx.hit();
-          if (Math.abs(pcx - bl.x) < 30 && pfoot > GROUND_Y - 50) hurtPlayer(S.dmg, bl.x);
+          if (Math.abs(pcx - bl.x) < S.rad && pfoot > game.floorY - 50) hurtPlayer(S.dmg, bl.x);
         }
         if (bl.t >= 0.85) bl.dead = true;
       }
       if (S.boltsNeed <= 0 && !alive) S.done = true;
+    } else if (S.kind === 'blobs') {
+      // Сгустки слизи по дуге: летят туда, где дино стоит; каждый третий — в сторону уклонения
+      if (S.t >= S.tele) {
+        S.blobT -= dt;
+        if (S.blobN < S.blobNeed && S.blobT <= 0) {
+          const bcx = sb.x + sb.spr.w / 2;
+          let tx;
+          if (S.blobN % 3 === 2) {
+            const side = player.vx > 20 ? 1 : player.vx < -20 ? -1 : (Math.random() < 0.5 ? -1 : 1);
+            tx = pcx + side * rnd(95, 155);
+          } else tx = pcx + rnd(-6, 6);
+          tx = clamp(tx, game.camX + 48, game.camX + W - 48);
+          const dir = tx < bcx ? -1 : 1;
+          const sx = bcx + dir * sb.spr.w * 0.22, sy = sb.y + sb.spr.h * 0.3;
+          const T = clamp(Math.abs(tx - sx) / 430, 0.62, 1.0);       // время полёта (скорость сгустка)
+          const g = 1500, ty = game.floorY - 12;
+          const thick = rnd(12, 27), len = rnd(22, 48);              // размеры сгустков разные
+          S.blobs.push({
+            x: sx, y: sy, vx: (tx - sx) / T, vy: (ty - sy) / T - 0.5 * g * T, g: g,
+            len: len, thick: thick, cells: makeBlobCells(len, thick), landX: tx,
+            r: 14 + thick * 0.45, dead: false, t: 0
+          });
+          S.blobN++; S.blobT = 0.62;
+          sfx.shot();
+        }
+      }
+      let alive = false;
+      const pcy = player.y + 34;
+      for (let i = 0; i < S.blobs.length; i++) {
+        const bl = S.blobs[i];
+        if (bl.dead) continue;
+        bl.t += dt;
+        bl.vy += bl.g * dt;
+        bl.x += bl.vx * dt; bl.y += bl.vy * dt;
+        if (player.iframes <= 0 && Math.abs(pcx - bl.x) < bl.r + 12 && Math.abs(pcy - bl.y) < bl.r + 12) {
+          bl.dead = true;
+          hurtPlayer(S.dmg, bl.x);
+          spawnParticles(bl.x, bl.y, 12, col);
+          continue;
+        }
+        if (bl.y >= game.floorY - 8) {                                // шлёпнулся о землю
+          bl.dead = true;
+          S.bursts.push({ x: bl.x, t: 0 });
+          spawnParticles(bl.x, game.floorY - 10, 10, col);
+          game.shake = Math.max(game.shake, 0.12);
+          sfx.hit();
+          if (pfoot > game.floorY - 44 && Math.abs(pcx - bl.x) < bl.r + 16) hurtPlayer(S.dmg, bl.x);
+          continue;
+        }
+        alive = true;
+      }
+      if (S.t >= S.tele && S.blobN >= S.blobNeed && !alive) S.done = true;
+    } else if (S.kind === 'wall') {
+      // Стена с проёмом летит от босса через арену: в проём надо пройти (прыжок/стой на земле) или дэшем сквозь
+      if (S.t >= S.tele) {
+        S.wallT -= dt;
+        if (S.wallN < S.wallNeed && S.wallT <= 0) {
+          const bcx = sb.x + sb.spr.w / 2;
+          const dir = pcx < bcx ? -1 : 1;
+          const high = S.walls.length ? !S.walls[S.walls.length - 1].high : true;   // проём: то сверху, то снизу
+          const gy0 = high ? 70 : 0;
+          S.walls.push({ x: bcx, dir: dir, high: high, gy0: gy0, gy1: gy0 + 78, hit: false, t: 0, dead: false });
+          S.wallN++; S.wallT = 1.35;
+          sfx.dash(); game.shake = Math.max(game.shake, 0.22);
+        }
+      }
+      let alive = false;
+      const feetAbove = game.floorY - pfoot;
+      for (let i = 0; i < S.walls.length; i++) {
+        const wl = S.walls[i];
+        if (wl.dead) continue;
+        wl.t += dt;
+        wl.x += wl.dir * 330 * dt;
+        if (wl.x < game.camX - 260 || wl.x > game.camX + W + 260) { wl.dead = true; continue; }
+        alive = true;
+        const inGap = feetAbove >= wl.gy0 - 6 && feetAbove <= wl.gy1 + 6;
+        if (!wl.hit && !inGap && Math.abs(pcx - wl.x) < 28) {
+          wl.hit = true;
+          hurtPlayer(S.dmg, wl.x);
+        }
+      }
+      if (S.t >= S.tele && S.wallN >= S.wallNeed && !alive) S.done = true;
+    } else if (S.kind === 'beam') {
+      // Струя по земле от босса в сторону дино: перепрыгнуть или зайти за спину
+      S.jetT -= dt;
+      if (S.t >= S.tele && S.jetN < S.jetNeed && S.jetT <= 0) {
+        const bcx = sb.x + sb.spr.w / 2;
+        S.jets.push({ dir: pcx < bcx ? -1 : 1, t: 0, life: 0.9, dead: false });
+        S.jetN++; S.jetT = 1.5;
+        sfx.roar(); game.shake = Math.max(game.shake, 0.3);
+      }
+      let alive = false;
+      const feetAbove = game.floorY - pfoot;
+      for (let i = 0; i < S.jets.length; i++) {
+        const jt = S.jets[i];
+        if (jt.dead) continue;
+        jt.t += dt;
+        if (jt.t >= jt.life) { jt.dead = true; continue; }
+        alive = true;
+        const mouth = sb.x + sb.spr.w / 2 + jt.dir * (sb.spr.w * 0.45);
+        const d = (pcx - mouth) * jt.dir;
+        if (d > -24 && d < 520 && feetAbove < 38) hurtPlayer(S.dmg, mouth);
+      }
+      if (S.t >= S.tele && S.jetN >= S.jetNeed && !alive) S.done = true;
+    } else if (S.kind === 'fountains') {
+      // Столбы бьют по всей арене: спасает промежуток между ними
+      if (S.t >= S.tele && S.fountWaves < S.fountNeed) {
+        S.fountT -= dt;
+        if (S.fountT <= 0) {
+          const step = 136, shift = (S.fountWaves % 2) * step * 0.5;
+          for (let x = game.camX - 50 + shift; x < game.camX + W + 50; x += step) {
+            S.founts.push({ x: Math.round(x + rnd(-14, 14)), delay: rnd(0, 0.55), t: 0, life: 0.9, done: false });
+          }
+          S.fountWaves++;
+          S.fountT = S.fountWaves >= S.fountNeed ? 99 : 1.2;
+          sfx.warn(); game.shake = Math.max(game.shake, 0.3);
+        }
+      }
+      let alive = false;
+      for (let i = 0; i < S.founts.length; i++) {
+        const f = S.founts[i];
+        if (f.done) continue;
+        f.t += dt;
+        if (f.t >= f.delay + f.life) { f.done = true; continue; }
+        alive = true;
+        if (f.t >= f.delay && Math.abs(pcx - f.x) < 36) hurtPlayer(S.dmg, f.x);   // столб бьёт на всю высоту
+      }
+      if (S.t >= S.tele && S.fountWaves >= S.fountNeed && !alive) S.done = true;
+    } else if (S.kind === 'zones') {
+      // Зоны-метки под дино: успей выйти из круга; с linger — лужа/кислота остаётся на земле
+      S.zoneT -= dt;
+      if (S.t >= S.tele && S.zoneN < S.zoneNeed && S.zoneT <= 0) {
+        const zx = clamp(pcx + rnd(-10, 10), game.camX + 60, game.camX + W - 60);
+        S.zones.push({ x: zx, t: 0, delay: S.def.delay || 0.8, life: S.def.linger || 0, erupted: false, done: false });
+        S.zoneN++; S.zoneT = S.def.interval || 0.62;
+        sfx.warn();
+      }
+      let alive = false;
+      const rad = S.def.radius || 52;
+      const feetAbove = game.floorY - pfoot;
+      for (let i = 0; i < S.zones.length; i++) {
+        const z = S.zones[i];
+        if (z.done) continue;
+        z.t += dt;
+        if (!z.erupted && z.t >= z.delay) {
+          z.erupted = true;
+          S.bursts.push({ x: z.x, t: 0 });
+          spawnParticles(z.x, game.floorY - 10, 14, col);
+          game.shake = Math.max(game.shake, 0.22);
+          sfx.hit();
+          if (Math.abs(pcx - z.x) < rad && feetAbove < (z.life > 0 ? 24 : 42)) hurtPlayer(S.dmg, z.x);
+          if (z.life <= 0) { z.done = true; continue; }             // корни бьют один раз
+        }
+        if (z.erupted && z.life > 0) {                              // лужа остаётся: в ней стоять нельзя
+          if (Math.abs(pcx - z.x) < rad - 4 && feetAbove < 24) hurtPlayer(S.dmg, z.x);
+          if (z.t >= z.delay + z.life) { z.done = true; continue; }
+        }
+        alive = true;
+      }
+      if (S.t >= S.tele && S.zoneN >= S.zoneNeed && !alive) S.done = true;
+    } else if (S.kind === 'volley') {
+      // Серпы летят по арене на разной высоте: низкий — прыжок, высокий — стой на земле
+      S.volleyT -= dt;
+      if (S.t >= S.tele && S.volleyN < S.volleyNeed && S.volleyT <= 0) {
+        const bcx = sb.x + sb.spr.w / 2;
+        const dir = pcx < bcx ? -1 : 1;
+        const high = S.volleyN % 2 === 1;
+        S.shots.push({
+          x: bcx + dir * sb.spr.w * 0.35, y: high ? game.floorY - 108 : game.floorY - 22,
+          vx: dir * 430, high: high, t: 0, dead: false, cells: makeCrescentCells()
+        });
+        S.volleyN++; S.volleyT = 0.68;
+        sfx.shot();
+      }
+      let alive = false;
+      for (let i = 0; i < S.shots.length; i++) {
+        const sh = S.shots[i];
+        if (sh.dead) continue;
+        sh.t += dt;
+        sh.x += sh.vx * dt;
+        if (sh.x < game.camX - 180 || sh.x > game.camX + W + 180) { sh.dead = true; continue; }
+        alive = true;
+        if (player.iframes <= 0 && aabb(playerBox(), { x: sh.x - 20, y: sh.y - 20, w: 40, h: 40 })) {
+          sh.dead = true;
+          hurtPlayer(S.dmg, sh.x);
+          spawnParticles(sh.x, sh.y, 10, col);
+        }
+      }
+      if (S.t >= S.tele && S.volleyN >= S.volleyNeed && !alive) S.done = true;
+    } else {                                                  // 'ram' — таран из края в край
+      const bcx = sb.x + sb.spr.w / 2;
+      if (S.t >= S.tele) {
+        if (!S.ramRun) {                                      // короткий замах перед рывком
+          S.ramT -= dt;
+          if (S.ramT <= 0) {
+            S.ramRun = true;
+            S.ramDir = pcx < bcx ? -1 : 1;
+            sfx.dash(); sfx.roar();
+            game.shake = Math.max(game.shake, 0.32);
+          }
+        } else {
+          sb.x += S.ramDir * 560 * dt;
+          const lo = game.camX + 10, hi = game.camX + W - sb.spr.w - 10;
+          if ((S.ramDir > 0 && sb.x >= hi) || (S.ramDir < 0 && sb.x <= lo)) {
+            sb.x = clamp(sb.x, lo, hi);
+            S.ramRun = false;
+            S.ramN++;
+            S.ramT = 0.45;
+            game.shake = Math.max(game.shake, 0.35);
+            spawnParticles(sb.x + sb.spr.w / 2, game.floorY - 18, 12, col);
+            if (S.ramN >= S.ramNeed) S.done = true;
+          }
+        }
+      }
+      if (!S.done && player.iframes <= 0 && aabb(playerBox(), enemyBox(sb))) {
+        hurtPlayer(S.dmg, sb.x + sb.spr.w / 2);
+      }
     }
     for (let i = S.bursts.length - 1; i >= 0; i--) {
       S.bursts[i].t += dt;
       if (S.bursts[i].t > 0.35) S.bursts.splice(i, 1);
     }
     if (S.t > 9) S.done = true;                  // предохранитель
+    if (S.done) sb.invuln = false;
   }
 
   // Разметка супер-атаки на земле (под монстрами): метки падения, проход, телеграф ударов
@@ -2354,26 +3076,69 @@
     const S = game.superAtk;
     if (!S || S.done) return;
     const col = S.def.color || '#ff7a5a';
+    const sb = S.boss;
     ctx.globalAlpha = 0.35 + 0.4 * (Math.floor(game.t * 10) % 2);
     if (S.kind === 'meteor') {
       for (let i = 0; i < S.cols.length; i++) {
         const c = S.cols[i];
         if (c.done) continue;
-        px(c.x - 20, GROUND_Y - 6, 40, 8, col);
-        px(c.x - 12, GROUND_Y - 12, 24, 6, col);
-        if (S.t < S.tele + c.delay) { px(c.x - 2, GROUND_Y - 22, 4, 10, col); px(c.x - 6, GROUND_Y - 28, 12, 4, col); }
+        px(c.x - 20, game.floorY - 6, 40, 8, col);
+        px(c.x - 12, game.floorY - 12, 24, 6, col);
+        if (S.t < S.tele + c.delay) { px(c.x - 2, game.floorY - 22, 4, 10, col); px(c.x - 6, game.floorY - 28, 12, 4, col); }
       }
       // безопасный проход: только зелёные метки по краям (сам проход пустой, без отметок падения)
       ctx.globalAlpha = 0.35 + 0.25 * Math.sin(game.t * 8);
-      px(S.gapX - S.gapW / 2, GROUND_Y - 4, 4, 8, '#7dfb8a');
-      px(S.gapX + S.gapW / 2 - 4, GROUND_Y - 4, 4, 8, '#7dfb8a');
+      px(S.gapX - S.gapW / 2, game.floorY - 4, 4, 8, '#7dfb8a');
+      px(S.gapX + S.gapW / 2 - 4, game.floorY - 4, 4, 8, '#7dfb8a');
     } else if (S.kind === 'bolts') {
+      const mr = Math.round(S.rad * 0.7);
       for (let i = 0; i < S.bolts.length; i++) {
         const bl = S.bolts[i];
         if (bl.dead || bl.struck) continue;
-        px(bl.x - 20, GROUND_Y - 6, 40, 8, col);
-        px(bl.x - 28, GROUND_Y - 2, 8, 6, col);
-        px(bl.x + 20, GROUND_Y - 2, 8, 6, col);
+        px(bl.x - mr, game.floorY - 6, mr * 2, 8, col);
+        px(bl.x - mr - 8, game.floorY - 2, 8, 6, col);
+        px(bl.x + mr, game.floorY - 2, 8, 6, col);
+      }
+    } else if (S.kind === 'blobs') {                       // метки падения сгустков
+      for (let i = 0; i < S.blobs.length; i++) {
+        const bl = S.blobs[i];
+        if (bl.dead) continue;
+        ctx.globalAlpha = 0.3 + 0.35 * (Math.floor(game.t * 12) % 2);
+        px(bl.landX - 16, game.floorY - 5, 32, 7, col);
+        px(bl.landX - 8, game.floorY - 11, 16, 5, col);
+      }
+    } else if (S.kind === 'beam') {                        // куда ударит струя
+      if (sb && S.jetN < S.jetNeed && S.jetT <= 0.45) {
+        const bcx = sb.x + sb.spr.w / 2;
+        const dir = (player.x + 32) < bcx ? -1 : 1;
+        px(dir > 0 ? bcx : bcx - 520, game.floorY - 6, 520, 8, col);
+      }
+    } else if (S.kind === 'fountains') {                   // метки столбов: стой в промежутке
+      for (let i = 0; i < S.founts.length; i++) {
+        const f = S.founts[i];
+        if (f.done || f.t >= f.delay) continue;
+        ctx.globalAlpha = 0.3 + 0.4 * (Math.floor(game.t * 12) % 2);
+        px(f.x - 30, game.floorY - 6, 60, 8, col);
+        px(f.x - 22, game.floorY - 12, 44, 6, col);
+      }
+    } else if (S.kind === 'zones') {                       // круг-метка под дино; лужа остаётся
+      const rad = S.def.radius || 52;
+      for (let i = 0; i < S.zones.length; i++) {
+        const z = S.zones[i];
+        if (z.done) continue;
+        if (!z.erupted) {
+          ctx.globalAlpha = 0.35 + 0.4 * (Math.floor(game.t * 12) % 2);
+          px(z.x - rad, game.floorY - 5, rad * 2, 7, col);
+          px(z.x - rad, game.floorY - 11, 10, 6, col);
+          px(z.x + rad - 10, game.floorY - 11, 10, 6, col);
+        } else if (z.life > 0) {
+          ctx.globalAlpha = clamp(1 - (z.t - z.delay - z.life) / 0.35, 0, 1);
+          const rr = rad - 4;
+          px(z.x - rr, game.floorY - 8, rr * 2, 10, col);
+          px(z.x - rr * 0.6, game.floorY - 14, rr * 1.2, 8, col);
+          px(z.x - 12, game.floorY - 16, 8, 4, '#f2ffb0');
+          px(z.x + 10, game.floorY - 12, 6, 4, '#f2ffb0');
+        }
       }
     }
     ctx.globalAlpha = 1;
@@ -2384,6 +3149,7 @@
     const S = game.superAtk;
     if (!S) return;
     const col = S.def.color || '#ff7a5a';
+    const sb = S.boss;
     if (S.kind === 'meteor' && !S.done) {
       for (let i = 0; i < S.cols.length; i++) {
         const c = S.cols[i];
@@ -2399,13 +3165,31 @@
       for (let i = 0; i < S.bolts.length; i++) {
         const bl = S.bolts[i];
         if (bl.dead) continue;
+        if (S.def.look === 'dive') {                     // пикирование орла: падающий клин в метку
+          if (bl.struck) {
+            ctx.globalAlpha = clamp(1 - (bl.t - 0.5) / 0.2, 0, 1);
+            px(bl.x - 22, game.floorY - 16, 44, 12, col);
+            px(bl.x - 10, game.floorY - 24, 20, 10, '#fff6c0');
+          } else {
+            const k = clamp(bl.t / 0.5, 0, 1);
+            const yy = -50 + (game.floorY - 70) * k;
+            ctx.globalAlpha = 0.5;
+            px(bl.x - 4, yy - 46, 8, 46, col);
+            ctx.globalAlpha = 1;
+            px(bl.x - 6, yy, 12, 30, col);
+            px(bl.x - 22, yy + 10, 16, 8, col);
+            px(bl.x + 6, yy + 10, 16, 8, col);
+            px(bl.x - 4, yy + 6, 8, 8, '#fff6c0');
+          }
+          continue;
+        }
         if (bl.struck) {
           ctx.globalAlpha = clamp(1 - (bl.t - 0.5) / 0.2, 0, 1);
-          px(bl.x - 16, 0, 32, GROUND_Y, col);
-          px(bl.x - 8, 0, 16, GROUND_Y, '#ffffff');
+          px(bl.x - 16, 0, 32, game.floorY, col);
+          px(bl.x - 8, 0, 16, game.floorY, '#ffffff');
         } else {
           ctx.globalAlpha = 0.18 + 0.2 * Math.sin(game.t * 20);
-          px(bl.x - 10, 0, 20, GROUND_Y, col);
+          px(bl.x - 10, 0, 20, game.floorY, col);
         }
       }
     }
@@ -2415,18 +3199,106 @@
         if (wv.dead) continue;
         const h = 26 + Math.sin(wv.dist * 0.09) * 6;
         const wx = Math.round(wv.x);
-        px(wx - 14, GROUND_Y - h * 0.5, 28, h * 0.5 + 4, col);
-        px(wx - 8, GROUND_Y - h, 16, h * 0.6, col);
-        px(wx - 4, GROUND_Y - h - 6, 8, 8, '#ffffff');
+        px(wx - 14, game.floorY - h * 0.5, 28, h * 0.5 + 4, col);
+        px(wx - 8, game.floorY - h, 16, h * 0.6, col);
+        px(wx - 4, game.floorY - h - 6, 8, 8, '#ffffff');
       }
+    }
+    if (S.kind === 'blobs' && !S.done) {                 // летящие сгустки-кляксы
+      for (let i = 0; i < S.blobs.length; i++) {
+        const bl = S.blobs[i];
+        if (!bl.dead) drawBlobCells(bl, col, S.def.core || '#ffffff');
+      }
+    }
+    if (S.kind === 'wall') {                             // стены с проёмом
+      if (sb && S.t < S.tele && !S.done) {
+        ctx.globalAlpha = 0.15 + 0.2 * (Math.floor(game.t * 12) % 2);
+        px(sb.x + sb.spr.w / 2 - 12, game.floorY - WALL_H, 24, WALL_H, col);
+        ctx.globalAlpha = 1;
+      }
+      for (let i = 0; i < S.walls.length; i++) {
+        if (!S.walls[i].dead) drawWallSegs(S.walls[i], col, S.def.look);
+      }
+    }
+    if (S.kind === 'beam' && !S.done) {                  // струя по земле от босса
+      for (let i = 0; i < S.jets.length; i++) {
+        const jt = S.jets[i];
+        if (jt.dead || !sb) continue;
+        const mouth = sb.x + sb.spr.w / 2 + jt.dir * (sb.spr.w * 0.45);
+        const len = Math.min(520, Math.max(0, jt.t / 0.12 * 520));
+        const x0 = jt.dir > 0 ? mouth : mouth - len;
+        ctx.globalAlpha = 0.65 + 0.3 * Math.sin(game.t * 40 + i);
+        px(x0, game.floorY - 34, len, 34, col);
+        ctx.globalAlpha = 1;
+        px(x0 + 8, game.floorY - 22, Math.max(0, len - 16), 14, '#ffffff');
+        px(jt.dir > 0 ? x0 : x0 + len - 8, game.floorY - 38, 8, 12, col);
+      }
+    }
+    if (S.kind === 'fountains' && !S.done) {             // лавовые/иные столбы
+      for (let i = 0; i < S.founts.length; i++) {
+        const f = S.founts[i];
+        if (f.done || f.t < f.delay) continue;
+        const k = clamp((f.t - f.delay) / 0.12, 0, 1);
+        const hgt = 150 * k;
+        const wv = 16 + Math.sin(game.t * 30 + f.x) * 4;
+        ctx.globalAlpha = 0.9;
+        px(f.x - wv, game.floorY - hgt, wv * 2, hgt, col);
+        ctx.globalAlpha = 1;
+        px(f.x - wv * 0.45, game.floorY - hgt, wv * 0.9, hgt, '#fff0a0');
+        px(f.x - wv - 8, game.floorY - hgt - 8, wv * 2 + 16, 12, col);
+        px(f.x - 6, game.floorY - hgt - 22, 12, 14, '#fff0a0');
+      }
+    }
+    if (S.kind === 'zones' && !S.done) {                 // корни-шипы / всплеск кислоты
+      const rad = S.def.radius || 52;
+      for (let i = 0; i < S.zones.length; i++) {
+        const z = S.zones[i];
+        if (!z.erupted || z.t > z.delay + 0.3) continue;
+        if (z.life > 0) {
+          ctx.globalAlpha = clamp(1 - (z.t - z.delay) / 0.3, 0, 1);
+          px(z.x - rad * 0.6, game.floorY - 46, 16, 46, col);
+          px(z.x - 8, game.floorY - 62, 16, 20, col);
+          px(z.x + 14, game.floorY - 38, 14, 38, col);
+          ctx.globalAlpha = 1;
+        } else {
+          for (let k = -2; k <= 2; k++) {
+            const sx = z.x + k * 18, hh = k === 0 ? 58 : 36 - Math.abs(k) * 4;
+            px(sx - 6, game.floorY - hh, 12, hh, col);
+            px(sx - 3, game.floorY - hh - 8, 6, 10, col);
+          }
+        }
+      }
+    }
+    if (S.kind === 'volley' && !S.done) {                // летящие серпы
+      for (let i = 0; i < S.shots.length; i++) {
+        const sh = S.shots[i];
+        if (sh.dead) continue;
+        const ds = sh.vx > 0 ? 1 : -1;
+        ctx.globalAlpha = 0.35;
+        px(sh.x - ds * 34, sh.y - 4, 30, 8, col);
+        ctx.globalAlpha = 1;
+        for (let k = 0; k < sh.cells.length; k++) {
+          const c = sh.cells[k];
+          px(sh.x + c.u * ds - 3, sh.y + c.v - 3, 6, 6, col);
+        }
+        px(sh.x - 4, sh.y - 4, 8, 8, '#ffffff');
+      }
+    }
+    if (S.kind === 'ram' && !S.done && sb && S.t >= S.tele && S.ramRun) {   // линии скорости тарана
+      const bx = sb.x + sb.spr.w / 2, by = sb.y;
+      ctx.globalAlpha = 0.5;
+      for (let i = 1; i <= 3; i++) {
+        px(bx - S.ramDir * (sb.spr.w * 0.5 + i * 28), by + 24 + i * 20, 32, 6, col);
+      }
+      ctx.globalAlpha = 1;
     }
     for (let i = 0; i < S.bursts.length; i++) {
       const bu = S.bursts[i];
       const k = clamp(bu.t / 0.35, 0, 1);
       ctx.globalAlpha = 1 - k;
       const r = 14 + k * 26;
-      px(bu.x - r, GROUND_Y - 10 - r * 0.4, r * 2, 10, col);
-      px(bu.x - 8, GROUND_Y - 24 - k * 20, 16, 16, '#fff6c0');
+      px(bu.x - r, game.floorY - 10 - r * 0.4, r * 2, 10, col);
+      px(bu.x - 8, game.floorY - 24 - k * 20, 16, 16, '#fff6c0');
     }
     ctx.globalAlpha = 1;
   }
@@ -2460,6 +3332,8 @@
     const teleT = BOSS_PHASE_TELE[pidx];
     const restT = BOSS_PHASE_REST[pidx];
     const pcx = player.x + 32;
+    if (b.vuln > 0) b.vuln -= dt;
+    if (b.def.fly) { flyBossAI(b, dt, ph, pidx, pcx, spd, teleT); return; }   // летающий босс (орёл)
     const bcx = b.x + b.spr.w / 2;
     const dx = pcx - bcx;
     b.dir = dx < 0 ? -1 : 1;
@@ -2471,7 +3345,7 @@
           const sn = b.superNext; b.superNext = 0;
           if (startSuper(b, sn)) break;
         }
-        b.x += b.dir * spd * dt;
+        b.x += standOffDx(b, b.dir * spd * dt);
         if (b.timer <= 0 && Math.abs(dx) < 420) {
           b.state = 'tele';
           b.timer = teleT;
@@ -2492,12 +3366,12 @@
         break;
       case 'dash':
         b.x += b.dashDir * b.dashSpeed * (1 + pidx * 0.06) * dt;
-        if (b.timer <= 0 || Math.abs(dx) > 560) { b.state = 'rest'; b.timer = restT; }
+        if (b.timer <= 0 || Math.abs(dx) > 560) { b.state = 'rest'; b.timer = restT; b.vuln = restT; }
         break;
       case 'shoot':
         b.shotT -= dt;
         if (b.shotsLeft > 0 && b.shotT <= 0) { bossShoot(b); b.shotsLeft--; b.shotT = 0.38; }
-        if (b.shotsLeft <= 0 && b.shotT <= 0) { b.state = 'rest'; b.timer = restT; }
+        if (b.shotsLeft <= 0 && b.shotT <= 0) { b.state = 'rest'; b.timer = restT; b.vuln = restT; }
         break;
       case 'rest':
         // «отдых» — слабое место: урон x1.6 (см. WEAK_MULT в damageEnemy)
@@ -2506,10 +3380,88 @@
       case 'super':
         // пока идёт супер-атака, босс бездействует: не ходит, не бьёт, не «слабое место»
         wobble = Math.sin(b.t * 36) * 2;
-        if (!game.superAtk || game.superAtk.done) { b.state = 'rest'; b.timer = restT * 1.15; }
+        if (!game.superAtk || game.superAtk.done) { b.state = 'rest'; b.timer = restT * 1.15; b.vuln = b.timer; }
         break;
     }
-    b.y = GROUND_Y - b.spr.h + wobble;
+    b.y = game.floorY - b.spr.h + wobble;
+  }
+
+  // Летающий босс (орёл «ЯРОСТЬ ВЕРШИН»): парит, стреляет с воздуха и пикирует на дино.
+  // Не увернулся — урон, орёл взмывает; увернулся — врезается в землю: 2.4 с лежит оглушённый
+  // и уязвимый (b.vuln > 0: только тогда его можно топтать; урон по нему x1.6 как по слабому месту).
+  function flyBossAI(b, dt, ph, pidx, pcx, spd, teleT) {
+    const hoverY = game.floorY - b.spr.h - 110;
+    const floorY = game.floorY - b.spr.h;
+    b.dir = pcx < b.x + b.spr.w / 2 ? -1 : 1;
+    const dx = pcx - (b.x + b.spr.w / 2);
+    b.timer -= dt;
+    let wobble = 0;
+    switch (b.state) {
+      case 'walk':                               // парение и сближение по горизонтали
+        if (b.superNext) {
+          const sn = b.superNext; b.superNext = 0;
+          if (startSuper(b, sn)) break;
+        }
+        b.x += b.dir * spd * 0.9 * dt;
+        b.y += (hoverY + Math.sin(b.t * 3) * 12 - b.y) * Math.min(1, dt * 4);
+        if (b.timer <= 0 && Math.abs(dx) < 430) {
+          b.next = (b.def.ranged && b.alt) ? 'shoot' : 'dive';
+          b.alt = !b.alt;
+          b.state = 'tele'; b.timer = teleT + 0.2;
+          sfx.roar();
+        }
+        break;
+      case 'tele':                               // замах: взмывает и мигает «!»
+        b.y += (hoverY - 26 - b.y) * Math.min(1, dt * 6);
+        if (b.timer <= 0) {
+          if (b.next === 'shoot') {
+            b.state = 'shoot'; b.shotsLeft = b.def.shots + (ph >= 3 ? 1 : 0); b.shotT = 0; b.timer = 1.8;
+          } else {
+            b.state = 'dash'; b.timer = 1.1;
+            const tx = player.x + 32, ty = player.y + 34;
+            const ddx = tx - (b.x + b.spr.w / 2), ddy = ty - (b.y + b.spr.h / 2);
+            const len = Math.max(1, Math.sqrt(ddx * ddx + ddy * ddy));
+            b.dvx = ddx / len * b.def.diveSpeed; b.dvy = ddy / len * b.def.diveSpeed;
+            sfx.dash();
+          }
+        }
+        break;
+      case 'dash':                               // пикирование на дино
+        b.x += b.dvx * dt; b.y += b.dvy * dt;
+        if (player.iframes <= 0 && game.state === 'play' && aabb(playerBox(), enemyBox(b))) {
+          hurtPlayer(b.dmg * ATK.dive, b.x + b.spr.w / 2);   // попал: урон, орёл взмывает
+          b.state = 'rise'; b.timer = 0.7;
+        } else if (b.y >= floorY || b.timer <= 0) {          // промах: врезался в землю
+          b.y = Math.min(b.y, floorY);
+          b.x = clamp(b.x, game.camX + 10, game.camX + W - b.spr.w - 10);
+          b.state = 'crash'; b.timer = 2.4; b.vuln = 2.4;
+          game.shake = Math.max(game.shake, 0.55);
+          spawnParticles(b.x + b.spr.w / 2, game.floorY - 12, 22, b.def.color);
+          sfx.stomp(); sfx.roar();
+        }
+        break;
+      case 'shoot':                              // обстрел с воздуха
+        b.y += (hoverY + Math.sin(b.t * 3) * 8 - b.y) * Math.min(1, dt * 4);
+        b.shotT -= dt;
+        if (b.shotsLeft > 0 && b.shotT <= 0) { bossShoot(b); b.shotsLeft--; b.shotT = 0.34; }
+        if (b.shotsLeft <= 0 && b.shotT <= 0) { b.state = 'rise'; b.timer = 0.5; }
+        break;
+      case 'crash':                              // лежит на земле: оглушён и уязвим
+        b.y = floorY;
+        wobble = Math.sin(b.t * 42) * 2;
+        if (b.timer <= 0) { b.state = 'rise'; b.timer = 0.9; b.vuln = 0; }
+        break;
+      case 'rise':                               // взлетает обратно
+        b.x += b.dir * spd * 0.4 * dt;
+        b.y += (hoverY - b.y) * Math.min(1, dt * 3.2);
+        if (b.timer <= 0) { b.state = 'walk'; b.timer = rnd(1.4, 2.2) / (1 + pidx * 0.2); }
+        break;
+      case 'super':                              // супер-атака: висит на месте и не бьёт
+        b.y += (hoverY + Math.sin(b.t * 3) * 8 - b.y) * Math.min(1, dt * 4);
+        if (!game.superAtk || game.superAtk.done) { b.state = 'walk'; b.timer = rnd(1.2, 2.0); }
+        break;
+    }
+    b.y += wobble;
   }
 
   function finishBoss() {
@@ -2538,7 +3490,7 @@
     game.projectiles.push({
       type: sh.proj, spr: spr, x: sx, y: sy, w: spr.w, h: spr.h,
       vx: (dx / len) * sh.speed, vy: (dy / len) * sh.speed,
-      dmg: Math.max(2, Math.round(e.dmg * 0.8)),
+      dmg: Math.max(2, Math.round(e.dmg * ATK.shoot)),
       dead: false, t: 0
     });
     sfx.shot();
@@ -2552,7 +3504,7 @@
       pr.x += pr.vx * dt;
       pr.y += (pr.vy || 0) * dt;
       pr.t += dt;
-      if (pr.y > GROUND_Y - 2 || pr.y < -60) { pr.dead = true; continue; }
+      if (pr.y > floorAt(pr.x + pr.w / 2) - 2 || pr.y < game.floorY - 700) { pr.dead = true; continue; }
       if (player.iframes <= 0 && game.state === 'play' &&
           aabb(pbox, { x: pr.x + 4, y: pr.y + 2, w: pr.w - 8, h: pr.h - 4 })) {
         hurtPlayer(pr.dmg, pr.x + pr.w / 2);
@@ -2567,9 +3519,10 @@
   // Летающие монстры атакуют двумя способами: вертикально (дино ровно под ними)
   // или по угловой траектории с прицелом на дино. После пике — сразу вверх, без «приземлений».
   function updateFlyer(e, dt, px) {
-    const hoverY = GROUND_Y - e.spr.h - 96;
-    const floorY = GROUND_Y - e.spr.h - 4;
     const ecx = e.x + e.spr.w / 2;
+    const gy = floorAt(ecx);
+    const hoverY = gy - e.spr.h - 96;
+    const floorY = gy - e.spr.h - 4;
     if (e.mode === 'hover') {
       e.x += e.dir * e.speed * 0.7 * dt;
       e.y += (hoverY + Math.sin(e.t * 3) * 8 - e.y) * Math.min(1, dt * 5);
@@ -2634,16 +3587,20 @@
     }
   }
   // Занята ли точка x (центр монстра, полуширина half) опасной зоной?
+  // Запас 68 px: монстры не подходят к самому краю ямы/озера и не сталкивают туда дино
   function hazardBlocked(cx, half) {
     for (let i = 0; i < game.hazards.length; i++) {
       const h = game.hazards[i];
-      if (cx + half > h.x - 8 && cx - half < h.x + h.w + 8) return true;
+      if (cx + half > h.x - 68 && cx - half < h.x + h.w + 68) return true;
     }
     return false;
   }
   // Свободный участок вокруг cx для патруля: [l, r] по центру монстра
+  // (в пределах своей ячейки рельефа и без луж/пропастей)
   function freeRange(cx, half) {
-    let l = cx - 150, r = cx + 150;
+    const k = Math.floor(cx / HAZ_CELL);
+    let l = Math.max(cx - 150, k * HAZ_CELL + half + 6);
+    let r = Math.min(cx + 150, (k + 1) * HAZ_CELL - half - 6);
     for (let i = 0; i < game.hazards.length; i++) {
       const h = game.hazards[i];
       if (h.x + h.w <= cx) l = Math.max(l, h.x + h.w + half + 26);
@@ -2652,13 +3609,33 @@
     if (l > r) { const m = Math.round((l + r) / 2); l = m; r = m; }
     return { l: l, r: r };
   }
-  // Шаг наземного монстра: в лужу/обрыв не заходит (на краю участка разворачивается),
+  // Уровень пола монстра — поверхность яруса под ним
+  function enemyFloor(e) { return floorAt(e.x + e.spr.w / 2); }
+  // Наземный монстр идёт по ярусу; сошёл с обрыва (или сброшен укусом) — падает вниз, как в Марио.
+  // Возвращает true, пока падает.
+  function fallEnemy(e, dt) {
+    const f = enemyFloor(e);
+    if (e.y + e.spr.h < f - 1) {
+      e.fallV = (e.fallV || 0) + GRAVITY * dt;
+      e.y += e.fallV * dt;
+      if (e.y + e.spr.h >= f) {                    // приземлился на нижний ярус
+        e.y = f - e.spr.h; e.fallV = 0;
+        const fr = freeRange(e.x + e.spr.w / 2, e.spr.w / 2 + 8);
+        e.patrolL = fr.l; e.patrolR = fr.r;
+      }
+      return true;
+    }
+    e.fallV = 0;
+    e.y = f - e.spr.h;
+    return false;
+  }
+  // Шаг наземного монстра: в лужу/обрыв и в уступ вверх не заходит (на краю участка разворачивается),
   // в патруле не выходит за свой отрезок. Никаких телепортов и дёрганья у края.
   function moveEnemy(e, dx) {
     const half = e.spr.w / 2 - 6;
     let nx = e.x + dx;
     let nc = nx + e.spr.w / 2;
-    if (hazardBlocked(nc, half)) {
+    if (hazardBlocked(nc, half) || tierBlocked(nc, half, dx > 0 ? 1 : dx < 0 ? -1 : 0)) {
       if (!e.aggro) { e.dir = -e.dir; e.patrolDir = e.dir; }
       return;
     }
@@ -2667,6 +3644,28 @@
       else if (nc > e.patrolR) { e.dir = -1; e.patrolDir = -1; nx = e.patrolR - e.spr.w / 2; }
     }
     e.x = nx;
+  }
+
+  // Дино и антагонист не занимают одно место: наземный враг/босс подходит на зазор
+  // (спрайты не налезают друг на друга) и встаёт; если оказался ближе зазора (после
+  // выпада или прохода сквозь неуязвимого дино) — сам отступает на зазор. Пройти сквозь
+  // дино можно, только когда он неуязвим (мигает после урона / дэш), а также во время
+  // рывка (charge / дэш босса) — рывки этот шаг не режут.
+  function standOffDx(e, dx) {
+    const p = player;
+    if (!dx || p.iframes > 0) return dx;
+    const eb = enemyBox(e), pb = playerBox();
+    if (eb.y + eb.h <= pb.y || eb.y >= pb.y + pb.h) return dx;   // по вертикали не пересекаются
+    const ecx = e.x + e.spr.w / 2, pcx = p.x + DINO_W / 2;
+    const toP = pcx < ecx ? -1 : 1;                  // направление на дино
+    if (dx * toP <= 0) return dx;                    // шагает в сторону от дино — свободно
+    let need = e.spr.w / 2 + 40;                     // зазор между спрайтами ~8 px (не встаёт вплотную, укус достаёт)
+    const sh = e.def && e.def.shoot;
+    if (sh && !e.def.charge) need = Math.max(need, 140);   // стрелки держат дистанцию, чтобы стрелять
+    const gap = (pcx - ecx) * toP - need;
+    if (gap <= 0) return -toP * Math.min(Math.abs(dx), -gap);   // ближе зазора (после выпада) — отходим на зазор
+    const step = dx * toP;
+    return step <= gap ? dx : toP * gap;             // подойти на зазор и встать
   }
 
   function updateEnemies(dt) {
@@ -2679,22 +3678,23 @@
       if (e.flash > 0) e.flash -= dt;
       if (e.boss) {
         bossAI(e, dt);
-        if (e.state !== 'dash' && e.state !== 'tele') avoidHazard(e);
+        if (!e.fly && e.state !== 'dash' && e.state !== 'tele') avoidHazard(e);
         continue;
       }
       const ecx = e.x + e.spr.w / 2;
       const distP = px - ecx;
-      // отбрасывание от укуса (гаснет за ~0.3 c); в лужу/обрыв монстра не уносит
+      // отбрасывание от укуса (гаснет за ~0.3 c); в лужу/обрыв и в уступ вверх монстра не уносит
       if (e.knockVx) {
         const halfK = e.spr.w / 2 - 6;
-        const nx = e.x + e.knockVx * dt;
-        if (e.flying || !hazardBlocked(nx + e.spr.w / 2, halfK)) e.x = nx;
+        let nx = e.x + e.knockVx * dt;
+        const kdir = e.knockVx > 0 ? 1 : -1;
+        if (e.flying || (!hazardBlocked(nx + e.spr.w / 2, halfK) && !tierBlocked(nx + e.spr.w / 2, halfK, kdir))) e.x = nx;
         e.knockVx *= Math.pow(0.002, dt);
         if (Math.abs(e.knockVx) < 8) e.knockVx = 0;
       }
       if (e.stun > 0) {
         e.stun -= dt;                          // оглушён: стоит, не атакует
-        if (!e.flying) e.y = GROUND_Y - e.spr.h;
+        if (!e.flying) fallEnemy(e, dt);
         continue;
       }
       if (e.flying) {
@@ -2714,37 +3714,42 @@
           } else e.dir = e.patrolDir;
         }
         const ch = e.def.charge, sh = e.def.shoot;
+        const ml = (!ch && !sh) ? MELEE : null;   // простые монстры: короткий выпад с места
         if (e.tele > 0) {
           e.tele -= dt;                        // замах: стоит и мигает «!»
           if (e.tele <= 0) {
             if (e.nextShot) { e.nextShot = false; enemyShoot(e); }
-            else { e.dashT = ch.dur; e.dashDir = e.dir; sfx.dash(); }
+            else { const c = ch || MELEE; e.dashT = c.dur; e.dashDir = e.dir; e.lunge = !ch; sfx.dash(); }
           }
         } else if (e.dashT > 0) {
           e.dashT -= dt;
-          moveEnemy(e, e.dashDir * ch.speed * dt);   // рывок в сторону игрока (не в лужу)
+          moveEnemy(e, e.dashDir * (ch || MELEE).speed * dt);   // рывок/выпад в сторону игрока (не в лужу)
+          if (e.lunge && aabb(playerBox(), enemyBox(e))) e.dashT = 0;   // выпад не пролетает сквозь дино
           if (Math.random() < 0.35) spawnParticles(e.x + e.spr.w / 2, e.y + e.spr.h - 4, 1, e.color);
         } else {
-          moveEnemy(e, e.dir * e.speed * dt);
-          if ((ch || sh) && e.ai !== 'fly') {
+          moveEnemy(e, standOffDx(e, e.dir * e.speed * dt));   // подходит на дистанцию зазора
+          if ((ch || sh || ml) && e.ai !== 'fly') {
             e.atkCd -= dt;
             const ad = Math.abs(distP);
-            if (e.atkCd <= 0 && ad > 100) {
+            if (e.atkCd <= 0) {                // абилки доступны и вплотную: близость не блокирует атаку
               if (ch && ad < ch.range) {
-                e.tele = ch.tele; e.dashDir = e.dir; e.nextShot = false;
+                e.tele = ch.tele; e.dashDir = e.dir; e.nextShot = false; e.lunge = false;
                 e.atkCd = ch.cd * rnd(0.9, 1.25); sfx.warn(); sfx.snarl();
               } else if (sh && ad < sh.range) {
-                e.tele = sh.tele; e.nextShot = true;       // замах перед выстрелом
+                e.tele = sh.tele; e.nextShot = true;       // замах перед выстрелом (в т.ч. в упор)
                 e.atkCd = sh.cd * rnd(0.9, 1.25); sfx.warn(); sfx.snarl();
+              } else if (ml && ad < ml.range) {
+                e.tele = ml.tele; e.dashDir = e.dir; e.nextShot = false; e.lunge = true;
+                e.atkCd = ml.cd * rnd(0.9, 1.25); sfx.warn(); sfx.snarl();
               }
             }
           }
         }
         if (e.ai === 'hop') {
           e.hopT += dt;
-          e.y = GROUND_Y - e.spr.h - Math.abs(Math.sin(e.hopT * 3.4)) * 16;
+          if (!fallEnemy(e, dt)) e.y -= Math.abs(Math.sin(e.hopT * 3.4)) * 16;
         } else {
-          e.y = GROUND_Y - e.spr.h;
+          fallEnemy(e, dt);
         }
       }
     }
@@ -2759,8 +3764,9 @@
         const min = (a.spr.w + b.spr.w) * 0.36;
         if (Math.abs(d) < min && Math.abs(a.y - b.y) < 44) {
           const push = (min - Math.abs(d)) * (d < 0 ? -1 : 1) * dt * 6;
-          if (!hazardBlocked(a.x + a.spr.w / 2 + push, a.spr.w / 2 - 6)) a.x += push;
-          if (!hazardBlocked(b.x + b.spr.w / 2 - push, b.spr.w / 2 - 6)) b.x -= push;
+          const pdir = push > 0 ? 1 : -1;
+          if (!hazardBlocked(a.x + a.spr.w / 2 + push, a.spr.w / 2 - 6) && !tierBlocked(a.x + a.spr.w / 2 + push, a.spr.w / 2 - 6, pdir)) a.x += push;
+          if (!hazardBlocked(b.x + b.spr.w / 2 - push, b.spr.w / 2 - 6) && !tierBlocked(b.x + b.spr.w / 2 - push, b.spr.w / 2 - 6, -pdir)) b.x -= push;
         }
       }
     }
@@ -2770,13 +3776,15 @@
       for (let i = 0; i < game.enemies.length; i++) {
         const e = game.enemies[i];
         if (e.dead || e.dying) continue;
+        if (e.boss && e.state === 'crash') continue;   // орёл врезался в землю — лежит безвредно (уязвим)
+        if (bossRamming(e)) continue;                  // таран бьёт уроном супер-атаки (см. updateSuper)
         // падаем сверху на монстра — это топтание (его обрабатывает stompCheck), а не удар
         if (p.vy > 0 && p.y + DINO_H <= e.y + e.spr.h * 0.72) continue;
         if (aabb(pb, enemyBox(e))) {
           // рывок (атака) бьёт сильнее обычного касания — телеграфы важно читать
           let dm = e.dmg;
-          if (e.boss && e.state === 'dash') dm *= BOSS_DASH_DMG;
-          else if (e.dashT > 0) dm *= CHARGE_DMG;
+          if (e.boss && e.state === 'dash') dm *= ATK.bossDash;
+          else if (e.dashT > 0 && !e.lunge) dm *= ATK.charge;
           hurtPlayer(dm, e.x + e.spr.w / 2);
           break;
         }
@@ -2786,6 +3794,7 @@
 
   function updatePlay(dt) {
     game.runTime += dt;
+    game.floorY = floorAt(player.x + DINO_W / 2);   // пол под дино (арена босса ровная)
     updatePlayer(dt);
     updateEnemies(dt);
     updateSuper(dt);
@@ -2797,21 +3806,27 @@
     if (game.bossPending > 0) {
       game.bossPending -= dt;
       if (game.bossPending <= 0) spawnBoss();
-    } else if (!game.bossSpawned && game.kills < KILLS_PER_LEVEL) {
+    } else if (!game.bossSpawned && game.kills < killsNeeded()) {
       const lv = LEVELS[game.level];
+      const dsc = dpsScale();                 // ДПС вырос — монстры чаще и толпой
       game.spawnT -= dt;
       let alive = 0;
       for (let i = 0; i < game.enemies.length; i++) {
         if (!game.enemies[i].dead && !game.enemies[i].boss) alive++;
       }
-      if (game.spawnT <= 0 && alive < lv.maxAlive) {
+      if (game.spawnT <= 0 && alive < Math.min(24, Math.max(1, Math.round(lv.maxAlive * dsc)))) {
         spawnEnemy(pick(lv.pool));
-        game.spawnT = lv.spawnEvery * diffMuls().spawn * rnd(0.85, 1.3);
+        game.spawnT = lv.spawnEvery * diffMuls().spawn * rnd(0.85, 1.3) / dsc;
       }
     }
 
     if (game.banner) { game.banner.t += dt; if (game.banner.t > game.banner.dur) game.banner = null; }
     game.camX = player.x + DINO_W / 2 - W / 2;   // дино всегда в центре экрана
+    // камера едет по высоте плавно: цель — ярус, на котором стоит дино (подъём на 7 ярусов
+    // не выкидывает дино за экран — картинка поднимается вместе с ним)
+    const wantYo = tierAt(player.x + DINO_W / 2) * TIER_STEP;
+    game.camYo += (wantYo - game.camYo) * Math.min(1, dt * 3.4);
+    if (Math.abs(wantYo - game.camYo) < 0.5) game.camYo = wantYo;
     if (game.shake > 0) game.shake = Math.max(0, game.shake - dt * 1.7);
     game.enemies = game.enemies.filter(function (e) { return !e.dead; });
   }
@@ -2838,6 +3853,7 @@
     if (game.state !== 'play') return;
     game.state = 'pause';
     pauseHelp = 0;
+    biomesOpen = false; biomesWorld = -1;
     clearTouch();
     sfx.bite(1);
   }
@@ -2846,6 +3862,7 @@
     if (game.state !== 'pause') return;
     game.state = 'play';
     pauseHelp = 0;
+    biomesOpen = false; biomesWorld = -1;
     for (const k in keys) keys[k] = false;
   }
 
@@ -2875,6 +3892,7 @@
     switch (game.state) {
       case 'title':
         game.camX += dt * 70;
+        game.camYo = 0;
         updateParticles(dt);
         break;
       case 'play':
@@ -2920,6 +3938,14 @@
     const x = Math.round(p.x) + p.facing * lunge - (flip ? extra : 0);
     const y = Math.round(p.y);
     const blink = p.iframes > 0 && Math.floor(p.iframes * 18) % 2 === 0;
+    // тонет в зыбучем песке — видна только часть над поверхностью песка (clip по линии лунки)
+    const sinkClip = p.sinkT > 0;
+    if (sinkClip) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x - 200, -300, 600, (p.sinkH ? p.sinkH.y : GROUND_Y) + SINK_SURF + 300);
+      ctx.clip();
+    }
     if (blink) ctx.globalAlpha = 0.45;
     ctx.drawImage(flip ? spr.flipped : spr.normal, x, y);
     if (p.hurtFlash > 0) {
@@ -2932,6 +3958,7 @@
       ctx.drawImage(spr.flash, x, y);
     }
     ctx.globalAlpha = 1;
+    if (sinkClip) ctx.restore();
   }
 
   function drawEnemy(e) {
@@ -2939,7 +3966,7 @@
     const x = Math.round(e.x), y = Math.round(e.y);
     const w = e.spr.w, h = e.spr.h;
     // замах (телеграф): рывок наземного врага, пикирование мухи или атака босса
-    const tele = e.tele > 0 || e.mode === 'tele' || (e.boss && e.state === 'tele');
+    const tele = e.tele > 0 || e.mode === 'tele' || (e.boss && e.state === 'tele') || bossRamming(e);
     if (e.dying) ctx.globalAlpha = clamp(e.dyingT / 1.3 + 0.15, 0, 1);
     ctx.drawImage(flip ? e.spr.flipped : e.spr.normal, x, y);
     if (tele) {
@@ -2950,18 +3977,13 @@
       ctx.globalAlpha = clamp(e.flash / 0.12, 0, 1);
       ctx.drawImage(e.spr.flash, x, y);
     }
+    if (e.boss && e.invuln && e.state === 'super') {   // босс неуязвим (супер-атака): мерцающая броня
+      ctx.globalAlpha = 0.18 + 0.16 * Math.sin(game.t * 16);
+      ctx.drawImage(e.spr.flash, x, y);
+    }
     ctx.globalAlpha = 1;
 
-    // шипы: подсказка, что топтать этого монстра нельзя
-    if (e.spiky && !e.dying) {
-      const sx = [0.26, 0.5, 0.74];
-      ctx.fillStyle = '#e8f0f8';
-      for (let i = 0; i < sx.length; i++) {
-        const bx = Math.round(x + w * sx[i]) - 4;
-        ctx.fillRect(bx, y - 2, 8, 4);
-        ctx.fillRect(bx + 2, y - 6, 4, 4);
-      }
-    }
+    // шипы-подсказки над головой не рисуем: колючесть показывают сами спрайты (ёжик, оса, скорпион…)
     // оглушение: звёздочки над головой
     if (e.stun > 0 && !e.dying) {
       ctx.fillStyle = '#ffe66a';
@@ -2972,8 +3994,8 @@
     }
     if (tele) text('!', Math.round(x + w / 2), Math.round(y - 36), 22, '#ff6a4a', 'center');
 
-    // слабое место босса (состояние «отдых»): прицел-уголки и стрелка
-    if (e.boss && e.state === 'rest' && !e.dying) {
+    // слабое место босса (уязвимость: «отдых» или упавший орёл): прицел-уголки и стрелка
+    if (e.boss && (e.vuln > 0 || e.state === 'rest') && !e.dying) {
       ctx.globalAlpha = (Math.floor(game.t * 10) % 2 === 0) ? 1 : 0.4;
       ctx.fillStyle = '#ffe66a';
       const L = 14, T = 4;
@@ -3013,31 +4035,60 @@
     ctx.globalAlpha = 1;
   }
 
-  // Опасный ландшафт по-биомному: жидкость — открытая гладь (без «крышки»),
-  // зыбучий песок — песчаная лунка-воронка, обрыв — просто разрыв земли с фоном биома.
+  // Кувшинки / льдины / камни-островки на озёрах
+  const PAD_PAL = {
+    lily:  { top: '#4fae4a', light: '#7fd96a', dark: '#2e7a3a', deco: '#ffd6e8' },
+    floe:  { top: '#dcefff', light: '#ffffff', dark: '#a8d4f0', deco: '#6fa8d8' },
+    stone: { top: '#55617a', light: '#8a98ab', dark: '#2f3a4c', deco: '#ff6a2a' }
+  };
+  function drawPad(pd, kind, t) {
+    const x = Math.round(pd.x), w = Math.round(pd.w), y = Math.round(pd.y);
+    const pal = PAD_PAL[kind] || PAD_PAL.lily;
+    const bob = Math.round(Math.sin(t * 2.2 + x * 0.03) * 2);      // покачивание на волне
+    px(x - 6, y + 8 + bob, w + 12, 4, pal.dark);                   // тень на воде
+    px(x - 2, y + 2 + bob, w + 4, 8, pal.top);
+    px(x + 4, y + bob, w - 8, 4, pal.light);
+    px(x + 4, y + 10 + bob, w - 8, 4, pal.dark);
+    if (kind === 'lily') {
+      px(x + w - 20, y + 4 + bob, 8, 4, pal.dark);                 // вырез листа
+      px(x + 10, y - 4 + bob, 4, 4, pal.deco);                     // цветок
+      px(x + 14, y - 8 + bob, 4, 8, pal.deco);
+      px(x + w - 26, y + 2 + bob, 4, 4, pal.light);
+    } else if (kind === 'floe') {
+      px(x + 8, y + 4 + bob, 10, 4, pal.deco);                     // грань льдины
+      px(x + w - 22, y + 8 + bob, 12, 4, pal.deco);
+    } else {
+      px(x + 8, y + 10 + bob, w - 16, 8, pal.dark);                // тело камня
+      px(x + 14, y + 2 + bob, 4, 4, pal.deco);                     // тлеющие угольки
+      px(x + w - 18, y + 6 + bob, 4, 4, pal.deco);
+    }
+  }
+
+  // Опасный ландшафт по-биомному: жидкость — открытая гладь (озеро с кувшинками),
+  // зыбучий песок — песчаная чаша-лунка (дино тонет), обрыв — просто разрыв земли с фоном биома.
   function drawHazards(lv) {
     const hv = lv.hazard, t = game.t;
     for (let i = 0; i < game.hazards.length; i++) {
       const h = game.hazards[i];
-      const x = Math.round(h.x), w = Math.round(h.w);
+      const x = Math.round(h.x), w = Math.round(h.w), gy = h.y;
       if (x + w < game.camX - 40 || x > game.camX + W + 40) continue;
-      const kind = hv.kind || 'liquid';
+      const kind = h.kind || hv.kind || 'liquid';
       if (kind === 'chasm') {
         // обрыв: в проёме виден задний фон этого биома, ниже ступени уходят в тьму
-        px(x, GROUND_Y, w, H - GROUND_Y, hv.bgc || '#101724');
-        px(x, GROUND_Y + 38, w, H - GROUND_Y - 38, hv.deep || '#0a0d16');
-        px(x, GROUND_Y + 76, w, H - GROUND_Y - 76, '#05070c');
+        px(x, gy, w, PIT_DEPTH, hv.bgc || '#101724');
+        px(x, gy + 38, w, PIT_DEPTH - 38, hv.deep || '#0a0d16');
+        px(x, gy + 76, w, PIT_DEPTH - 76, '#05070c');
         // рваные края обрыва: выступы породы по бортам
-        px(x - 10, GROUND_Y - 4, 12, 10, hv.edge);
-        px(x + w - 2, GROUND_Y - 4, 12, 10, hv.edge);
-        px(x - 4, GROUND_Y + 6, 8, 18, hv.edge);
-        px(x + w - 4, GROUND_Y + 6, 8, 18, hv.edge);
-        px(x - 4, GROUND_Y + 30, 4, 28, hv.deep || '#101724');
-        px(x + w, GROUND_Y + 30, 4, 28, hv.deep || '#101724');
+        px(x - 10, gy - 4, 12, 10, hv.edge);
+        px(x + w - 2, gy - 4, 12, 10, hv.edge);
+        px(x - 4, gy + 6, 8, 18, hv.edge);
+        px(x + w - 4, gy + 6, 8, 18, hv.edge);
+        px(x - 4, gy + 30, 4, 28, hv.deep || '#101724');
+        px(x + w, gy + 30, 4, 28, hv.deep || '#101724');
         if (hv.stars) {
           for (let j = 0; j < 5; j++) {
             const sx = x + 8 + ((j * 23 + 11) % Math.max(12, w - 16));
-            const sy = GROUND_Y + 8 + ((j * 17) % 30);
+            const sy = gy + 8 + ((j * 17) % 30);
             ctx.globalAlpha = 0.4 + 0.5 * Math.abs(Math.sin(t * 1.6 + j * 1.9 + i));
             px(sx, sy, 2, 2, '#e8f0ff');
           }
@@ -3046,45 +4097,89 @@
         continue;
       }
       if (kind === 'sand') {
-        // зыбучий песок: песчаная лунка-воронка, песчинки сползают к центру
-        px(x - 10, GROUND_Y - 6, w + 20, 8, hv.surf);         // приподнятый бортик дюны
-        px(x - 4, GROUND_Y - 2, w + 8, 6, hv.edge);
-        px(x, GROUND_Y, w, H - GROUND_Y, hv.deep);            // тёмная впадина
-        for (let j = 0; j < 5; j++) {
-          const ins = Math.round(2 + j * (w * 0.09));
-          const ry = GROUND_Y + 2 + j * 11;
-          if (w - ins * 2 <= 6) break;
-          px(x + ins, ry, w - ins * 2, 11, j % 2 === 0 ? hv.body : hv.surf);
-          px(x + ins, ry, w - ins * 2, 2, j % 2 === 0 ? hv.surf : hv.body);
+        // зыбучий песок: песчаная чаша-лунка в грунте — поверхность песка ниже земли,
+        // склоны-скаты уводят к воронке; «крышки» и бортика над землёй нет
+        const cx = x + w / 2, hw = w / 2, lip = SINK_SURF;
+        px(x, gy, w, PIT_DEPTH, hv.deep);             // открытая чаша: тень над песком
+        for (let dx = 0; dx < w; dx += 4) {                    // песок лежит чашей: в центре ниже
+          const u = 1 - Math.pow((dx + 2 - hw) / hw, 2);       // 1 в центре, 0 у краёв
+          const wave = Math.sin(t * 3 + (x + dx) * 0.08) * 2 * u;
+          const yy = Math.round(gy + lip * u + wave);
+          px(x + dx, yy, 4, 6, hv.surf);                       // светлый песок на поверхности
+          px(x + dx, yy + 6, 4, gy + PIT_DEPTH - yy - 6, hv.body);          // толща песка
+          const dy2 = Math.round(yy + 22 + (1 - u) * 8);
+          if (dy2 < gy + PIT_DEPTH) px(x + dx, dy2, 4, 4, hv.edge);         // прослойка
+          const dy3 = Math.round(yy + 48);
+          if (dy3 < gy + PIT_DEPTH) px(x + dx, dy3, 4, gy + PIT_DEPTH - dy3, hv.deep);   // глубже — темнее
         }
-        const cx = x + w / 2;
-        for (let j = 0; j < 6; j++) {                          // песчинки кружатся и оседают
-          const a = t * (1.4 + (j % 2) * 0.5) + j * 1.7 + i;
-          const rx = Math.cos(a) * (w * 0.34 - j * 3);
-          const gy2 = GROUND_Y + 12 + ((t * 26 + j * 15) % 46);
-          px(cx + rx, gy2, 4, 4, j % 2 ? hv.bubb : hv.edge);
+        // воронка в центре: песок кружится и уходит вниз
+        const vy = gy + lip + 12, rr = Math.max(8, Math.round(w * 0.13));
+        pxCircle(cx, vy, rr + 4, hv.edge);
+        pxCircle(cx, vy, rr, hv.body);
+        pxCircle(cx, vy + 2, Math.max(4, Math.round(rr * 0.5)), hv.deep);
+        for (let j = 0; j < 5; j++) {                          // кружащиеся песчинки
+          const a = t * (1.8 + (j % 2) * 0.5) + j * 1.7 + i;
+          const rx = Math.cos(a) * (rr + 10 - j * 2);
+          const gy2 = vy - 6 + Math.sin(a) * 3 + j * 2;
+          px(cx + rx, gy2, 4, 4, j % 2 ? hv.bubb : hv.surf);
         }
-        const dip = Math.round(4 + Math.abs(Math.sin(t * 2.2 + i)) * 4);   // воронка в центре
-        px(cx - 12, GROUND_Y + 40 - dip, 24, dip + 6, hv.deep);
-        px(cx - 4, GROUND_Y + 46, 8, 10, '#000000');
         continue;
       }
       // жидкость: открытая гладь, берега — только по краям
-      px(x - 6, GROUND_Y - 2, 8, 12, hv.edge);
-      px(x + w - 2, GROUND_Y - 2, 8, 12, hv.edge);
-      px(x, GROUND_Y, w, H - GROUND_Y, hv.deep);
-      const lvl = GROUND_Y + 10;
+      px(x - 6, gy - 2, 8, 12, hv.edge);
+      px(x + w - 2, gy - 2, 8, 12, hv.edge);
+      px(x, gy, w, PIT_DEPTH, hv.deep);
+      const lvl = gy + 10;
       for (let dx = 0; dx < w; dx += 4) {
         const dy = Math.round(Math.sin((x + dx) * 0.09 + t * 3.4) * 3);
-        px(x + dx, lvl + dy, 4, H - lvl, hv.body);
+        px(x + dx, lvl + dy, 4, gy + PIT_DEPTH - lvl, hv.body);
         px(x + dx, lvl + dy, 4, 4, hv.surf);
       }
       for (let j = 0; j < 3; j++) {
         const bx = x + 10 + Math.floor(Math.abs(Math.sin(t * 1.7 + j * 2.1 + i)) * Math.max(1, w - 20));
         px(bx, lvl - 6, 4, 4, hv.bubb);
       }
-      if (hv.pebbles) { px(x + 6, GROUND_Y - 8, 10, 8, hv.edge); px(x + w - 20, GROUND_Y - 10, 8, 10, hv.edge); }
+      if (hv.pebbles) { px(x + 6, gy - 8, 10, 8, hv.edge); px(x + w - 20, gy - 10, 8, 10, hv.edge); }
+      if (h.pads) for (let j = 0; j < h.pads.length; j++) drawPad(h.pads[j], h.pad || 'lily', t);
     }
+  }
+
+  // ---- Рельеф: сплошные уступы-ярусы с грунтом, как в Марио ----
+  // Верхний слой (трава/песок/снег/порода/лава/луна/палуба) и толщу грунта рисует родная
+  // земля биома (lv.ground), обрезанная по ячейке рельефа; на стыке ярусов — отвесный обрыв.
+  function drawTerrain(lv, flat) {
+    const camX = game.camX, camYo = Math.round(game.camYo) || 0;
+    const tp = lv.terrain || {};
+    const k0 = Math.floor((camX - PIX) / HAZ_CELL), k1 = Math.floor((camX + W + PIX) / HAZ_CELL);
+    const edges = [];
+    for (let k = k0; k <= k1; k++) {
+      const sx0 = k * HAZ_CELL - camX;
+      const x0 = Math.max(-PIX, Math.round(sx0)), x1 = Math.min(W + PIX, Math.round(sx0 + HAZ_CELL));
+      if (x1 <= x0) continue;
+      const tier = flat ? 0 : tierAt(k * HAZ_CELL + HAZ_CELL / 2);
+      const sy = GROUND_Y - tier * TIER_STEP + camYo;          // поверхность яруса на экране
+      if (!flat) {
+        const tl = tierAt(k * HAZ_CELL - 1);                   // ярус слева — на стыке обрыв/уступ
+        if (tl !== tier) edges.push({ x: Math.round(sx0), y: Math.min(sy, GROUND_Y - tl * TIER_STEP + camYo) });
+      }
+      if (sy - 28 >= H) continue;                              // ярус целиком под экраном
+      const top = Math.max(0, sy - 28);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, top, x1 - x0, H - top + PIX);
+      ctx.clip();
+      GY = sy;                                                 // земля биома рисуется от этой линии
+      lv.ground(camX, game.t);
+      ctx.restore();
+    }
+    // отвесные обрывы на стыках ярусов: тёмный скос + кромка земли биома
+    for (let i = 0; i < edges.length; i++) {
+      const e = edges[i];
+      if (e.x < -10 || e.x > W + 10 || e.y >= H) continue;
+      px(e.x - 4, e.y, 12, H - e.y + PIX, tp.dark || '#2a2a2a');
+      px(e.x - 2, e.y, 8, 8, tp.edge || tp.top || '#4a4a4a');
+    }
+    GY = GROUND_Y + Math.round(camYo * 0.8);
   }
 
   function drawFloaters() {
@@ -3100,19 +4195,21 @@
   function drawWorld() {
     const isTitle = game.state === 'title';
     const lv = LEVELS[isTitle ? 0 : game.level];
+    const camYo = isTitle ? 0 : Math.round(game.camYo) || 0;
+    GY = GROUND_Y + Math.round(camYo * 0.8);     // горизонт фона едет за камерой по высоте
     lv.bg(game.camX, game.t);
-    lv.ground(game.camX, game.t);
+    drawTerrain(lv, isTitle);
 
     if (isTitle) {
       const spr = (Math.floor(game.t / 0.1) % 2 === 0) ? SPR.dinoWalkB : SPR.dinoWalkA;
       ctx.drawImage(spr.normal, 120, GROUND_Y - DINO_H);
       ctx.drawImage(SPR.slime.normal, Math.round(500 + Math.sin(game.t * 0.7) * 24),
         GROUND_Y - SPR.slime.h - Math.abs(Math.sin(game.t * 4)) * 8);
-      ctx.drawImage(SPR.beetle.normal, Math.round(590 + Math.cos(game.t * 0.5) * 18), GROUND_Y - SPR.beetle.h);
+      ctx.drawImage(SPR.hedgehog.normal, Math.round(590 + Math.cos(game.t * 0.5) * 18), GROUND_Y - SPR.hedgehog.h);
       drawParticles();
     } else {
       ctx.save();
-      ctx.translate(-Math.round(game.camX), 0);   // камера: мир рисуется со сдвигом
+      ctx.translate(-Math.round(game.camX), camYo);   // камера: мир рисуется со сдвигом (и по высоте)
       drawHazards(lv);
       drawSuperMarks();
       for (let i = 0; i < game.enemies.length; i++) {
@@ -3126,6 +4223,7 @@
       drawFloaters();
       ctx.restore();
     }
+    GY = GROUND_Y + Math.round(camYo * 0.8);
     drawWeather(lv, game.camX, game.t);
   }
 
@@ -3190,13 +4288,18 @@
       pi++;
     }
 
-    const px0 = W - 22 - KILLS_PER_LEVEL * 14;
-    text('МОНСТРЫ ' + game.kills + '/' + KILLS_PER_LEVEL, px0 - 8, 17, 12, '#b9cadd', 'right');
-    for (let i = 0; i < KILLS_PER_LEVEL; i++) {
-      const on = i < game.kills;
-      ctx.fillStyle = on ? '#ffd85a' : '#2b3a4d';
-      ctx.fillRect(px0 + i * 14, 15, 10, 13);
-      if (on) { ctx.fillStyle = '#fff3b0'; ctx.fillRect(px0 + i * 14, 15, 10, 2); }
+    const need = killsNeeded();                  // растёт вместе с ДПС игрока (см. dpsScale)
+    const px0 = W - 22 - Math.min(need, 12) * 14;
+    text('МОНСТРЫ ' + game.kills + '/' + need, px0 - 8, 17, 12, '#b9cadd', 'right');
+    if (need <= 12) {
+      for (let i = 0; i < need; i++) {
+        const on = i < game.kills;
+        ctx.fillStyle = on ? '#ffd85a' : '#2b3a4d';
+        ctx.fillRect(px0 + i * 14, 15, 10, 13);
+        if (on) { ctx.fillStyle = '#fff3b0'; ctx.fillRect(px0 + i * 14, 15, 10, 2); }
+      }
+    } else {
+      drawBar(px0, 15, 160, 13, game.kills / need, '#ffd85a');   // убийств много — полоса вместо пипсов
     }
 
     const b = game.boss;
@@ -3212,8 +4315,9 @@
         ctx.fillRect(fx - 1, 66, 2, 16);
       }
       text('ФАЗА ' + b.phase, W / 2 - 194, 68, 12, '#ffb3b3', 'right');
-      if (b.state === 'rest' && Math.floor(game.t * 6) % 2 === 0) text('СЛАБОЕ МЕСТО!', W / 2 + 194, 68, 12, '#ffe66a', 'left');
-      if (b.state === 'super' && game.superAtk && !game.superAtk.done) text('СУПЕР!', W / 2 + 194, 68, 12, '#ff9a6a', 'left');
+      if (b.invuln && b.state === 'super') text('НЕУЯЗВИМ!', W / 2 + 194, 68, 12, '#9fd4ff', 'left');
+      else if ((b.state === 'rest' || b.state === 'crash' || b.vuln > 0) && Math.floor(game.t * 6) % 2 === 0) text('СЛАБОЕ МЕСТО!', W / 2 + 194, 68, 12, '#ffe66a', 'left');
+      else if (b.state === 'super' && game.superAtk && !game.superAtk.done) text('СУПЕР!', W / 2 + 194, 68, 12, '#ff9a6a', 'left');
     }
 
     if (game.banner) {
@@ -3241,8 +4345,12 @@
     }
   }
 
-  let screenRects = [], dmgRects = [], helpRects = [];
+  let screenRects = [], dmgRects = [], helpRects = [], touchRects = [], balOpenRects = [], balRects = [], balBtnRects = [];
+  let biomeOpenRects = [], biomeRects = [];
+  let balOpen = false, balSel = 0, balTop = 0, balMsg = '';
+  let biomesOpen = false, biomesSel = 0, biomesWorld = -1;   // меню БИОМЫ: -1 — список локаций, >=0 — монстры локации
   const SCREEN_MODES = ['СВОБОДНО', 'ГОРИЗОНТ', 'ВЕРТИКАЛЬ'];
+  const TOUCH_MODES = ['АВТО', 'ВКЛ', 'ВЫКЛ'];
   function drawSlider(x, y, w, h, label, parts, val, rects) {
     text(label, x - 12, y + 5, 12, '#9fb4cd', 'right');
     const n = parts.length, sw = Math.round((w - (n - 1) * 6) / n);
@@ -3280,8 +4388,8 @@
     ctx.fillStyle = 'rgba(6,12,20,0.93)';
     ctx.fillRect(0, 0, W, H);
     text('БОССЫ: СУПЕР-АТАКИ', W / 2, 8, 24, '#ffe66a', 'center');
-    text('На 2-й и 3-й фазе босс замирает и проводит супер-атаку: пока она идёт, он стоит и не бьёт.', W / 2, 40, 12, '#b8cbe0', 'center');
-    text('Метеоры: урон x3, спасает один проход без меток. Волны и точечные удары: урон x2.', W / 2, 56, 12, '#b8cbe0', 'center');
+    text('Ф2 и Ф3 — супер-атаки: босс стоит и не бьёт; у ЖАБЫ в Ф2 он ещё и неуязвим.', W / 2, 40, 12, '#b8cbe0', 'center');
+    text('Метеоры бьют на x6 от касания (спасает проход), волны/лучи/сгустки и прочее — на x4.', W / 2, 56, 12, '#b8cbe0', 'center');
     const list = bossHelpList();
     const per = 5, pages = Math.max(1, Math.ceil(list.length / per));
     const page = clamp(pauseHelp, 1, pages);
@@ -3310,10 +4418,134 @@
     nav(300, 200, 'НАЗАД', 'back', true);
     text('СТР. ' + page + ' / ' + pages, W / 2, 381, 12, '#7f95ae', 'center');
   }
+  // Меню «БИОМЫ»: список всех локаций → монстры выбранной локации с краткими описаниями
+  function drawBiomes() {
+    ctx.fillStyle = 'rgba(6,12,20,0.95)';
+    ctx.fillRect(0, 0, W, H);
+    biomeRects = [];
+    const nav = function (x, w, label, act) {
+      biomeRects.push({ x: x, y: 402, w: w, h: 36, act: act });
+      ctx.fillStyle = '#14202e';
+      ctx.fillRect(x, 402, w, 36);
+      ctx.fillStyle = '#ffd85a';
+      ctx.fillRect(x, 402, w, 3); ctx.fillRect(x, 435, w, 3);
+      ctx.fillRect(x, 402, 3, 36); ctx.fillRect(x + w - 3, 402, 3, 36);
+      text(label, x + w / 2, 411, 14, '#ffffff', 'center');
+    };
+    if (biomesWorld < 0) {                              // список локаций (2 колонки)
+      text('БИОМЫ', W / 2, 10, 26, '#ffe66a', 'center');
+      text('Выбери локацию — покажу её монстров и босса', W / 2, 44, 12, '#9fb4cd', 'center');
+      for (let i = 0; i < WORLDS.length; i++) {
+        const col = i % 2, row = Math.floor(i / 2);
+        const x = 30 + col * 372, y = 64 + row * 58;
+        const sel = i === biomesSel;
+        const wd = WORLDS[i], bd = BOSSES[wd.boss];
+        ctx.fillStyle = sel ? '#22364c' : '#111a24';
+        ctx.fillRect(x, y, 362, 50);
+        ctx.fillStyle = sel ? '#ffe66a' : '#2f4761';
+        ctx.fillRect(x, y, 4, 50); ctx.fillRect(x + 358, y, 4, 50);
+        text(wd.name, x + 14, y + 8, 14, sel ? '#ffffff' : '#cfdcea', 'left');
+        text('БОСС: ' + (bd ? bd.name : '—'), x + 14, y + 28, 11, '#9fb4cd', 'left');
+        biomeRects.push({ x: x, y: y, w: 362, h: 50, act: 'world', i: i });
+      }
+      text('↑↓ выбор · Пробел/клик — открыть · Esc — назад', W / 2, 381, 11, '#7f95ae', 'center');
+      nav(300, 200, 'НАЗАД', 'close');
+    } else {                                            // монстры выбранной локации
+      const wd = WORLDS[biomesWorld] || WORLDS[0];
+      const bd = BOSSES[wd.boss];
+      text(wd.name.toUpperCase(), W / 2, 10, 24, '#ffe66a', 'center');
+      text('БОСС ЛОКАЦИИ: ' + (bd ? bd.name : '—'), W / 2, 44, 12, '#ffb3b3', 'center');
+      const ids = wd.pool.filter(function (v, k, a) { return a.indexOf(v) === k; });
+      for (let i = 0; i < ids.length; i++) {
+        const t = ENEMY_TYPES[ids[i]];
+        const y = 72 + i * 82;
+        ctx.fillStyle = '#111a24';
+        ctx.fillRect(60, y, 680, 70);
+        ctx.fillStyle = '#2f4761';
+        ctx.fillRect(60, y, 4, 70); ctx.fillRect(736, y, 4, 70);
+        text(t.name, 80, y + 10, 16, '#ffd85a', 'left');
+        text(t.desc || '', 80, y + 38, 12, '#cfdcea', 'left');
+      }
+      text('Опасность локации: ' + (wd.hazard ? wd.hazard.name : '—'), W / 2, 330, 12, '#9fb4cd', 'center');
+      text('Esc — к списку локаций', W / 2, 381, 11, '#7f95ae', 'center');
+      nav(300, 200, 'К СПИСКУ', 'back');
+    }
+  }
+  // Меню БАЛАНС: правка характеристик монстров/боссов и коэффициентов атак.
+  // В буфер копируются ТОЛЬКО изменённые (относительно базы) параметры — их и правим в исходнике.
+  function balAdjust(dir) {
+    const r = BAL_ROWS[balSel];
+    if (!r) return;
+    balSet(r.key, Math.max(r.min, balGet(r.key) + dir * r.step));
+    balMsg = '';
+    sfx.bite(1);
+  }
+  function balCopy() {
+    const n = balChanged().length;
+    copyText(balClipText());
+    balMsg = 'СКОПИРОВАНО В БУФЕР · ИЗМЕНЁННЫХ ПАРАМЕТРОВ: ' + n;
+    sfx.perk();
+  }
+  function drawBalance() {
+    ctx.fillStyle = 'rgba(6,12,20,0.95)';
+    ctx.fillRect(0, 0, W, H);
+    text('БАЛАНС', W / 2, 10, 26, '#ffe66a', 'center');
+    const df = DIFFS[game.diff];
+    text('СЛОЖНОСТЬ ' + df.name + ': HP врагов x' + df.hp.toFixed(2) + ' · урон x' + df.dmg.toFixed(2) + ' · спавн x' + df.spawn.toFixed(2), W / 2, 44, 12, '#9fb4cd', 'center');
+    const per = 10, total = BAL_ROWS.length;
+    if (balSel < 0) balSel = 0;
+    if (balSel >= total) balSel = total - 1;
+    if (balSel < balTop) balTop = balSel;
+    if (balSel >= balTop + per) balTop = balSel - per + 1;
+    balRects = [];
+    for (let i = 0; i < per; i++) {
+      const idx = balTop + i;
+      if (idx >= total) break;
+      const r = BAL_ROWS[idx];
+      const y = 66 + i * 30;
+      const sel = idx === balSel;
+      const val = balGet(r.key), base = balBase(r.key), chg = val !== base;
+      ctx.fillStyle = sel ? '#22364c' : '#111a24';
+      ctx.fillRect(24, y, 516, 26);
+      ctx.fillStyle = sel ? '#ffe66a' : '#2f4761';
+      ctx.fillRect(24, y, 4, 26); ctx.fillRect(536, y, 4, 26);
+      text(r.label, 36, y + 6, 13, chg ? '#ffe66a' : (sel ? '#ffffff' : '#cfdcea'), 'left');
+      text(String(val) + (chg ? ' (база ' + base + ')' : ''), 528, y + 6, 13, chg ? '#ffe66a' : '#9fb4cd', 'right');
+      const pb = function (bx, glyph) {
+        ctx.fillStyle = sel ? '#1b2c3e' : '#14202e';
+        ctx.fillRect(bx, y, 52, 26);
+        ctx.fillStyle = '#2f4761';
+        ctx.fillRect(bx, y, 52, 3); ctx.fillRect(bx, y + 23, 52, 3);
+        text(glyph, bx + 26, y + 6, 16, '#ffffff', 'center');
+      };
+      pb(548, '-'); pb(606, '+');
+      balRects.push({ x: 548, y: y, w: 52, h: 26, act: 'dec', i: idx });
+      balRects.push({ x: 606, y: y, w: 52, h: 26, act: 'inc', i: idx });
+      balRects.push({ x: 24, y: y, w: 516, h: 26, act: 'sel', i: idx });
+    }
+    text((balTop + 1) + '–' + Math.min(total, balTop + per) + ' из ' + total + '   ·   ↑↓ выбор, ← → изменить (- / +), C — копировать, Esc — назад', W / 2, 376, 11, '#7f95ae', 'center');
+    balBtnRects = [];
+    const bb = function (bx, bw, label, act, sel) {
+      balBtnRects.push({ x: bx, y: 396, w: bw, h: 34, act: act });
+      ctx.fillStyle = sel ? '#22364c' : '#14202e';
+      ctx.fillRect(bx, 396, bw, 34);
+      ctx.fillStyle = sel ? '#ffe66a' : '#2f4761';
+      ctx.fillRect(bx, 396, bw, 4); ctx.fillRect(bx, 426, bw, 4);
+      ctx.fillRect(bx, 396, 4, 34); ctx.fillRect(bx + bw - 4, 396, 4, 34);
+      text(label, bx + bw / 2, 406, 13, sel ? '#ffffff' : '#cfdcea', 'center');
+    };
+    bb(24, 240, 'КОПИРОВАТЬ ИЗМЕНЁННЫЕ', 'copy', true);
+    bb(276, 170, 'СБРОСИТЬ ВСЁ', 'reset', false);
+    bb(458, 130, 'НАЗАД', 'back', false);
+    if (balMsg) text(balMsg, W / 2, 436, 12, '#7dfb8a', 'center');
+    else text('Изменено: ' + balChanged().length + '   ·   правки применяются сразу (и к новым, и к живым врагам)', W / 2, 436, 11, '#5f7590', 'center');
+  }
   function drawPause() {
     ctx.fillStyle = 'rgba(6,12,20,0.82)';
     ctx.fillRect(0, 0, W, H);
     if (pauseHelp > 0) { drawBossHelp(); return; }
+    if (balOpen) { drawBalance(); return; }
+    if (biomesOpen) { drawBiomes(); return; }
     helpRects = [];
     text('ПАУЗА', W / 2, 18, 30, '#ffe66a', 'center');
     text('СЛОЖНОСТЬ', W / 2, 60, 13, '#b8cbe0', 'center');
@@ -3338,10 +4570,14 @@
     drawSlider(238, 176, 380, 26, 'ЭКРАН', SCREEN_MODES, settings.screen, screenRects);
     dmgRects = [];
     drawSlider(238, 212, 380, 26, 'ЦИФРЫ УРОНА', ['ВЫКЛ', 'ВКЛ'], settings.dmgNumbers, dmgRects);
-    const rw = 210, rh = 44, bgap = 20, ry = 258;
-    const rx = Math.round((W - (rw * 2 + bgap)) / 2);
+    touchRects = [];
+    drawSlider(238, 248, 380, 26, 'КНОПКИ', TOUCH_MODES, settings.touchMode, touchRects);
+    const rw = 160, rh = 44, bgap = 10, ry = 286;
+    const rx = Math.round((W - (rw * 4 + bgap * 3)) / 2);
     pauseRects = [{ x: rx, y: ry, w: rw, h: rh }];
     helpRects = [{ x: rx + rw + bgap, y: ry, w: rw, h: rh, act: 'open' }];
+    biomeOpenRects = [{ x: rx + (rw + bgap) * 2, y: ry, w: rw, h: rh }];
+    balOpenRects = [{ x: rx + (rw + bgap) * 3, y: ry, w: rw, h: rh }];
     const pbtn = function (bx, label, sel) {
       ctx.fillStyle = sel ? '#1b2c3e' : '#14202e';
       ctx.fillRect(bx, ry, rw, rh);
@@ -3352,24 +4588,28 @@
     };
     pbtn(rx, 'ПРОДОЛЖИТЬ', true);
     pbtn(rx + rw + bgap, 'БОССЫ', false);
-    text('Esc / P / ПРОБЕЛ — продолжить   ·   ← → — сложность   ·   БОССЫ — справка по супер-атакам', W / 2, 320, 12, '#7f95ae', 'center');
-    text('Дэш: Shift + ← / → (назад — отскок, вперёд — рывок), 3 заряда', W / 2, 342, 12, '#7f95ae', 'center');
-    text('Сложность применяется сразу: и к новым, и к живым врагам', W / 2, 364, 12, '#5f7590', 'center');
+    pbtn(rx + (rw + bgap) * 2, 'БИОМЫ', false);
+    pbtn(rx + (rw + bgap) * 3, 'БАЛАНС', false);
+    text('Esc / P / ПРОБЕЛ — продолжить   ·   ← → — сложность   ·   БОССЫ — супер-атаки, БИОМЫ — монстры локаций, БАЛАНС — правка', W / 2, 346, 11, '#7f95ae', 'center');
+    text('Дэш: Shift + ← / → (назад — отскок, вперёд — рывок), 3 заряда', W / 2, 366, 12, '#7f95ae', 'center');
+    text('Сложность применяется сразу: и к новым, и к живым врагам', W / 2, 386, 12, '#5f7590', 'center');
   }
 
   function drawTitle() {
     ctx.fillStyle = 'rgba(6,12,20,0.42)';
     ctx.fillRect(0, 0, W, H);
     text('ДИНО: ТРИ МИРА', W / 2, 86, 44, '#ffe66a', 'center');
-    text('← → — идти   ·   Пробел — прыжок   ·   A — укус   ·   Shift + ←/→ — дэш', W / 2, 152, 15, '#e6f0fb', 'center');
-    text('Укус ×3 — комбо!   Прыжок на монстра сверху — топтание.', W / 2, 178, 14, '#b8cbe0', 'center');
-    text('Лужи, лаву и пропасти перепрыгивай — упал = проигрыш!', W / 2, 200, 14, '#ffb3a8', 'center');
-    text('Убей 10 монстров — придёт босс. Победи и выбери перк.', W / 2, 222, 14, '#b8cbe0', 'center');
-    text('10 биомов, уровни бесконечны: враги и ты растёте вместе.', W / 2, 244, 13, '#8fd0ea', 'center');
-    text('Шестерёнка справа сверху (или Esc) — пауза, сложность, настройки.', W / 2, 264, 13, '#8fd0ea', 'center');
-    if (Math.floor(game.t * 2) % 2 === 0) text('НАЖМИ ПРОБЕЛ / КОСНИСЬ ЭКРАНА', W / 2, 288, 22, '#ffffff', 'center');
+    text('← → — идти   ·   Пробел — прыжок   ·   A — укус   ·   Shift + ←/→ — дэш', W / 2, 146, 15, '#e6f0fb', 'center');
+    text('Укус ×3 — комбо!   Прыжок на монстра сверху — топтание.   ↓ + прыжок — спрыгнуть с кувшинки.', W / 2, 170, 13, '#b8cbe0', 'center');
+    text('Уступы разной высоты, пропасти и озёра — запрыгивай на ярус выше и перелетай по кувшинкам!', W / 2, 192, 13, '#b8cbe0', 'center');
+    text('Лужи, лаву, пропасти и зыбучие пески перепрыгивай — упал = проигрыш!', W / 2, 214, 13, '#ffb3a8', 'center');
+    text('Убей 10 монстров — придёт босс. Победи и выбери перк.', W / 2, 236, 14, '#b8cbe0', 'center');
+    text('10 биомов, уровни бесконечны. Выше ДПС — чаще монстры и больше убийств до босса', W / 2, 258, 13, '#8fd0ea', 'center');
+    text('Шестерёнка справа сверху (или Esc) — пауза, сложность, настройки.', W / 2, 278, 13, '#8fd0ea', 'center');
+    if (Math.floor(game.t * 2) % 2 === 0) text('НАЖМИ ПРОБЕЛ / КОСНИСЬ ЭКРАНА', W / 2, 304, 22, '#ffffff', 'center');
     text('M — звук вкл/выкл', W / 2, 414, 12, '#7f95ae', 'center');
-    if (touch.on) text('На телефоне: кнопки ◀ ▶ ▲ и «зубы» появятся внизу экрана', W / 2, 396, 12, '#7f95ae', 'center');
+    text('ВЕРСИЯ ' + VERSION, W / 2, 432, 12, '#5f7590', 'center');
+    if (touchUI()) text('На телефоне: кнопки ◀ ▶ ▼ ▲, дэш и «зубы» — внизу экрана', W / 2, 396, 12, '#7f95ae', 'center');
   }
 
   function drawPerk() {
@@ -3407,8 +4647,9 @@
   function drawDead() {
     ctx.fillStyle = 'rgba(20,4,8,0.66)';
     ctx.fillRect(0, 0, W, H);
-    text(game.deathByPit ? 'ПРОВАЛИЛСЯ...' : 'ТЫ ПАЛ...', W / 2, 118, 40, '#ff6a5a', 'center');
-    if (game.deathByPit) text('Опасный ландшафт нужно перепрыгивать!', W / 2, 240, 13, '#ffb3a8', 'center');
+    text(game.deathBySand ? 'УТОНУЛ В ПЕСКАХ...' : game.deathByPit ? 'ПРОВАЛИЛСЯ...' : 'ТЫ ПАЛ...', W / 2, 118, 40, '#ff6a5a', 'center');
+    if (game.deathBySand) text('Зыбучие пески затягивают — перепрыгивай лунку!', W / 2, 240, 13, '#ffb3a8', 'center');
+    else if (game.deathByPit) text('Опасный ландшафт нужно перепрыгивать!', W / 2, 240, 13, '#ffb3a8', 'center');
     text('Уровень ' + (game.level + 1) + ' · ' + LEVELS[game.level].name, W / 2, 180, 16, '#e6f0fb', 'center');
     text('Монстров побеждено: ' + game.totalKills + '   ·   Получено урона: ' + Math.round(game.damageTaken), W / 2, 210, 14, '#b8cbe0', 'center');
     if (game.endT > 0.5 && Math.floor(game.t * 2) % 2 === 0) text('ПРОБЕЛ / КАСАНИЕ — ПОПРОБОВАТЬ СНОВА', W / 2, 282, 18, '#ffffff', 'center');
@@ -3463,12 +4704,37 @@
       }
     }
     if (st === 'pause') {
+      if (balOpen) {                           // открыто меню БАЛАНС (правка характеристик)
+        if (code === 'Escape' || code === 'KeyP' || code === 'Backspace') { balOpen = false; balMsg = ''; return; }
+        if (code === 'ArrowUp') { balSel = Math.max(0, balSel - 1); sfx.bite(1); return; }
+        if (code === 'ArrowDown') { balSel = Math.min(BAL_ROWS.length - 1, balSel + 1); sfx.bite(1); return; }
+        if (code === 'ArrowLeft') { balAdjust(-1); return; }
+        if (code === 'ArrowRight') { balAdjust(1); return; }
+        if (code === 'KeyC' || code === 'Space' || code === 'Enter') { balCopy(); return; }
+        if (code === 'KeyR') { balReset(); balMsg = 'СБРОШЕНО К БАЗОВЫМ ЗНАЧЕНИЯМ'; sfx.perk(); return; }
+        return;
+      }
+      if (biomesOpen) {                        // меню БИОМЫ: список локаций и монстры
+        if (code === 'Escape' || code === 'KeyP' || code === 'Backspace') {
+          if (biomesWorld >= 0) { biomesWorld = -1; } else { biomesOpen = false; }
+          sfx.bite(1); return;
+        }
+        if (code === 'ArrowUp') { biomesSel = Math.max(0, biomesSel - 1); sfx.bite(1); return; }
+        if (code === 'ArrowDown') { biomesSel = Math.min(WORLDS.length - 1, biomesSel + 1); sfx.bite(1); return; }
+        if (biomesWorld >= 0) {
+          if (code === 'Space' || code === 'Enter') { biomesWorld = -1; sfx.bite(1); }
+          return;
+        }
+        if (code === 'Space' || code === 'Enter') { biomesWorld = biomesSel; sfx.perk(); return; }
+        return;
+      }
       if (pauseHelp > 0) {                     // открыта справка «БОССЫ»
         if (code === 'Escape' || code === 'KeyP' || code === 'Space' || code === 'Enter') { helpNav('back'); return; }
         if (code === 'ArrowLeft') { helpNav('prev'); return; }
         if (code === 'ArrowRight') { helpNav('next'); return; }
         return;
       }
+      if (code === 'KeyB') { balOpen = true; balSel = 0; balTop = 0; balMsg = ''; sfx.perk(); return; }
       if (code === 'Escape' || code === 'KeyP' || code === 'Space' || code === 'Enter') { resumeGame(); return; }
       if (code === 'ArrowLeft') { setDiff(game.diff > 0 ? game.diff - 1 : DIFFS.length - 1); return; }
       if (code === 'ArrowRight') { setDiff((game.diff + 1) % DIFFS.length); return; }
@@ -3491,8 +4757,8 @@
     if (c === 'Space' || c === 'ArrowUp' || c === 'ArrowDown' || c === 'ArrowLeft' || c === 'ArrowRight' || c === 'Enter') {
       if (e.preventDefault) e.preventDefault();
     }
-    // вернулись за клавиатуру — прячем экранные кнопки
-    if (touch.on && (c === 'Space' || c === 'KeyA' || c === 'KeyW' || (c && c.indexOf('Arrow') === 0))) {
+    // вернулись за клавиатуру — прячем экранные кнопки (только в авто-режиме)
+    if (settings.touchMode === 0 && touch.on && (c === 'Space' || c === 'KeyA' || c === 'KeyW' || (c && c.indexOf('Arrow') === 0))) {
       touch.on = false; clearTouch();
     }
     keys[c] = true;
@@ -3556,12 +4822,53 @@
     }
     if ((game.state === 'dead' || game.state === 'victory') && game.endT > 0.5) { startRun(); return; }
     if (game.state === 'pause') {
+      if (biomesOpen) {                        // меню БИОМЫ: строки локаций и кнопки
+        for (let i = 0; i < biomeRects.length; i++) {
+          const r = biomeRects[i];
+          if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
+            if (r.act === 'world') { biomesWorld = r.i; biomesSel = r.i; sfx.perk(); }
+            else if (r.act === 'back') { biomesWorld = -1; sfx.bite(1); }
+            else { biomesOpen = false; }
+            return;
+          }
+        }
+        return;
+      }
       if (pauseHelp > 0) {                     // справка «БОССЫ»: кнопки навигации
         for (let i = 0; i < helpRects.length; i++) {
           const r = helpRects[i];
           if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) { helpNav(r.act); return; }
         }
         return;
+      }
+      if (balOpen) {                           // меню БАЛАНС: строки (- / + / выбор) и кнопки
+        const inR = function (r) { return pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h; };
+        for (let i = 0; i < balRects.length; i++) {
+          const r = balRects[i];
+          if (!inR(r)) continue;
+          balSel = r.i;
+          if (r.act === 'inc') balAdjust(1);
+          else if (r.act === 'dec') balAdjust(-1);
+          else sfx.bite(1);
+          return;
+        }
+        for (let i = 0; i < balBtnRects.length; i++) {
+          const r = balBtnRects[i];
+          if (!inR(r)) continue;
+          if (r.act === 'copy') balCopy();
+          else if (r.act === 'reset') { balReset(); balMsg = 'СБРОШЕНО К БАЗОВЫМ ЗНАЧЕНИЯМ'; sfx.perk(); }
+          else { balOpen = false; balMsg = ''; }
+          return;
+        }
+        return;
+      }
+      for (let i = 0; i < biomeOpenRects.length; i++) {
+        const r = biomeOpenRects[i];
+        if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) { biomesOpen = true; biomesWorld = -1; biomesSel = 0; sfx.perk(); return; }
+      }
+      for (let i = 0; i < balOpenRects.length; i++) {
+        const r = balOpenRects[i];
+        if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) { balOpen = true; balSel = 0; balTop = 0; balMsg = ''; sfx.perk(); return; }
       }
       for (let i = 0; i < helpRects.length; i++) {
         const r = helpRects[i];
@@ -3579,6 +4886,12 @@
         const r = dmgRects[i];
         if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
           settings.dmgNumbers = r.i; sfx.perk(); return;
+        }
+      }
+      for (let i = 0; i < touchRects.length; i++) {
+        const r = touchRects[i];
+        if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
+          settings.touchMode = r.i; if (r.i === 2) clearTouch(); sfx.perk(); return;
         }
       }
       for (let i = 0; i < pauseRects.length; i++) {
@@ -3606,16 +4919,20 @@
   }
 
   /* ---------- экранные тач-кнопки (Android/iOS) ---------- */
-  // ◀ ▶ — слева внизу, ПРЫЖОК и УКУС — справа внизу: полоса ниже линии земли,
-  // поэтому кнопки не перекрывают HUD (сверху) и дино (в центре экрана).
+  // Консольный (тач) режим: 0 авто (по касанию), 1 принудительно вкл, 2 принудительно выкл
+  function touchUI() { return settings.touchMode === 1 || (settings.touchMode === 0 && touch.on); }
+
+  // ◀ ▶ — слева (большой палец левой руки), правый кластер как на геймпаде:
+  // атака (зубы) — внизу справа, прыжок и «вниз» (спрыгнуть с кувшинки) — левее, дэш — сверху.
   function touchButtons() {
     const bw = 88, bh = 84, by = H - 12 - bh;
     touch.btns = [
-      { id: 'left',  x: 18,                   y: by, w: bw, h: bh, spr: SPR.touch.left },
-      { id: 'right', x: 18 + bw + 8,          y: by, w: bw, h: bh, spr: SPR.touch.right },
-      { id: 'dash',  x: 18 + (bw + 8) * 2,    y: by, w: 84, h: bh, spr: SPR.touch.dash },
+      { id: 'left',  x: 18,          y: by, w: bw, h: bh, spr: SPR.touch.left },
+      { id: 'right', x: 18 + bw + 8, y: by, w: bw, h: bh, spr: SPR.touch.right },
+      { id: 'down',  x: W - 18 - 96 - 8 - 92 - 8 - 84, y: by, w: 84, h: bh, spr: SPR.touch.down },
       { id: 'jump',  x: W - 18 - 96 - 8 - 92, y: by, w: 92, h: bh, spr: SPR.touch.jump },
-      { id: 'bite',  x: W - 18 - 96,          y: by, w: 96, h: bh, spr: SPR.touch.bite }
+      { id: 'bite',  x: W - 18 - 96,          y: by, w: 96, h: bh, spr: SPR.touch.bite },
+      { id: 'dash',  x: W - 18 - 96 - 50,     y: by - 82, w: 96, h: 66, spr: SPR.touch.dash }
     ];
     return touch.btns;
   }
@@ -3629,13 +4946,24 @@
     return null;
   }
 
+  // Дэш на тач-кнопке: нужна зажатая стрелка ◀/▶ — рывок в её сторону (порядок нажатия не важен)
+  function touchDash() {
+    const l = !!keys['ArrowLeft'], r = !!keys['ArrowRight'];
+    if (l === r) return false;                 // направление ещё не выбрано — ждём стрелку
+    return tryDash(l ? -1 : 1);
+  }
+
   // Кнопка -> те же keys[...], что и клавиатура: логика игры не дублируется
   function touchKey(id, down) {
     if (id === 'left') keys['ArrowLeft'] = down;
     else if (id === 'right') keys['ArrowRight'] = down;
     else if (id === 'jump') keys['ArrowUp'] = down;
+    else if (id === 'down') keys['ArrowDown'] = down;
     else if (id === 'bite') keys['KeyA'] = down;
-    else if (id === 'dash') keys['ShiftLeft'] = down;
+    else if (id === 'dash') {
+      keys['ShiftLeft'] = down;
+      if (down) touchDash();                   // дэш, если направление уже зажато (иначе — по нажатию стрелки)
+    }
   }
 
   function touchDown(pid, id) {
@@ -3660,12 +4988,12 @@
   function clearTouch() {
     touch.ptrs.clear();
     keys['ArrowLeft'] = false; keys['ArrowRight'] = false;
-    keys['ArrowUp'] = false; keys['KeyA'] = false; keys['ShiftLeft'] = false;
+    keys['ArrowUp'] = false; keys['ArrowDown'] = false; keys['KeyA'] = false; keys['ShiftLeft'] = false;
   }
 
   function onPointerDown(e) {
-    if (e.pointerType && e.pointerType !== 'mouse') touch.on = true;
-    if (game.state === 'play' && touch.on) {
+    if (e.pointerType && e.pointerType !== 'mouse' && settings.touchMode !== 2) touch.on = true;
+    if (game.state === 'play' && touchUI()) {
       const id = touchHit(canvasPos(e));
       if (id) {
         if (e.preventDefault) e.preventDefault();
@@ -3701,7 +5029,7 @@
 
   // Отрисовка кнопок: полупрозрачные, пиксельная рамка 4 px, глиф из спрайта
   function drawTouch() {
-    if (!touch.on || game.state !== 'play') return;
+    if (!touchUI() || game.state !== 'play') return;
     const btns = touchButtons();
     const held = {};
     touch.ptrs.forEach(function (v) { held[v] = true; });
@@ -3763,7 +5091,7 @@
         if (e.preventDefault) e.preventDefault();
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
-          touch.on = true;
+          if (settings.touchMode !== 2) touch.on = true;
           const id = game.state === 'play' ? touchHit(canvasPos(t)) : null;
           if (id) touchDown(t.identifier, id); else onMouseDown(t);
         }
@@ -3783,6 +5111,7 @@
       ENEMY_TYPES: ENEMY_TYPES,
       start: startRun, step: step, render: render, press: onKeyDown, takePerk: choosePerk,
       spawnBoss: spawnBoss, spawnEnemy: spawnEnemy, damageEnemy: damageEnemy,
+      killsNeeded: killsNeeded, dpsScale: dpsScale,
       finishBoss: finishBoss, hurtPlayer: hurtPlayer, keys: keys,
       touch: touch, touchButtons: touchButtons, touchHit: touchHit,
       pointerDown: onPointerDown, pointerMove: onPointerMove, pointerUp: onPointerUp,
@@ -3792,8 +5121,11 @@
       enemyShoot: enemyShoot,
       settings: settings, setScreen: setScreen, applyScreen: applyScreen,
       tryDash: tryDash, pitDeath: pitDeath, hazardAt: hazardAt, buildHazards: buildHazards,
+      hazardGeom: hazardGeom, tierAt: tierAt, floorAt: floorAt,
       hazardBlocked: hazardBlocked, startSuper: startSuper, updateSuper: updateSuper, helpNav: helpNav,
-      ensureLevel: ensureLevel, MUSIC: MUSIC, sfx: sfx, addFloater: addFloater
+      ensureLevel: ensureLevel, MUSIC: MUSIC, sfx: sfx, addFloater: addFloater,
+      VERSION: VERSION, ATK: ATK, ATK_BASE: ATK_BASE, BAL_ROWS: BAL_ROWS, balGet: balGet, balSet: balSet,
+      balClipText: balClipText, balReset: balReset, touchUI: touchUI, touchDash: touchDash
     };
 
     window.requestAnimationFrame(frame);
