@@ -64,7 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '2.3.7';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '2.3.8';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   const GRAVITY = 1900, MOVE_SPEED = 190;   // MOVE_SPEED — БАЗОВАЯ скорость бега (перк «Лёгкий бег» даёт % от неё)
   const BITE_DUR = 0.16;
@@ -5708,16 +5708,18 @@
     relay: false,              // запасной транспорт: сообщения идут через MQTT-брокер (WebRTC не пробился)
     gotHi: false, connT: 0, hiT: 0,    // получен ли 'hi' напарника, ожидание WebRTC, повтор 'hi' в релее
     lan: false,                // режим «локальная сеть»: прямое соединение по LAN-адресам (без брокера в игре)
-    lanIp: '', peerIp: '', lanWait: false,   // свой локальный IPv4 (авто/вручную), IPv4 напарника (сообщение 'lan'), идёт авто-определение
+    lanIp: '', lanSrc: '',     // свой локальный IPv4 ЭТОГО подключения и как он получен ('авто' / 'вручную')
+    lanHint: '',               // последний известный свой IP — только подсказка в окне ввода (адрес мог смениться!)
+    peerIp: '', lanWait: false,   // IPv4 напарника (сообщение 'lan'), идёт авто-определение
     lanT: 0, lanClash: false,  // повтор обмена адресами при подключении; напарник прислал наш же IP (кто-то ввёл чужой адрес)
     iceMdns: [], iceState: '', // host-кандидаты напарника с mDNS-именем (ждём его IP) и состояние ICE для UI
     // автодиагностика соединения (панель по клавише D): кандидаты ICE, пары из getStats и вывод «где рвётся»
-    diag: { open: false, loc: [], rem: [], cand: {}, pairs: [], sel: '', dtls: '', at: -99, nextAt: 0 }
+    diag: { open: false, loc: [], rem: [], cand: {}, pairs: [], sel: '', dtls: '', at: -99, nextAt: 0, copied: -99, copyRect: null }
   };
-  try {                        // режим LAN и свой IP помним между запусками
-    if (typeof localStorage !== 'undefined') {
+  try {                        // режим LAN помним между запусками, а свой IP — только как подсказку для ввода:
+    if (typeof localStorage !== 'undefined') {   // активный адрес берём заново при каждом подключении (он мог смениться)
       const li = localStorage.getItem('dino3m_lanip') || '';
-      net.lanIp = netLanIpOk(li) ? li : '';
+      net.lanHint = netLanIpOk(li) ? li : '';
       net.lan = localStorage.getItem('dino3m_lan') === '1';
     }
   } catch (e) { /* приватный режим / нет хранилища */ }
@@ -5961,10 +5963,10 @@
     let v = '';
     try {
       v = (typeof prompt === 'function') ? prompt('IP ЭТОГО устройства в локальной сети (например 192.168.1.5).\n' +
-        'ПК: ipconfig · Телефон: Настройки → Wi-Fi → этот Wi-Fi → IP-адрес', net.lanIp || '') : '';
+        'ПК: ipconfig · Телефон: Настройки → Wi-Fi → этот Wi-Fi → IP-адрес', net.lanIp || net.lanHint || '') : '';
     } catch (e) { v = ''; }
     v = String(v || '').trim();
-    if (netLanIpOk(v)) { net.lanIp = v; netLanSave(); netLanSend(); }
+    if (netLanIpOk(v)) { net.lanIp = v; net.lanHint = v; net.lanSrc = 'вручную'; netLanSave(); netLanSend(); }
   }
   // Сменить свой LAN-IP вручную (ошиблись при вводе / адрес сменился): клавиша I в сетевом экране или клик по строке диагностики
   function netLanEdit() {
@@ -5972,12 +5974,14 @@
     try {
       v = (typeof prompt === 'function') ? prompt('IP ЭТОГО устройства в локальной сети (например 192.168.1.5).\n' +
         'ПК: ipconfig · Телефон: Настройки → Wi-Fi → этот Wi-Fi → IP-адрес.\n' +
-        'Пустое поле — стереть и определить автоматически', net.lanIp || '') : null;
+        'Пустое поле — стереть и определить автоматически', net.lanIp || net.lanHint || '') : null;
     } catch (e) { v = null; }
     if (v === null || typeof v === 'undefined') return;       // отмена — ничего не меняем
     v = String(v).trim();
     if (v && !netLanIpOk(v)) { net.err = 'НЕВЕРНЫЙ IP — НУЖЕН ВИД 192.168.1.5'; return; }
     net.lanIp = v;
+    net.lanSrc = v ? 'вручную' : '';
+    if (v) net.lanHint = v;
     netLanSave();
     net.lanClash = false;                                      // адрес сменили — конфликт «одинаковых IP» снят
     if (!net.lan) return;
@@ -5988,10 +5992,16 @@
   function netLanSave() {
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('dino3m_lanip', net.lanIp || '');
+        if (net.lanIp) net.lanHint = net.lanIp;              // помним последний адрес — как подсказку при следующем вводе
+        localStorage.setItem('dino3m_lanip', net.lanHint || '');
         localStorage.setItem('dino3m_lan', net.lan ? '1' : '');
       }
     } catch (e) { /* приватный режим / нет хранилища */ }
+  }
+  // Сброс LAN-адресов перед новым подключением: запомненный IP мог устареть (роутер выдал другой),
+  // поэтому при каждом переподключении свой адрес определяем заново — авто-пробой, а не вышло — вопрос с подсказкой.
+  function netLanReset() {
+    net.lanIp = ''; net.lanSrc = ''; net.peerIp = ''; net.lanClash = false; net.lanT = 0; net.iceMdns = [];
   }
   // Сообщить напарнику свой LAN-адрес (q=1 — ждём ответный адрес, q=0 — просто ответ)
   function netLanSend(q) {
@@ -6015,14 +6025,14 @@
       if (sub) { netIceAdd(pc, sub); netDiagCand('rem', sub.candidate, true); }
     }
   }
-  // Узнать свой LAN-адрес: из памяти, авто-пробой, а не вышло — спросить у игрока
+  // Узнать свой LAN-адрес: авто-пробой, а не вышло — спросить у игрока (подскажем прошлый адрес, он мог смениться)
   function netLanGet(q) {
     if (net.lanIp) { netLanSend(q); return; }
     net.lanWait = true;
     netLanProbe(function (ip) {
       net.lanWait = false;
       if (net.lanIp) return;
-      if (ip) { net.lanIp = ip; netLanSave(); netLanSend(q); net.err = ''; }
+      if (ip) { net.lanIp = ip; net.lanSrc = 'авто'; net.lanHint = ip; netLanSave(); netLanSend(q); net.err = ''; }
       else if (net.phase === 'conn') net.err = 'IP НЕ ЗАДАН — НАЖМИТЕ I И ВВЕДИТЕ IP ЭТОГО УСТРОЙСТВА';   // окно prompt не рвёт рукопожатие
       else netLanAsk();
     });
@@ -6182,6 +6192,84 @@
     else if (!net.lan && !relay) out.push('только локальные/mDNS-кандидаты — в одной Wi-Fi включите LAN (L) на обоих');
     else out.push('нет доступных пар — ждём релей через брокер');
     return out;
+  }
+  // Полный текстовый отчёт диагностики (кнопка «КОПИРОВАТЬ» в панели / клавиша C): одна вставка в чат —
+  // версия, браузер, роль и фаза, LAN-адреса (с источником), все ICE-кандидаты с сырыми строками, пары и вывод.
+  function netDiagText() {
+    const dg = net.diag, L = [];
+    const add = function (s) { L.push(s); };
+    const role = net.role === 'host' ? 'ХОСТ' : net.role === 'client' ? 'КЛИЕНТ' : '—';
+    const tr = net.relay ? 'РЕЛЕЙ (БРОКЕР)' : (net.dc && net.dc.readyState === 'open') ? 'ПРЯМОЙ (WebRTC)' :
+      (net.dc ? 'DC ' + net.dc.readyState : 'НЕТ');
+    let ua = '—', scr = '—';
+    try { ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '—'; } catch (e) { /* нет */ }
+    try {
+      scr = (typeof screen !== 'undefined' ? screen.width + 'x' + screen.height : '—') + ' dpr ' +
+        (typeof devicePixelRatio !== 'undefined' ? devicePixelRatio : '?') + (rot90 ? ' (повёрнут)' : '');
+    } catch (e) { /* нет */ }
+    add('=== ДИНО: ТРИ МИРА ' + VERSION + ' — ДИАГНОСТИКА СЕТИ ===');
+    add('время: ' + new Date().toISOString() + '  (t=' + Math.round(game.t * 10) / 10 + ')');
+    add('браузер: ' + ua);
+    add('экран: ' + scr + '  ·  тач-режим: ' + settings.touchMode);
+    add('роль: ' + role + '  ·  фаза: ' + net.phase + '  ·  экран: ' + game.state +
+      '  ·  кооп: ' + (net.coop ? 'да' : 'нет') + '  ·  бот: ' + (net.bot ? 'да' : 'нет') +
+      '  ·  sim: ' + (net.sim ? 'да' : 'нет') + '  ·  игроков: ' + net.players);
+    add('игра: ' + (net.id || '—') + '  ·  myCid: ' + net.myCid + '  ·  герой: ' + CHARS[charSel].name +
+      '  ·  у напарника: ' + CHARS[clamp(net.cliChar | 0, 0, CHARS.length - 1)].name);
+    add('транспорт: ' + tr + '  ·  dc: ' + (net.dc ? net.dc.readyState : '—') + '  ·  pc.ice: ' + (net.iceState || '—') +
+      '  ·  dtls: ' + (dg.dtls || '—') + '  ·  релей: ' + (net.relay ? 'да' : 'нет') + '  ·  hi: ' + (net.gotHi ? 'да' : 'нет') +
+      '  ·  ping: ' + net.rtt + ' мс');
+    add('LAN: ' + (net.lan ? 'ВКЛ' : 'ВЫКЛ') + '  ·  мой IP: ' + (net.lanIp || '—') + (net.lanSrc ? ' (' + net.lanSrc + ')' : '') +
+      '  ·  подсказка из памяти: ' + (net.lanHint || '—') + '  ·  IP напарника: ' + (net.peerIp || '—') +
+      '  ·  конфликт IP: ' + (net.lanClash ? 'да' : 'нет') + '  ·  идёт авто-пробой: ' + (net.lanWait ? 'да' : 'нет') +
+      '  ·  mDNS-кандидатов напарника: ' + net.iceMdns.length);
+    add('ICE: соединение ' + (net.pc && net.pc.connectionState ? net.pc.connectionState : '—') +
+      '  ·  выбранная пара: ' + (dg.sel || '—') + '  ·  статистика: ' +
+      (dg.at >= 0 ? 'обновлена ' + Math.max(0, Math.round(game.t - dg.at)) + ' с назад' : 'ещё не читалась') +
+      '  ·  кандидатов из stats: ' + Object.keys(dg.cand || {}).length);
+    add('ошибка/сообщение: ' + (net.err || '—'));
+    add('');
+    add('СВОИ КАНДИДАТЫ (' + dg.loc.length + '):');
+    for (let i = 0; i < dg.loc.length; i++) add('  → ' + netCandLine(dg.loc[i]));
+    add('КАНДИДАТЫ НАПАРНИКА (' + dg.rem.length + '):');
+    for (let i = 0; i < dg.rem.length; i++) add('  ← ' + netCandLine(dg.rem[i]) + (dg.rem[i].sub ? '  [LAN-подмена адреса]' : ''));
+    add('');
+    const ps = dg.pairs || [];
+    add('ПАРЫ (' + ps.length + '):');
+    const ord = { succeeded: 0, 'in-progress': 1, waiting: 2, frozen: 3, failed: 4 };
+    const sorted = ps.slice(0).sort(function (a, b) {
+      const oa = ord[a.state] == null ? 5 : ord[a.state], ob = ord[b.state] == null ? 5 : ord[b.state];
+      return oa !== ob ? oa - ob : (b.nom ? 1 : 0) - (a.nom ? 1 : 0);
+    });
+    for (let i = 0; i < sorted.length; i++) {
+      const p = sorted[i], mk = p.state === 'succeeded' ? (p.nom ? '[OK] ' : '[ok] ') : p.state === 'failed' ? '[!!] ' : '[..] ';
+      add('  ' + mk + netDiagPairLine(p) + '  nom=' + (p.nom ? 1 : 0) + ' · проверок ' + p.req + '/' + p.resp);
+    }
+    if (!sorted.length) add('  пар нет');
+    add('');
+    add('ВЫВОД:');
+    const v = netDiagVerdict();
+    for (let i = 0; i < v.length; i++) add('  ' + v[i]);
+    add('');
+    add('СЫРЫЕ КАНДИДАТЫ:');
+    for (let i = 0; i < dg.loc.length; i++) add('  loc: ' + dg.loc[i].raw);
+    for (let i = 0; i < dg.rem.length; i++) add('  rem: ' + dg.rem[i].raw + (dg.rem[i].sub ? '  [LAN-подмена]' : ''));
+    return L.join('\n');
+  }
+  // Кнопка «КОПИРОВАТЬ» (клик по панели / клавиша C): весь отчёт — в буфер обмена
+  function netDiagCopy() {
+    const txt = netDiagText();
+    copyText(txt);
+    net.diag.copied = game.t;
+    net.diag.lastLen = txt.length;
+    sfx.perk();
+    return txt;
+  }
+  // Клик по панели диагностики: кнопка «КОПИРОВАТЬ» (возвращает true, если клик обработан панелью)
+  function netDiagClick(pt) {
+    const r = net.diag.copyRect;
+    if (r && pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) { netDiagCopy(); return true; }
+    return false;
   }
 
   // --- WebRTC не пробился (частая беда в ОДНОЙ локальной сети: оба за одним NAT, host-кандидаты
@@ -6828,6 +6916,7 @@
     net.role = ''; net.id = ''; net.peer = ''; net.partnerName = '';
     net.bot = null; net.on = false; net.coop = false; net.sim = true; net.players = 1;
     netCloseRtc();
+    netLanReset();                 // свой LAN-IP определяем заново (адрес в памяти мог устареть)
     netDiagReset();
     if (!net.name) net.name = 'ИГРОК-' + Math.floor(10 + Math.random() * 90);
     netSigStart();
@@ -6837,6 +6926,7 @@
     netPubLobby({ t: 'bye', c: net.myCid });
     netSend({ t: 'bye' });
     netCloseRtc();
+    netLanReset();
     netDiagReset();
     net.role = ''; net.id = ''; net.phase = 'off'; net.err = ''; net.partnerName = '';
     net.bot = null; net.on = false; net.coop = false; net.sim = true; net.players = 1;
@@ -6847,6 +6937,7 @@
     net.err = msg || '';
     netSend({ t: 'bye' });
     netCloseRtc();
+    netLanReset();                 // переподключение — адреса определяем заново
     net.role = ''; net.phase = 'lobby'; net.peer = ''; net.id = '';
     if (game.state !== 'net') game.state = 'net';
     sfx.die();
@@ -6856,6 +6947,7 @@
     const playing = net.on;
     netSend({ t: 'bye' });
     netCloseRtc();
+    netLanReset();
     net.on = false; net.coop = false; net.sim = true; net.players = 1;
     net.p2 = null; net.mate = null; net.emap = {}; net.prPool = []; net.perkIds = []; net.perkStr = '';
     net.role = ''; net.id = ''; net.phase = 'lobby'; net.rtt = 0;
@@ -6869,20 +6961,24 @@
   function netHostCreate() {
     if (!net.mq || !net.mq.open) { net.err = 'ЛОББИ НЕДОСТУПНО — ПРОВЕРЬТЕ ИНТЕРНЕТ'; return; }
     netCloseRtc();
+    netLanReset();                 // новая игра — свой LAN-адрес определяем заново (он мог смениться)
     net.role = 'host'; net.phase = 'host'; net.err = ''; net.peer = ''; net.partnerName = '';
     net.bot = null; net.cliChar = (charSel + 1) % CHARS.length;   // герой бота по умолчанию — другой герой
     net.id = 'D' + Math.random().toString(36).slice(2, 5).toUpperCase();
     mqSend(net.mq, 'sub', NET_APP + '/g/' + net.id);
     net.hbT = 0;
+    if (net.lan) netLanGet(false);   // LAN: авто-пробой, а не вышло — спросим IP (подскажем прошлый)
     sfx.perk();
   }
   function netJoin(id) {
     const g = net.lobby[id];
     if (!g || !net.mq || !net.mq.open) return;
     netCloseRtc();
+    netLanReset();                 // новое подключение — свой LAN-адрес заново (в фазе 'conn' окно prompt уже не откроем)
     net.role = 'client'; net.phase = 'conn'; net.err = ''; net.partnerName = ''; net.lanT = 0.8;
     net.bot = null;
     net.id = id; net.hostCid = g.c;
+    if (net.lan && !net.lanIp) netLanAsk();          // спросим свой IP ДО подключения (в окне — прошлый адрес)
     mqSend(net.mq, 'sub', NET_APP + '/g/' + id);
     netPubGame({ t: 'join', from: net.myCid, to: g.c, v: NET_VER });
     sfx.perk();
@@ -6965,6 +7061,7 @@
     if (code === 'Escape') { netLeave(); return; }
     if (code === 'KeyI') { netLanEdit(); return; }   // сменить свой IP в локальной сети (в любой фазе сети)
     if (code === 'KeyD') { netDiagToggle(); return; }   // автодиагностика: ICE-кандидаты и статистика пар
+    if (code === 'KeyC') { netDiagCopy(); return; }     // отчёт диагностики — в буфер обмена
     if (net.phase === 'ready') {
       if (code === 'ArrowLeft' || code === 'ArrowRight') {
         charSel = (charSel + (code === 'ArrowLeft' ? CHARS.length - 1 : 1)) % CHARS.length;
@@ -7067,17 +7164,26 @@
     ctx.fillStyle = 'rgba(4,10,18,0.94)';
     ctx.fillRect(0, 0, W, H);
     text('ДИАГНОСТИКА LAN / WEBRTC', x0, 12, 15, '#ffe66a', 'left');
-    text('D — ЗАКРЫТЬ', W - x0, 14, 12, '#9fb4cd', 'right');
+    // кнопка «скопировать весь отчёт в буфер» (клавиша C или клик по ней): одна вставка в чат — весь разбор
+    const cw = 168, cx = W - x0 - cw, cy = 6, chh = 20;
+    dg.copyRect = { x: cx, y: cy, w: cw, h: chh };
+    ctx.fillStyle = '#14321f'; ctx.fillRect(cx, cy, cw, chh);
+    ctx.fillStyle = '#7dfb8a';
+    ctx.fillRect(cx, cy, 4, chh); ctx.fillRect(cx + cw - 4, cy, 4, chh);
+    text('КОПИРОВАТЬ (C)', cx + cw / 2, cy + 5, 11, '#eaf3ff', 'center');
+    if (game.t - dg.copied < 2.5) text('СКОПИРОВАНО В БУФЕР', cx - 12, 12, 12, '#7dfb8a', 'right');
+    else text('D — ЗАКРЫТЬ', cx - 12, 12, 12, '#9fb4cd', 'right');
     const role = net.role === 'host' ? 'ХОСТ' : net.role === 'client' ? 'КЛИЕНТ' : '—';
     const tr = net.relay ? 'РЕЛЕЙ (БРОКЕР)' : (net.dc && net.dc.readyState === 'open') ? 'ПРЯМОЙ' : 'НЕТ';
     text('РОЛЬ: ' + role + '   LAN: ' + (net.lan ? 'ВКЛ' : 'ВЫКЛ') + '   ICE: ' + (net.iceState || '—') +
       '   DTLS: ' + (dg.dtls || '—') + '   ТРАНСПОРТ: ' + tr, x0, 34, 11, '#eaf3ff', 'left');
     let ls, lc = '#9fd4ff';
+    const ipTxt = net.lanIp ? net.lanIp + (net.lanSrc ? ' (' + net.lanSrc + ')' : '') : '';
     if (!net.lan) ls = 'LAN ВЫКЛ — host-кандидаты браузера скрыты в mDNS (.local); в одной Wi-Fi включите L';
     else if (net.lanClash) { ls = 'КОНФЛИКТ IP: напарник прислал наш же адрес — введите IP ЭТОГО устройства (I)'; lc = '#ff7a6a'; }
     else if (!net.lanIp) { ls = 'МОЙ IP НЕ ЗАДАН — нажмите I и введите IP этого устройства'; lc = '#ffb86a'; }
-    else if (!net.peerIp) { ls = 'МОЙ IP ' + net.lanIp + ' · IP НАПАРНИКА НЕ ПРИШЁЛ (обмен через брокер)'; lc = '#ffb86a'; }
-    else ls = 'МОЙ IP ' + net.lanIp + ' ↔ НАПАРНИК ' + net.peerIp;
+    else if (!net.peerIp) { ls = 'МОЙ IP ' + ipTxt + ' · IP НАПАРНИКА НЕ ПРИШЁЛ (обмен через брокер)'; lc = '#ffb86a'; }
+    else ls = 'МОЙ IP ' + ipTxt + ' ↔ НАПАРНИК ' + net.peerIp;
     text(ls, x0, 50, 11, lc, 'left');
     let y = 72;
     const put = function (s, c) { text(s, x0, y, 11, c || '#cfdcea', 'left'); y += 13; };
@@ -7206,7 +7312,8 @@
     if (st === 'play') {
       if (code === 'KeyB') { autoBotToggle(); return; }        // «БОТ»: вкл/выкл автопилот героя
       if (code === 'KeyD' && net.on) { netDiagToggle(); return; }   // диагностика соединения (кооп)
-      if (autoBot.on && code !== 'Escape' && code !== 'KeyP' && code !== 'KeyM' && code !== 'KeyD') return;   // управление у бота
+      if (code === 'KeyC' && net.on && net.diag.open) { netDiagCopy(); return; }   // отчёт диагностики в буфер
+      if (autoBot.on && code !== 'Escape' && code !== 'KeyP' && code !== 'KeyM' && code !== 'KeyD' && code !== 'KeyC') return;   // управление у бота
       if (code === 'KeyA') { tryBite(); return; }
       if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW') { player.jumpBuf = 0.14; return; }
       if (code === 'Escape' || code === 'KeyP') {
@@ -7226,6 +7333,7 @@
     }
     if (st === 'pause') {
       if (code === 'KeyD' && net.on) { netDiagToggle(); return; }   // диагностика соединения (кооп)
+      if (code === 'KeyC' && net.on && net.diag.open) { netDiagCopy(); return; }   // отчёт диагностики в буфер
       if (net.coop && !net.sim) {              // клиент сети: только снять паузу (её держит хост)
         if (code === 'Escape' || code === 'KeyP' || code === 'Space' || code === 'Enter') netSend({ t: 'pause' });
         return;
@@ -7361,6 +7469,7 @@
 
   function onMouseDown(e) {
     const pt = canvasPos(e);
+    if (net.diag.open && (game.state === 'net' || net.on) && netDiagClick(pt)) return;   // кнопка «КОПИРОВАТЬ» в панели диагностики
     if (game.state === 'title') {
       const tr = net.titleRect;                       // кнопка «СЕТЕВАЯ ИГРА»
       if (tr && pt.x >= tr.x && pt.x <= tr.x + tr.w && pt.y >= tr.y && pt.y <= tr.y + tr.h) { netEnter(); return; }
@@ -7721,6 +7830,7 @@
       netEnter: netEnter, netLeave: netLeave, netPartner: netPartner, COOP_HP_MUL: COOP_HP_MUL,
       // автодиагностика соединения (клавиша D)
       netDiagToggle: netDiagToggle, netDiagReset: netDiagReset, netDiagRead: netDiagRead, netDiagCand: netDiagCand,
+      netDiagText: netDiagText, netDiagCopy: netDiagCopy, netLanReset: netLanReset, netLanGet: netLanGet,
       netCandInfo: netCandInfo, netDiagVerdict: netDiagVerdict,
       // автопилот «БОТ»
       autoBot: autoBot, autoBotToggle: autoBotToggle, BOT_BTN: BOT_BTN
