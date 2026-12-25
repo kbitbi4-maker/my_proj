@@ -64,7 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '2.3.6';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '2.3.7';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   const GRAVITY = 1900, MOVE_SPEED = 190;   // MOVE_SPEED — БАЗОВАЯ скорость бега (перк «Лёгкий бег» даёт % от неё)
   const BITE_DUR = 0.16;
@@ -4682,6 +4682,7 @@
 
   function step(dt) {
     game.t += dt;
+    if (net.pc) netDiagPoll();          // автодиагностика: статистика пар ICE (раз в 0.7 с, если открыт канал-кандидат)
     if (game.state !== 'play' && touch.ptrs.size) clearTouch();   // не держим кнопки в меню
     switch (game.state) {
       case 'title':
@@ -5652,6 +5653,7 @@
     else if (game.state === 'pause') { if (net.coop && !net.sim) drawNetWait('ПАУЗА (ХОСТ)'); else drawPause(); }
     else if (game.state === 'dead') drawDead();
     else if (game.state === 'victory') drawVictory();
+    if (net.diag.open && (game.state === 'net' || net.on)) drawNetDiag();   // панель диагностики (клавиша D)
   }
 
   /* ===================== СЕТЕВАЯ ИГРА (2 ИГРОКА) ===================== */
@@ -5708,7 +5710,9 @@
     lan: false,                // режим «локальная сеть»: прямое соединение по LAN-адресам (без брокера в игре)
     lanIp: '', peerIp: '', lanWait: false,   // свой локальный IPv4 (авто/вручную), IPv4 напарника (сообщение 'lan'), идёт авто-определение
     lanT: 0, lanClash: false,  // повтор обмена адресами при подключении; напарник прислал наш же IP (кто-то ввёл чужой адрес)
-    iceMdns: [], iceState: ''  // host-кандидаты напарника с mDNS-именем (ждём его IP) и состояние ICE для UI
+    iceMdns: [], iceState: '', // host-кандидаты напарника с mDNS-именем (ждём его IP) и состояние ICE для UI
+    // автодиагностика соединения (панель по клавише D): кандидаты ICE, пары из getStats и вывод «где рвётся»
+    diag: { open: false, loc: [], rem: [], cand: {}, pairs: [], sel: '', dtls: '', at: -99, nextAt: 0 }
   };
   try {                        // режим LAN и свой IP помним между запусками
     if (typeof localStorage !== 'undefined') {
@@ -5871,6 +5875,7 @@
       if (net.pc !== pc || !ev.candidate || !ev.candidate.candidate) return;
       let c;
       try { c = ev.candidate.toJSON(); } catch (e) { c = { candidate: ev.candidate.candidate, sdpMid: ev.candidate.sdpMid, sdpMLineIndex: ev.candidate.sdpMLineIndex }; }
+      netDiagCand('loc', c.candidate);                  // в диагностику: какой кандидат предлагаем сами
       netPubGame({ t: 'ice', from: net.myCid, to: to, c: c });
     };
   }
@@ -5886,9 +5891,10 @@
     if (!pc || !c) return;
     if (c.candidate && String(c.candidate).indexOf('.local') > 0) {
       net.iceMdns.push(c);                            // пригодится в LAN-режиме (подставим адрес напарника)
-      if (net.lan) { const sub = netLanSub(c); if (sub) netIceAdd(pc, sub); }
+      if (net.lan) { const sub = netLanSub(c); if (sub) { netIceAdd(pc, sub); netDiagCand('rem', sub.candidate, true); } }
     }
     netIceAdd(pc, c);
+    netDiagCand('rem', c.candidate, false);           // в диагностику: что пришло от напарника
   }
   function netAddIce(c) {
     if (!c) return;
@@ -6006,7 +6012,7 @@
     if (!pc || !net.lan || !net.peerIp) return;
     for (let i = 0; i < net.iceMdns.length; i++) {
       const sub = netLanSub(net.iceMdns[i]);
-      if (sub) netIceAdd(pc, sub);
+      if (sub) { netIceAdd(pc, sub); netDiagCand('rem', sub.candidate, true); }
     }
   }
   // Узнать свой LAN-адрес: из памяти, авто-пробой, а не вышло — спросить у игрока
@@ -6030,6 +6036,154 @@
     netLanApplyIp();                                     // уже полученные mDNS-кандидаты напарника — с его IP
     netLanGet(true);
   }
+  // --- Автодиагностика соединения (клавиша D): ICE-кандидаты и статистика пар из pc.getStats() ----------
+  // Копим свои кандидаты (ушли напарнику) и кандидатов напарника (включая LAN-подмену адреса), раз в 0.7 с
+  // читаем статистику WebRTC (пары, выбранная пара, RTT, байты, DTLS) и делаем вывод «где именно рвётся»:
+  // нет кандидатов / нет IP / пары не проходят / ICE сошёлся, а DTLS нет / ушли на релей.
+  function netDiagReset() {
+    const dg = net.diag;
+    dg.loc = []; dg.rem = []; dg.cand = {}; dg.pairs = []; dg.sel = ''; dg.dtls = ''; dg.at = -99; dg.nextAt = 0;
+  }
+  function netDiagToggle() {
+    net.diag.open = !net.diag.open;
+    net.diag.nextAt = 0;                                 // при открытии — статистика сразу
+    sfx.bite(1);
+  }
+  // Строка ICE-кандидата («candidate:... 1 udp 2122260223 192.168.1.5 51234 typ host ...») → поля для панели
+  function netCandInfo(str) {
+    const f = String(str || '').split(' ');
+    const i = f.indexOf('typ'), j = f.indexOf('raddr'), addr = f[4] || '';
+    return {
+      typ: i >= 0 ? (f[i + 1] || '?') : '?', addr: addr, port: f[5] || '',
+      proto: String(f[2] || '').toLowerCase(), mdns: addr.indexOf('.local') > 0,
+      rel: j >= 0 ? (f[j + 1] || '') : ''
+    };
+  }
+  // Запомнить кандидата в диагностику (side: 'loc' — свой, 'rem' — напарника; sub — LAN-подмена mDNS-адреса)
+  function netDiagCand(side, str, sub) {
+    if (!str) return;
+    const list = net.diag[side];
+    for (let i = 0; i < list.length; i++) if (list[i].raw === str) return;
+    const c = netCandInfo(str);
+    c.raw = String(str); c.sub = !!sub;
+    list.push(c);
+  }
+  function netCandLine(c) {
+    let s = (c.sub ? 'LAN-' : '') + (c.typ || '?') + ' ' + (c.addr || '?') + (c.port ? ':' + c.port : '') +
+      (c.proto ? '/' + c.proto : '');
+    if (c.mdns) s += ' (mDNS)';
+    else if (c.typ === 'relay' && c.rel) s += ' (rel ' + c.rel + ')';
+    return s;
+  }
+  function netCandCol(c) {
+    if (c.sub) return '#7dfb8a';
+    if (c.typ === 'relay') return '#c9a0ff';
+    if (c.typ === 'srflx' || c.typ === 'prflx') return '#9fd4ff';
+    if (c.mdns) return '#ffb86a';
+    return '#b8e6c0';
+  }
+  // Разбор отчёта getStats(): кандидаты (id → тип/адрес), пары (состояние/номинация/RTT/байты), DTLS
+  function netDiagRead(st) {
+    const dg = net.diag;
+    if (!st || typeof st.forEach !== 'function') return;
+    const cand = {}, pairs = [];
+    let sel = '';
+    st.forEach(function (r) {
+      if (!r || typeof r !== 'object') return;
+      if (r.type === 'local-candidate' || r.type === 'remote-candidate' || r.type === 'candidate') {
+        cand[r.id] = { typ: r.candidateType || '', addr: r.address || r.ip || '', port: r.port || '',
+          proto: r.protocol || '', rel: r.relatedAddress || '' };
+      } else if (r.type === 'candidate-pair') {
+        pairs.push({ id: r.id || '', state: r.state || '', nom: !!r.nominated,
+          lid: r.localCandidateId || '', rid: r.remoteCandidateId || '',
+          rtt: (typeof r.currentRoundTripTime === 'number') ? r.currentRoundTripTime :
+            (typeof r.googRtt === 'number' ? r.googRtt / 1000 : -1),
+          tx: r.bytesSent || 0, rx: r.bytesReceived || 0,
+          req: r.requestsSent || 0, resp: r.responsesReceived || 0 });
+      } else if (r.type === 'transport') {
+        if (r.selectedCandidatePairId) sel = r.selectedCandidatePairId;
+        if (r.dtlsState) dg.dtls = r.dtlsState;
+      }
+    });
+    dg.cand = cand; dg.pairs = pairs;
+    dg.sel = sel;                                       // нет выбранной пары в новом отчёте — не держим старую
+    dg.at = game.t;
+  }
+  function netDiagPoll() {
+    const dg = net.diag;
+    if (!net.pc || game.t < dg.nextAt) return;
+    dg.nextAt = game.t + 0.7;
+    try {
+      const p = net.pc.getStats();
+      if (p && p.then) p.then(netDiagRead).catch(function () { /* статистики нет */ });
+    } catch (e) { /* статистики нет */ }
+  }
+  function netDiagSel() {
+    const ps = net.diag.pairs || [];
+    if (!ps.length) return null;
+    if (net.diag.sel) for (let i = 0; i < ps.length; i++)
+      if (ps[i].id === net.diag.sel && ps[i].state === 'succeeded') return ps[i];
+    for (let i = 0; i < ps.length; i++) if (ps[i].state === 'succeeded' && ps[i].nom) return ps[i];
+    for (let i = 0; i < ps.length; i++) if (ps[i].state === 'succeeded') return ps[i];
+    return null;
+  }
+  function netDiagKb(n) { return n >= 1024 ? Math.round(n / 102.4) / 10 + ' КБ' : (n | 0) + ' Б'; }
+  function netDiagSideText(id, loc) {
+    const c = net.diag.cand[id];
+    if (!c) return '?';
+    let s = (c.typ || '?') + ' ' + (c.addr || '?') + (c.port ? ':' + c.port : '');
+    if (c.addr && c.addr.indexOf('.local') > 0) s += '(mDNS)';
+    else if (!loc && c.typ === 'host' && net.lan && net.peerIp && String(c.addr) === String(net.peerIp)) s += '(LAN)';
+    return s;
+  }
+  function netDiagPairLine(p) {
+    let s = netDiagSideText(p.lid, true) + ' ↔ ' + netDiagSideText(p.rid, false) +
+      (p.state ? ' [' + p.state + ']' : '');
+    if (p.rtt >= 0) s += ' rtt ' + Math.round(p.rtt * 1000) + ' мс';
+    if (p.tx || p.rx) s += ' tx ' + netDiagKb(p.tx) + ' / rx ' + netDiagKb(p.rx);
+    else if (p.req || p.resp) s += ' проверок ' + p.req + '/' + p.resp;
+    return s;
+  }
+  // Вывод «где именно рвётся» по кандидатам и парам (до 3 строк для панели)
+  function netDiagVerdict() {
+    const dg = net.diag;
+    if (net.dc && net.dc.readyState === 'open') {
+      const sp = netDiagSel();
+      return ['КАНАЛ РАБОТАЕТ (прямой WebRTC)' + (sp ? ': ' + netDiagPairLine(sp) : '')];
+    }
+    if (net.relay) return ['WEBRTC НЕ ПРОБИЛСЯ — ИГРА ЧЕРЕЗ РЕЛЕЙ (БРОКЕР)', net.lan
+      ? 'причина: файрвол на ПК / изоляция клиентов Wi-Fi / разные подсети'
+      : 'причина: NAT без hairpin / строгий файрвол — в одной Wi-Fi включите LAN (L)'];
+    if (!net.pc) return ['ПРЯМОЙ КАНАЛ ЕЩЁ НЕ НАЧАТ — нет pc (ждём SDP/напарника)'];
+    if (!dg.loc.length) return ['СВОИ КАНДИДАТЫ НЕ СОБРАНЫ — STUN/TURN недоступны (UDP закрыт?)'];
+    if (!dg.rem.length) return ['КАНДИДАТЫ НАПАРНИКА НЕ ПРИШЛИ — брокер/SDP (QoS 0) или напарник их не собрал'];
+    const sel = netDiagSel();
+    if (sel) {
+      if (dg.dtls && dg.dtls !== 'connected' && dg.dtls !== 'new')
+        return ['ICE СОШЁЛСЯ, НО DTLS ' + String(dg.dtls).toUpperCase() + ' — канал не открылся', netDiagPairLine(sel)];
+      return ['ЛУЧШАЯ ПАРА: ' + netDiagPairLine(sel)];
+    }
+    if (!dg.pairs.length) return ['ПАРЫ ЕЩЁ НЕ СОБРАНЫ — нет SDP или кандидатов с одной из сторон'];
+    let fail = 0, prog = 0, wait = 0, sub = 0, relay = 0;
+    for (let i = 0; i < dg.pairs.length; i++) {
+      const s = dg.pairs[i].state;
+      if (s === 'failed') fail++; else if (s === 'in-progress') prog++; else if (s === 'waiting' || s === 'frozen') wait++;
+    }
+    for (let i = 0; i < dg.loc.length; i++) if (dg.loc[i].typ === 'relay') relay++;
+    for (let i = 0; i < dg.rem.length; i++) {
+      if (dg.rem[i].typ === 'relay') relay++;
+      if (dg.rem[i].sub) sub++;
+    }
+    const out = [prog || wait ? 'ПАРЫ ЕЩЁ ПРОВЕРЯЮТСЯ: в работе ' + prog + ', ждут ' + wait + ', провалено ' + fail
+      : 'ВСЕ ПАРЫ ПРОВАЛЕНЫ (' + fail + ') — прямой путь не проходит'];
+    if (net.lan && net.peerIp && sub) out.push('LAN-ПАРЫ НЕ ПРОХОДЯТ: файрвол на ПК / изоляция Wi-Fi / разные подсети');
+    else if (net.lan && (!net.lanIp || !net.peerIp))
+      out.push('LAN НЕ ГОТОВ: ' + (!net.lanIp ? 'не задан свой IP (I)' : 'не пришёл IP напарника'));
+    else if (!net.lan && !relay) out.push('только локальные/mDNS-кандидаты — в одной Wi-Fi включите LAN (L) на обоих');
+    else out.push('нет доступных пар — ждём релей через брокер');
+    return out;
+  }
+
   // --- WebRTC не пробился (частая беда в ОДНОЙ локальной сети: оба за одним NAT, host-кандидаты
   //     в mDNS, а NAT не умеет hairpin) — переключаем транспорт на MQTT-брокер, через который уже идёт лобби.
   //     Для игры это просто ещё один канал: тот же netSend/netOnMsg, только медленнее (снапшоты реже).
@@ -6071,6 +6225,7 @@
   async function netHostAccept(cid) {
     if (net.pc || !cid) return;
     net.phase = 'conn'; net.peer = cid; net.err = ''; net.connT = 0; net.lanT = 0.8;
+    netDiagReset();
     try {
       const pc = new RTCPeerConnection({ iceServers: NET_ICE });
       net.pc = pc;
@@ -6086,6 +6241,7 @@
   async function netOnSdp(m) {
     try {
       if (net.role === 'client' && !net.pc) {
+        netDiagReset();
         const pc = new RTCPeerConnection({ iceServers: NET_ICE });
         net.pc = pc;
         netIceWatch(pc);
@@ -6672,6 +6828,7 @@
     net.role = ''; net.id = ''; net.peer = ''; net.partnerName = '';
     net.bot = null; net.on = false; net.coop = false; net.sim = true; net.players = 1;
     netCloseRtc();
+    netDiagReset();
     if (!net.name) net.name = 'ИГРОК-' + Math.floor(10 + Math.random() * 90);
     netSigStart();
     sfx.perk();
@@ -6680,6 +6837,7 @@
     netPubLobby({ t: 'bye', c: net.myCid });
     netSend({ t: 'bye' });
     netCloseRtc();
+    netDiagReset();
     net.role = ''; net.id = ''; net.phase = 'off'; net.err = ''; net.partnerName = '';
     net.bot = null; net.on = false; net.coop = false; net.sim = true; net.players = 1;
     game.state = 'title';
@@ -6806,6 +6964,7 @@
   function netKey(code) {
     if (code === 'Escape') { netLeave(); return; }
     if (code === 'KeyI') { netLanEdit(); return; }   // сменить свой IP в локальной сети (в любой фазе сети)
+    if (code === 'KeyD') { netDiagToggle(); return; }   // автодиагностика: ICE-кандидаты и статистика пар
     if (net.phase === 'ready') {
       if (code === 'ArrowLeft' || code === 'ArrowRight') {
         charSel = (charSel + (code === 'ArrowLeft' ? CHARS.length - 1 : 1)) % CHARS.length;
@@ -6901,6 +7060,54 @@
     text(txt, W / 2, 196, 26, '#ffe66a', 'center');
     text('СЕТЕВАЯ ИГРА · 2 ИГРОКА', W / 2, 244, 13, '#9fb4cd', 'center');
   }
+  // Панель автодиагностики (клавиша D в сетевом экране, в бою и в паузе по сети):
+  // ICE-кандидаты обеих сторон, пары из getStats и автоматический вывод «где именно рвётся»
+  function drawNetDiag() {
+    const dg = net.diag, x0 = 30;
+    ctx.fillStyle = 'rgba(4,10,18,0.94)';
+    ctx.fillRect(0, 0, W, H);
+    text('ДИАГНОСТИКА LAN / WEBRTC', x0, 12, 15, '#ffe66a', 'left');
+    text('D — ЗАКРЫТЬ', W - x0, 14, 12, '#9fb4cd', 'right');
+    const role = net.role === 'host' ? 'ХОСТ' : net.role === 'client' ? 'КЛИЕНТ' : '—';
+    const tr = net.relay ? 'РЕЛЕЙ (БРОКЕР)' : (net.dc && net.dc.readyState === 'open') ? 'ПРЯМОЙ' : 'НЕТ';
+    text('РОЛЬ: ' + role + '   LAN: ' + (net.lan ? 'ВКЛ' : 'ВЫКЛ') + '   ICE: ' + (net.iceState || '—') +
+      '   DTLS: ' + (dg.dtls || '—') + '   ТРАНСПОРТ: ' + tr, x0, 34, 11, '#eaf3ff', 'left');
+    let ls, lc = '#9fd4ff';
+    if (!net.lan) ls = 'LAN ВЫКЛ — host-кандидаты браузера скрыты в mDNS (.local); в одной Wi-Fi включите L';
+    else if (net.lanClash) { ls = 'КОНФЛИКТ IP: напарник прислал наш же адрес — введите IP ЭТОГО устройства (I)'; lc = '#ff7a6a'; }
+    else if (!net.lanIp) { ls = 'МОЙ IP НЕ ЗАДАН — нажмите I и введите IP этого устройства'; lc = '#ffb86a'; }
+    else if (!net.peerIp) { ls = 'МОЙ IP ' + net.lanIp + ' · IP НАПАРНИКА НЕ ПРИШЁЛ (обмен через брокер)'; lc = '#ffb86a'; }
+    else ls = 'МОЙ IP ' + net.lanIp + ' ↔ НАПАРНИК ' + net.peerIp;
+    text(ls, x0, 50, 11, lc, 'left');
+    let y = 72;
+    const put = function (s, c) { text(s, x0, y, 11, c || '#cfdcea', 'left'); y += 13; };
+    put('СВОИ КАНДИДАТЫ (' + dg.loc.length + ')' + (dg.loc.length ? ':' : ': пока нет — STUN/TURN недоступны?'), '#7dfb8a');
+    for (let i = 0; i < dg.loc.length && i < 4; i++) put('  → ' + netCandLine(dg.loc[i]), netCandCol(dg.loc[i]));
+    if (dg.loc.length > 4) put('  … ещё ' + (dg.loc.length - 4), '#8fa6bd');
+    put('КАНДИДАТЫ НАПАРНИКА (' + dg.rem.length + ')' + (dg.rem.length ? ':' : ': не пришли — брокер/SDP?'), '#7dfb8a');
+    for (let i = 0; i < dg.rem.length && i < 4; i++) put('  ← ' + netCandLine(dg.rem[i]), netCandCol(dg.rem[i]));
+    if (dg.rem.length > 4) put('  … ещё ' + (dg.rem.length - 4), '#8fa6bd');
+    const ps = dg.pairs || [];
+    put('ПАРЫ (' + ps.length + ')' + (dg.at >= 0 ? '  ·  статистика ' + Math.max(0, Math.round(game.t - dg.at)) + ' с назад' : '') + ':', '#7dfb8a');
+    const ord = { succeeded: 0, 'in-progress': 1, waiting: 2, frozen: 3, failed: 4 };
+    const sorted = ps.slice(0).sort(function (a, b) {
+      const oa = ord[a.state] == null ? 5 : ord[a.state], ob = ord[b.state] == null ? 5 : ord[b.state];
+      return oa !== ob ? oa - ob : (b.nom ? 1 : 0) - (a.nom ? 1 : 0);
+    });
+    if (!sorted.length) put('  пар пока нет — ждём SDP и кандидатов с обеих сторон', '#8fa6bd');
+    for (let i = 0; i < sorted.length && i < 5; i++) {
+      const p = sorted[i], mk = p.state === 'succeeded' ? (p.nom ? '[OK] ' : '[ok] ') :
+        p.state === 'failed' ? '[!!] ' : '[..] ';
+      put('  ' + mk + netDiagPairLine(p),
+        p.state === 'succeeded' ? (p.nom ? '#7dfb8a' : '#b8e6c0') : p.state === 'failed' ? '#ff7a6a' : '#ffe66a');
+    }
+    if (sorted.length > 5) put('  … ещё ' + (sorted.length - 5), '#8fa6bd');
+    const v = netDiagVerdict(), vy = Math.max(y + 8, H - 66);
+    ctx.fillStyle = '#2f4761';
+    ctx.fillRect(x0, vy - 7, W - x0 * 2, 2);
+    const vc = (net.dc && net.dc.readyState === 'open') ? '#7dfb8a' : (net.relay ? '#ffb86a' : '#ffe66a');
+    for (let i = 0; i < v.length && i < 3; i++) text(v[i], x0, vy + i * 15, 12, i === 0 ? vc : '#b8cbe0', 'left');
+  }
   function drawNet() {
     ctx.fillStyle = 'rgba(6,12,20,0.74)';
     ctx.fillRect(0, 0, W, H);
@@ -6938,7 +7145,7 @@
       if (net.role === 'host') {
         if (Math.floor(game.t * 2) % 2 === 0) text('ПРОБЕЛ / ENTER — СТАРТ', W / 2, 326, 22, '#ffffff', 'center');
       } else text('ЖДЁМ СТАРТА ХОСТА...', W / 2, 326, 18, '#cfe0f0', 'center');
-      text('Esc — выйти в меню', W / 2, 424, 12, '#7f95ae', 'center');
+      text('D — диагностика   ·   Esc — выйти в меню', W / 2, 424, 12, '#7f95ae', 'center');
       return;
     }
     const ids = netLobbyIds();
@@ -6961,7 +7168,7 @@
           W / 2, 224, 13, '#9fd4ff', 'center');
       }
       drawNetLan(272);
-      text('X — отмена', W / 2, 424, 12, '#7f95ae', 'center');
+      text('D — диагностика   ·   X — отмена', W / 2, 424, 12, '#7f95ae', 'center');
       return;
     }
     const rows = [{ act: 'create', label: '+ СОЗДАТЬ ИГРУ' }];
@@ -6982,7 +7189,7 @@
     }
     if (!ids.length) text('Игр пока нет — создайте свою, и напарник увидит её в списке', W / 2, y0 + rh + 8, 13, '#8fa6bd', 'center');
     drawNetLan(342);
-    text('↑ ↓ — выбор   ·   ПРОБЕЛ / ENTER — создать или войти   ·   L — режим LAN   ·   Esc — назад', W / 2, 402, 13, '#9fb4cd', 'center');
+    text('↑ ↓ — выбор  ·  ПРОБЕЛ/ENTER — создать или войти  ·  L — LAN  ·  D — диагностика  ·  Esc — назад', W / 2, 402, 13, '#9fb4cd', 'center');
     text('Соединение напрямую (WebRTC), в одной Wi-Fi — режим LAN. HP монстров и боссов +75% за 2-го игрока.', W / 2, 426, 12, '#7f95ae', 'center');
   }
   /* ===================== ВВОД И ЗАПУСК ===================== */
@@ -6998,7 +7205,8 @@
     if (st === 'net') { netKey(code); return; }   // лобби/подключение/выбор героя
     if (st === 'play') {
       if (code === 'KeyB') { autoBotToggle(); return; }        // «БОТ»: вкл/выкл автопилот героя
-      if (autoBot.on && code !== 'Escape' && code !== 'KeyP' && code !== 'KeyM') return;   // управление у бота
+      if (code === 'KeyD' && net.on) { netDiagToggle(); return; }   // диагностика соединения (кооп)
+      if (autoBot.on && code !== 'Escape' && code !== 'KeyP' && code !== 'KeyM' && code !== 'KeyD') return;   // управление у бота
       if (code === 'KeyA') { tryBite(); return; }
       if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW') { player.jumpBuf = 0.14; return; }
       if (code === 'Escape' || code === 'KeyP') {
@@ -7017,6 +7225,7 @@
       }
     }
     if (st === 'pause') {
+      if (code === 'KeyD' && net.on) { netDiagToggle(); return; }   // диагностика соединения (кооп)
       if (net.coop && !net.sim) {              // клиент сети: только снять паузу (её держит хост)
         if (code === 'Escape' || code === 'KeyP' || code === 'Space' || code === 'Enter') netSend({ t: 'pause' });
         return;
@@ -7510,6 +7719,9 @@
       netBuildSnap: netBuildSnap, netApplySnap: netApplySnap, netKey: netKey, netTick: netTick,
       netStepP2: netStepP2, netCoopTick: netCoopTick, netDown: netDown, netApplyPerk: netApplyPerk, netClick: netClick,
       netEnter: netEnter, netLeave: netLeave, netPartner: netPartner, COOP_HP_MUL: COOP_HP_MUL,
+      // автодиагностика соединения (клавиша D)
+      netDiagToggle: netDiagToggle, netDiagReset: netDiagReset, netDiagRead: netDiagRead, netDiagCand: netDiagCand,
+      netCandInfo: netCandInfo, netDiagVerdict: netDiagVerdict,
       // автопилот «БОТ»
       autoBot: autoBot, autoBotToggle: autoBotToggle, BOT_BTN: BOT_BTN
     };
