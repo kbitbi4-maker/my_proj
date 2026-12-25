@@ -64,8 +64,17 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '2.4.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '2.5.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
+  // Камера отдалена на 30%: мир рисуется в «видовом» поле VW x VH (мир виден шире и выше) и сжимается
+  // в кадр W x H (render -> ctx.scale). Интерфейс, меню и тач-кнопки остаются в экранных координатах 800x450.
+  const CAM_ZOOM = 1.3;                              // отдаление камеры (видно в 1.3 раза больше мира)
+  const VW = Math.round(W * CAM_ZOOM), VH = Math.round(H * CAM_ZOOM);   // 1040 x 585 — поле вида мира
+  const CAM_DY = Math.round(VH * GROUND_Y / H) - GROUND_Y;   // сдвиг мира вниз: земля на той же доле кадра (+106)
+  const ENEMY_VARIANTS = 4;             // вариантов расцветки у каждого монстра (процедурный сдвиг палитры)
+  const BOSS_STOMP_T = 2;               // сколько секунд дино может скакать/топтать босса, прежде чем тот сбросит его
+  const BOSS_STOMP_GAP = 1.1;           // пауза между касаниями, после которой «терпение» босса восстанавливается
+  const UP_BITE_T = 0.3;                // кадр поднятой головы при укусе вверх, с
   const GRAVITY = 1900, MOVE_SPEED = 190;   // MOVE_SPEED — БАЗОВАЯ скорость бега (перк «Лёгкий бег» даёт % от неё)
   const BITE_DUR = 0.16;
   const KILLS_PER_LEVEL = 10;
@@ -91,6 +100,7 @@
   let TIER_STEP = 0;                                             // шаг яруса: между маршрутами (0/2/4) ≥ 3/4 JUMP_H
   const TIER_MAX = 4;                   // верхний ярус маршрутов (0, 2, 4 — параллельные пути через 2 яруса)
   const SAFE_START = 1280;              // ровная безопасная земля в начале уровня (px)
+  const WORLD_LEFT = -1920;             // земля уходит и влево от старта: отдалённая камера не показывает пустоту
   const PIT_DEPTH = 640;                // на сколько px вниз рисуются грунт и дно ям/озёр
   const DROP_T = 0.45;                  // «вниз»: столько секунд не цепляемся за покинутую площадку
   const PLAT_TH = 14;                   // толщина настила (px)
@@ -185,7 +195,59 @@
       }
       return c;
     };
-    return { normal: make(false, null), flipped: make(true, null), flash: make(false, '#ffffff'), w: w, h: h };
+    // rows/pal/scale храним в спрайте: из них строятся варианты расцветки монстров (enemySprite)
+    return { normal: make(false, null), flipped: make(true, null), flash: make(false, '#ffffff'), w: w, h: h,
+      rows: rows, pal: pal, scale: scale };
+  }
+
+  // ---- Процедурная вариация расцветки монстров ----
+  // Палитра монстра сдвигается по тону (±16°), насыщенности и яркости в небольших пределах: лавовый
+  // остаётся оранжево-красным, болотный — зелёным; белое/чёрное/серое (зубы, глаза, клыки) не трогаем.
+  function hexToHsl(hex) {
+    if (typeof hex !== 'string' || hex.charAt(0) !== '#') return null;
+    let r, g, b;
+    if (hex.length === 4) { r = parseInt(hex[1] + hex[1], 16); g = parseInt(hex[2] + hex[2], 16); b = parseInt(hex[3] + hex[3], 16); }
+    else if (hex.length === 7) { r = parseInt(hex.substr(1, 2), 16); g = parseInt(hex.substr(3, 2), 16); b = parseInt(hex.substr(5, 2), 16); }
+    else return null;
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+    if (d < 0.0001) return [0, 0, l];
+    const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    const h = mx === r ? ((g - b) / d + (g < b ? 6 : 0)) / 6 : mx === g ? ((b - r) / d + 2) / 6 : ((r - g) / d + 4) / 6;
+    return [h, s, l];
+  }
+  function hslToHex(h, s, l) {
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    const f = function (t) {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 0.5) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    const c2 = function (v) { const n = clamp(Math.round(v * 255), 0, 255); return (n < 16 ? '0' : '') + n.toString(16); };
+    return '#' + c2(f(h + 1 / 3)) + c2(f(h)) + c2(f(h - 1 / 3));
+  }
+  function varyPal(pal) {
+    const out = {};
+    for (const k in pal) {
+      const c = pal[k], hsl = hexToHsl(c);
+      if (!hsl || hsl[1] < 0.05 || hsl[2] < 0.12 || hsl[2] > 0.88) { out[k] = c; continue; }   // белое/чёрное — как есть
+      out[k] = hslToHex(wrap(hsl[0] + rnd(-12, 12) / 360, 1), clamp(hsl[1] * rnd(0.85, 1.15), 0, 0.92),
+        clamp(hsl[2] * rnd(0.88, 1.12), 0.08, 0.92));
+    }
+    return out;
+  }
+  // Спрайт монстра со случайной расцветкой: варианты типа строятся один раз при первом спавне
+  function enemySprite(def) {
+    if (!def._vars) {
+      def._vars = [def.spr];
+      for (let i = 1; i < ENEMY_VARIANTS; i++) {
+        def._vars.push(buildSprite(def.spr.rows, varyPal(def.spr.pal), def.spr.scale));
+      }
+    }
+    return pick(def._vars);
   }
 
   // Текст в пиксельном стиле (с тенью)
@@ -241,6 +303,17 @@
     '......GGWGWGWGWGWGWG',
     '......GGMMMMMMMMMMMM',
     '......GGWGWGWGWGWGWG'
+  ];
+  // Голова ПОДНЯТА вверх (укус вверх — кнопка ⬆ рядом с кнопками ходьбы, клавиша E): морда смотрит
+  // в небо, пасть раскрыта вверх (верхние зубы → глотка → нижние) — кадр поднятой головы для укуса.
+  const D_HEAD_UP_BITE = [
+    '.......GGG.GGG..',
+    '......GGWGWGWG..',
+    '......GG.....GG.',
+    '.....GGEKGGGGGG.',
+    '......GGGGGGGG..',
+    '.......GGGGGG...',
+    '........GGGG....'
   ];
   const PAD_BITE = '....';   // добор до 20 колонок для тела/ног в кадре укуса
   function padBite(rows) { return rows.map(function (r) { return r + PAD_BITE; }); }
@@ -491,6 +564,23 @@
     '..WW...WW..WW.'
   ];
   const WOLF_PAL = { W: '#5f9bd6', K: '#12283c', L: '#bfe2ff' };
+
+  // Болотный (топяной) волк из джунглей (локация с жабой-владыкой): красные глаза E, белые клыки W,
+  // косматый хвост и острые ушки; шерсть — мшисто-серая, светлые пряди L.
+  const BOGWOLF_ROWS = [
+    '..F...F....FF...',
+    '.FF...FF..FF....',
+    '.LFFFFFFF.FFF...',
+    '.FEKFFFFF.FFFF..',
+    'WFWFFFFFFF.FFF..',
+    '.FFFFLFFFFFFFF..',
+    '..FFLFFFFFFFF.FF',
+    '..FF.FF..FF..FFF',
+    '..FF.FF..FF...FF',
+    '.FF..FF..FF...F.',
+    '.FF..FF..FF.....'
+  ];
+  const BOGWOLF_PAL = { F: '#4e5c4a', L: '#7f9078', E: '#ff3524', W: '#ffffff', K: '#151b15' };
 
   const GOLEM_ROWS = [
     '...IIIIIIII...',
@@ -1205,6 +1295,9 @@
     dinoBite: buildSprite(D_HEAD_BITE.concat(padBite(D_BODY), padBite(D_LEGS_A)), DINO_PAL),
     dinoJump: buildSprite(D_HEAD.concat(D_BODY, D_LEGS_JUMP), DINO_PAL),
     dinoBiteJump: buildSprite(D_HEAD_BITE.concat(padBite(D_BODY), padBite(D_LEGS_JUMP)), DINO_PAL),
+    // укус вверх (кнопка ⬆): голова поднята, пасть в небо — кадры на земле и в прыжке
+    dinoUpBite: buildSprite(D_HEAD_UP_BITE.concat(D_BODY, D_LEGS_A), DINO_PAL),
+    dinoUpJump: buildSprite(D_HEAD_UP_BITE.concat(D_BODY, D_LEGS_JUMP), DINO_PAL),
     frogStand: buildSprite(FROG_ROWS, FROG_PAL),
     frogAir: buildSprite(FROG_AIR_ROWS, FROG_PAL),
     slime: buildSprite(SLIME_ROWS, SLIME_PAL),
@@ -1218,6 +1311,7 @@
     hyena: buildSprite(HYENA_ROWS, HYENA_PAL),
     titan: buildSprite(TITAN_ROWS, TITAN_PAL, BOSS_SCALE),
     wolf: buildSprite(WOLF_ROWS, WOLF_PAL),
+    bogWolf: buildSprite(BOGWOLF_ROWS, BOGWOLF_PAL),
     golem: buildSprite(GOLEM_ROWS, GOLEM_PAL),
     wasp: buildSprite(WASP_ROWS, WASP_PAL),
     penguin: buildSprite(PENGUIN_ROWS, PENGUIN_PAL),
@@ -1281,6 +1375,7 @@
       left: buildSprite(T_LEFT, { W: '#dfe9f2' }),
       right: buildSprite(T_RIGHT, { W: '#dfe9f2' }),
       jump: buildSprite(T_JUMP, { W: '#8fe6a0' }),
+      up: buildSprite(T_JUMP, { W: '#ffd85a' }),      // ⬆ — прыжок с укусом вверх (только у дино)
       down: buildSprite(T_DOWN, { W: '#ff9a6a' }),
       bite: buildSprite(T_BITE, { W: '#ffd85a' }),
       dash: buildSprite(T_DASH, { W: '#7dfbff' })
@@ -1370,18 +1465,18 @@
   }
 
   function bgJungle(cam, t) {
-    px(0, 0, W, 128, '#3ea98a');
-    px(0, 128, W, 122, '#7ed1a0');
-    px(0, 250, W, GY - 250, '#bfe9c2');
+    px(0, 0, VW, 128, '#3ea98a');
+    px(0, 128, VW, 122, '#7ed1a0');
+    px(0, 250, VW, GY - 250, '#bfe9c2');
     const sx = wrap(660 - cam * 0.03, 1500) - 200;
     pxCircle(sx, 86, 38, '#f7f2a4');
     pxCircle(sx, 86, 26, '#fffcd2');
     let off = wrap(cam * 0.14, 460);
-    for (let x = -off - 460; x < W + 460; x += 460) pxHill(x + 240, GY - 8, 280, 150, '#2f8b6f');
+    for (let x = -off - 460; x < VW + 460; x += 460) pxHill(x + 240, GY - 8, 280, 150, '#2f8b6f');
     off = wrap(cam * 0.26, 340);
-    for (let x = -off - 340; x < W + 340; x += 340) pxHill(x + 170, GY - 4, 210, 95, '#226b5a');
+    for (let x = -off - 340; x < VW + 340; x += 340) pxHill(x + 170, GY - 4, 210, 95, '#226b5a');
     off = wrap(cam * 0.48, 420);
-    for (let x = -off - 420; x < W + 420; x += 420) {
+    for (let x = -off - 420; x < VW + 420; x += 420) {
       pxPalm(x + 110, GY, 150);
       pxPalm(x + 290, GY, 112);
       pxPalm(x + 380, GY, 88);
@@ -1389,11 +1484,11 @@
   }
 
   function groundJungle(cam, t) {
-    px(0, GY, W, H - GY, '#2e7a3f');
-    px(0, GY, W, 12, '#55b65c');
-    px(0, GY + 12, W, 4, '#3c9148');
+    px(0, GY, VW, VH - GY, '#2e7a3f');
+    px(0, GY, VW, 12, '#55b65c');
+    px(0, GY + 12, VW, 4, '#3c9148');
     const p = 108, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 6, GY - 8, 4, 8, '#55b65c');
       px(x + 14, GY - 14, 4, 14, '#6bcc70');
       px(x + 62, GY - 10, 4, 10, '#55b65c');
@@ -1405,19 +1500,19 @@
   }
 
   function bgDesert(cam, t) {
-    px(0, 0, W, 118, '#6b3a72');
-    px(0, 118, W, 112, '#c85f45');
-    px(0, 230, W, GY - 230, '#eda85f');
+    px(0, 0, VW, 118, '#6b3a72');
+    px(0, 118, VW, 112, '#c85f45');
+    px(0, 230, VW, GY - 230, '#eda85f');
     const sx = wrap(200 - cam * 0.03, 1600) - 200;
     pxCircle(sx, 242, 52, '#ffd98a');
     pxCircle(sx, 242, 38, '#ffeeb8');
     let off = wrap(cam * 0.13, 560);
-    for (let x = -off - 560; x < W + 560; x += 560) {
+    for (let x = -off - 560; x < VW + 560; x += 560) {
       pxMesa(x + 150, GY - 6, 170, 140, '#8f4a5a');
       pxMesa(x + 420, GY - 6, 100, 86, '#8f4a5a');
     }
     off = wrap(cam * 0.27, 440);
-    for (let x = -off - 440; x < W + 440; x += 440) {
+    for (let x = -off - 440; x < VW + 440; x += 440) {
       pxMesa(x + 90, GY - 2, 120, 74, '#5e2f40');
       pxMesa(x + 300, GY - 2, 74, 46, '#5e2f40');
       pxCactus(x + 226, GY, 56, '#3f2238');
@@ -1425,11 +1520,11 @@
   }
 
   function groundDesert(cam, t) {
-    px(0, GY, W, H - GY, '#b8763f');
-    px(0, GY, W, 12, '#e6b877');
-    px(0, GY + 12, W, 4, '#c98a4b');
+    px(0, GY, VW, VH - GY, '#b8763f');
+    px(0, GY, VW, 12, '#e6b877');
+    px(0, GY + 12, VW, 4, '#c98a4b');
     const p = 120, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 10, GY + 32, 26, 4, '#8f5527');
       px(x + 64, GY + 54, 18, 4, '#8f5527');
       px(x + 40, GY + 74, 32, 4, '#7a4520');
@@ -1439,11 +1534,11 @@
   }
 
   function bgIce(cam, t) {
-    px(0, 0, W, 112, '#0b1730');
-    px(0, 112, W, 110, '#16274d');
-    px(0, 222, W, GY - 222, '#2c4a7d');
+    px(0, 0, VW, 112, '#0b1730');
+    px(0, 112, VW, 110, '#16274d');
+    px(0, 222, VW, GY - 222, '#2c4a7d');
     for (let i = 0; i < 70; i++) {
-      const sx = wrap(i * 149.7 - cam * 0.04, W + 80) - 40;
+      const sx = wrap(i * 149.7 - cam * 0.04, VW + 80) - 40;
       const sy = (i * 67) % 190;
       const tw = 0.55 + 0.45 * Math.sin(t * 2.2 + i * 1.7);
       ctx.globalAlpha = 0.25 + 0.55 * Math.max(0, tw);
@@ -1454,13 +1549,13 @@
     pxCircle(mx, 84, 36, '#e9f3ff');
     pxCircle(mx - 14, 76, 30, '#0b1730');
     let off = wrap(cam * 0.12, 420);
-    for (let x = -off - 420; x < W + 420; x += 420) {
+    for (let x = -off - 420; x < VW + 420; x += 420) {
       pxPeak(x + 130, GY - 6, 190, 235, '#1d3863');
       pxPeak(x + 330, GY - 6, 140, 170, '#1d3863');
       pxPeak(x + 330, GY - 6 - 170 + 26, 140 * 26 / 170, 26, '#3a5f96');
     }
     off = wrap(cam * 0.26, 340);
-    for (let x = -off - 340; x < W + 340; x += 340) {
+    for (let x = -off - 340; x < VW + 340; x += 340) {
       pxPeak(x + 90, GY - 2, 130, 150, '#2b4f86');
       pxPeak(x + 90, GY - 2 - 150 + 34, 130 * 34 / 150, 34, '#cfe6ff');
       pxPeak(x + 240, GY - 2, 92, 100, '#2b4f86');
@@ -1469,11 +1564,11 @@
   }
 
   function groundIce(cam, t) {
-    px(0, GY, W, H - GY, '#8fb6dc');
-    px(0, GY, W, 12, '#e6f4ff');
-    px(0, GY + 12, W, 4, '#b6d5ef');
+    px(0, GY, VW, VH - GY, '#8fb6dc');
+    px(0, GY, VW, 12, '#e6f4ff');
+    px(0, GY + 12, VW, 4, '#b6d5ef');
     const p = 132, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 12, GY + 34, 30, 4, '#7aa3cc');
       px(x + 70, GY + 56, 20, 4, '#7aa3cc');
       px(x + 44, GY + 76, 34, 4, '#6d93bb');
@@ -1484,30 +1579,30 @@
 
   /* ---- Фоны и земля 7 новых биомов ---- */
   function bgVolcano(cam, t) {
-    px(0, 0, W, 120, '#2a0d16');
-    px(0, 120, W, 110, '#5c1a1e');
-    px(0, 230, W, GY - 230, '#a3332a');
+    px(0, 0, VW, 120, '#2a0d16');
+    px(0, 120, VW, 110, '#5c1a1e');
+    px(0, 230, VW, GY - 230, '#a3332a');
     const sx = wrap(620 - cam * 0.03, 1600) - 200;
     pxCircle(sx, 90, 34, '#ff7a3a'); pxCircle(sx, 90, 22, '#ffd98a');
     let off = wrap(cam * 0.12, 520);
-    for (let x = -off - 520; x < W + 520; x += 520) {
+    for (let x = -off - 520; x < VW + 520; x += 520) {
       pxPeak(x + 180, GY - 6, 230, 230, '#4a1418');
       px(x + 164, GY - 242, 32, 10, '#ff6a2a');
       px(x + 196, GY - 186, 8, 64, '#ff6a2a');
       pxPeak(x + 400, GY - 6, 150, 140, '#3a1014');
     }
     off = wrap(cam * 0.26, 360);
-    for (let x = -off - 360; x < W + 360; x += 360) {
+    for (let x = -off - 360; x < VW + 360; x += 360) {
       pxPeak(x + 120, GY - 2, 130, 110, '#2a0a0e');
       px(x + 112, GY - 116, 16, 14, '#ff8a3a');
     }
   }
   function groundVolcano(cam, t) {
-    px(0, GY, W, H - GY, '#2e1a1a');
-    px(0, GY, W, 12, '#5a3030');
-    px(0, GY + 12, W, 4, '#3e2222');
+    px(0, GY, VW, VH - GY, '#2e1a1a');
+    px(0, GY, VW, 12, '#5a3030');
+    px(0, GY + 12, VW, 4, '#3e2222');
     const p = 120, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 14, GY + 34, 28, 4, '#ff6a2a');
       px(x + 52, GY + 58, 16, 4, '#c94a1a');
       px(x + 82, GY + 78, 22, 4, '#7a2a18');
@@ -1516,30 +1611,30 @@
   }
 
   function bgBarhan(cam, t) {
-    px(0, 0, W, 130, '#e88a4a');
-    px(0, 130, W, 110, '#f2b06a');
-    px(0, 240, W, GY - 240, '#f7d79a');
+    px(0, 0, VW, 130, '#e88a4a');
+    px(0, 130, VW, 110, '#f2b06a');
+    px(0, 240, VW, GY - 240, '#f7d79a');
     const sx = wrap(180 - cam * 0.02, 1700) - 200;
     pxCircle(sx, 96, 60, '#fff0b0'); pxCircle(sx, 96, 44, '#fffbe0');
     // барханы: треугольные дюны с острым гребнем (дальний и ближний планы)
     let off = wrap(cam * 0.1, 600);
-    for (let x = -off - 600; x < W + 600; x += 600) {
+    for (let x = -off - 600; x < VW + 600; x += 600) {
       pxDune(x + 200, GY - 4, 420, 132, '#d99a4a', '#c98a3f');
       pxDune(x + 520, GY - 4, 300, 88, '#d99a4a', '#c98a3f');
     }
     off = wrap(cam * 0.24, 480);
-    for (let x = -off - 480; x < W + 480; x += 480) {
+    for (let x = -off - 480; x < VW + 480; x += 480) {
       pxDune(x + 140, GY - 2, 300, 104, '#c47f36', '#b07030');
       pxDune(x + 400, GY - 2, 210, 66, '#c47f36', '#b07030');
       pxCactus(x + 300, GY, 46, '#8a5a2a');
     }
   }
   function groundBarhan(cam, t) {
-    px(0, GY, W, H - GY, '#c98a44');
-    px(0, GY, W, 12, '#f2c97a');
-    px(0, GY + 12, W, 4, '#b07a38');
+    px(0, GY, VW, VH - GY, '#c98a44');
+    px(0, GY, VW, 12, '#f2c97a');
+    px(0, GY + 12, VW, 4, '#b07a38');
     const p = 96, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 10, GY + 34, 46, 4, '#a86e30');
       px(x + 54, GY + 56, 26, 4, '#93602a');
       px(x + 26, GY + 76, 34, 4, '#8a5826');
@@ -1547,30 +1642,30 @@
   }
 
   function bgForest(cam, t) {
-    px(0, 0, W, 120, '#12301e');
-    px(0, 120, W, 120, '#1e4a2a');
-    px(0, 240, W, GY - 240, '#2f6a3a');
+    px(0, 0, VW, 120, '#12301e');
+    px(0, 120, VW, 120, '#1e4a2a');
+    px(0, 240, VW, GY - 240, '#2f6a3a');
     let off = wrap(cam * 0.08, 480);
-    for (let x = -off - 480; x < W + 480; x += 480) pxHill(x + 200, GY - 4, 360, 210, '#1c3f28');
+    for (let x = -off - 480; x < VW + 480; x += 480) pxHill(x + 200, GY - 4, 360, 210, '#1c3f28');
     off = wrap(cam * 0.2, 300);
-    for (let x = -off - 300; x < W + 300; x += 300) {
+    for (let x = -off - 300; x < VW + 300; x += 300) {
       px(x + 60, GY - 190, 16, 190, '#2a1c12');
       pxHill(x + 68, GY - 170, 74, 96, '#23582f');
       px(x + 200, GY - 140, 12, 140, '#241810');
       pxHill(x + 206, GY - 126, 56, 74, '#1c4a28');
     }
     off = wrap(cam * 0.42, 260);
-    for (let x = -off - 260; x < W + 260; x += 260) {
+    for (let x = -off - 260; x < VW + 260; x += 260) {
       px(x + 40, GY - 110, 10, 110, '#1a120c');
       pxHill(x + 45, GY - 96, 40, 60, '#2f6a3a');
     }
   }
   function groundForest(cam, t) {
-    px(0, GY, W, H - GY, '#2a4a24');
-    px(0, GY, W, 12, '#4a7a34');
-    px(0, GY + 12, W, 4, '#35592a');
+    px(0, GY, VW, VH - GY, '#2a4a24');
+    px(0, GY, VW, 12, '#4a7a34');
+    px(0, GY + 12, VW, 4, '#35592a');
     const p = 104, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 6, GY - 8, 4, 8, '#4a7a34');
       px(x + 12, GY - 14, 4, 14, '#5f9442');
       px(x + 58, GY - 10, 4, 10, '#4a7a34');
@@ -1580,33 +1675,33 @@
   }
 
   function bgMountain(cam, t) {
-    px(0, 0, W, 116, '#3a5a86');
-    px(0, 116, W, 110, '#6d90b8');
-    px(0, 226, W, GY - 226, '#a9c1d8');
+    px(0, 0, VW, 116, '#3a5a86');
+    px(0, 116, VW, 110, '#6d90b8');
+    px(0, 226, VW, GY - 226, '#a9c1d8');
     let off = wrap(cam * 0.06, 700);
-    for (let x = -off - 700; x < W + 700; x += 700) {
+    for (let x = -off - 700; x < VW + 700; x += 700) {
       pxPeak(x + 220, GY - 4, 300, 280, '#4c5f78');
       pxPeak(x + 220, GY - 224, 300 * 60 / 280, 60, '#dfeaf5');
       pxPeak(x + 560, GY - 4, 220, 200, '#556b86');
     }
     off = wrap(cam * 0.18, 420);
-    for (let x = -off - 420; x < W + 420; x += 420) {
+    for (let x = -off - 420; x < VW + 420; x += 420) {
       pxPeak(x + 120, GY - 2, 210, 170, '#3d4d63');
       pxPeak(x + 120, GY - 136, 210 * 36 / 170, 36, '#c9d8e8');
       pxPeak(x + 330, GY - 2, 150, 110, '#35455a');
     }
     off = wrap(cam * 0.1 + t * 8, 900);
-    for (let x = -off - 900; x < W + 900; x += 900) {
+    for (let x = -off - 900; x < VW + 900; x += 900) {
       px(x + 100, 70, 90, 12, '#dbe8f4'); px(x + 130, 58, 50, 14, '#eef5fc');
       px(x + 520, 110, 70, 10, '#dbe8f4');
     }
   }
   function groundMountain(cam, t) {
-    px(0, GY, W, H - GY, '#4a5568');
-    px(0, GY, W, 12, '#8a98ab');
-    px(0, GY + 12, W, 4, '#66748a');
+    px(0, GY, VW, VH - GY, '#4a5568');
+    px(0, GY, VW, 12, '#8a98ab');
+    px(0, GY + 12, VW, 4, '#66748a');
     const p = 116, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 16, GY + 34, 26, 4, '#39445a');
       px(x + 60, GY + 56, 20, 4, '#39445a');
       px(x + 40, GY + 78, 34, 4, '#2f3a4c');
@@ -1615,19 +1710,19 @@
   }
 
   function bgAcid(cam, t) {
-    px(0, 0, W, 124, '#1a2a14');
-    px(0, 124, W, 112, '#31481c');
-    px(0, 236, W, GY - 236, '#5e7a26');
+    px(0, 0, VW, 124, '#1a2a14');
+    px(0, 124, VW, 112, '#31481c');
+    px(0, 236, VW, GY - 236, '#5e7a26');
     const sx = wrap(520 - cam * 0.03, 1600) - 200;
     pxCircle(sx, 96, 46, '#b6e04a'); pxCircle(sx, 96, 32, '#e6ff8a');
     let off = wrap(cam * 0.12, 460);
-    for (let x = -off - 460; x < W + 460; x += 460) {
+    for (let x = -off - 460; x < VW + 460; x += 460) {
       pxHill(x + 160, GY - 4, 260, 150, '#3a5220');
       px(x + 130, GY - 90, 60, 12, '#7ad43a');
       pxHill(x + 380, GY - 4, 180, 100, '#2f441a');
     }
     off = wrap(cam * 0.28, 320);
-    for (let x = -off - 320; x < W + 320; x += 320) {
+    for (let x = -off - 320; x < VW + 320; x += 320) {
       px(x + 60, GY - 120, 14, 120, '#22300f');
       px(x + 60, GY - 132, 54, 14, '#22300f');
       px(x + 100, GY - 118, 8, 40, '#7ad43a');
@@ -1635,11 +1730,11 @@
     }
   }
   function groundAcid(cam, t) {
-    px(0, GY, W, H - GY, '#3c4a1c');
-    px(0, GY, W, 12, '#7a9a34');
-    px(0, GY + 12, W, 4, '#55692a');
+    px(0, GY, VW, VH - GY, '#3c4a1c');
+    px(0, GY, VW, 12, '#7a9a34');
+    px(0, GY + 12, VW, 4, '#55692a');
     const p = 112, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 12, GY + 34, 30, 4, '#2a3514');
       px(x + 58, GY + 56, 18, 4, '#8ad43a');
       px(x + 36, GY + 76, 28, 4, '#2a3514');
@@ -1648,11 +1743,11 @@
   }
 
   function bgMoon(cam, t) {
-    px(0, 0, W, 140, '#05060f');
-    px(0, 140, W, 100, '#0d1124');
-    px(0, 240, W, GY - 240, '#1e2340');
+    px(0, 0, VW, 140, '#05060f');
+    px(0, 140, VW, 100, '#0d1124');
+    px(0, 240, VW, GY - 240, '#1e2340');
     for (let i = 0; i < 80; i++) {
-      const sx = wrap(i * 137.3 - cam * 0.02, W + 60) - 30;
+      const sx = wrap(i * 137.3 - cam * 0.02, VW + 60) - 30;
       const sy = (i * 53) % 230;
       ctx.globalAlpha = 0.35 + 0.55 * Math.abs(Math.sin(t * 1.6 + i));
       px(sx, sy, 2, 2, '#e8f0ff');
@@ -1662,23 +1757,23 @@
     pxCircle(ex, 120, 66, '#3a7ad4'); pxCircle(ex + 14, 112, 54, '#4f9ae8');
     pxCircle(ex - 20, 106, 16, '#3f8a3a'); pxCircle(ex + 22, 138, 12, '#e8e8d0');
     let off = wrap(cam * 0.1, 520);
-    for (let x = -off - 520; x < W + 520; x += 520) {
+    for (let x = -off - 520; x < VW + 520; x += 520) {
       pxHill(x + 180, GY - 4, 300, 120, '#2c3358');
       pxHill(x + 430, GY - 4, 220, 78, '#2c3358');
       pxCircle(x + 200, GY - 60, 16, '#232a4a');
     }
     off = wrap(cam * 0.24, 380);
-    for (let x = -off - 380; x < W + 380; x += 380) {
+    for (let x = -off - 380; x < VW + 380; x += 380) {
       pxHill(x + 110, GY - 2, 200, 76, '#363e66');
       pxHill(x + 300, GY - 2, 130, 46, '#363e66');
     }
   }
   function groundMoon(cam, t) {
-    px(0, GY, W, H - GY, '#6a6f8a');
-    px(0, GY, W, 12, '#9a9fb8');
-    px(0, GY + 12, W, 4, '#7e83a0');
+    px(0, GY, VW, VH - GY, '#6a6f8a');
+    px(0, GY, VW, 12, '#9a9fb8');
+    px(0, GY + 12, VW, 4, '#7e83a0');
     const p = 128, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 14, GY + 34, 28, 4, '#565b74');
       px(x + 66, GY + 58, 20, 4, '#565b74');
       px(x + 40, GY + 78, 34, 4, '#4e536a');
@@ -1687,11 +1782,11 @@
   }
 
   function bgShip(cam, t) {
-    px(0, 0, W, 150, '#0c1220');
-    px(0, 150, W, 120, '#18243a');
-    px(0, 270, W, GY - 270, '#243450');
+    px(0, 0, VW, 150, '#0c1220');
+    px(0, 150, VW, 120, '#18243a');
+    px(0, 270, VW, GY - 270, '#243450');
     let off = wrap(cam * 0.1, 260);
-    for (let x = -off - 260; x < W + 260; x += 260) {
+    for (let x = -off - 260; x < VW + 260; x += 260) {
       px(x + 30, 40, 150, 70, '#060a14');
       for (let i = 0; i < 12; i++) {
         ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 1.3 + i + x * 0.01));
@@ -1702,25 +1797,25 @@
       px(x + 20, 110, 170, 8, '#3a4c6a');
     }
     off = wrap(cam * 0.22, 200);
-    for (let x = -off - 200; x < W + 200; x += 200) {
+    for (let x = -off - 200; x < VW + 200; x += 200) {
       px(x + 20, 170, 140, 110, '#1e2c44');
       px(x + 34, 190, 40, 60, '#2f4464');
       px(x + 100, 190, 40, 60, '#2f4464');
       px(x + 78, 168, 16, 12, '#ff4a3a');
     }
     off = wrap(cam * 0.42, 240);
-    for (let x = -off - 240; x < W + 240; x += 240) {
+    for (let x = -off - 240; x < VW + 240; x += 240) {
       px(x + 30, 286, 150, 62, '#182640');
       px(x + 50, 296, 30, 42, '#0a1018');
       px(x + 130, 296, 30, 42, '#0a1018');
     }
   }
   function groundShip(cam, t) {
-    px(0, GY, W, H - GY, '#2a3a56');
-    px(0, GY, W, 12, '#6a80a4');
-    px(0, GY + 12, W, 4, '#44597c');
+    px(0, GY, VW, VH - GY, '#2a3a56');
+    px(0, GY, VW, 12, '#6a80a4');
+    px(0, GY + 12, VW, 4, '#44597c');
     const p = 64, off = wrap(cam, p);
-    for (let x = -off - p; x < W + p; x += p) {
+    for (let x = -off - p; x < VW + p; x += p) {
       px(x + 2, GY + 26, 2, 4, '#1c2a42');
       px(x + 30, GY + 60, 4, 4, '#ffd85a');
       px(x + 10, GY + 60, 8, 4, '#3f5478');
@@ -1734,7 +1829,7 @@
   // terrain — палитра рельефа (ярусов и обрывов) биома (kind: grass/sand/rock/ice/lava/moon/ship);
   // hazard.pad — чем засыпаны широкие озёра: 'lily' кувшинки, 'floe' льдины, 'stone' камни над лавой.
   const WORLDS = [
-    { name: 'Изумрудные джунгли', pool: ['slime', 'slime', 'hedgehog', 'mushroom', 'mushroom', 'hornet'],
+    { name: 'Изумрудные джунгли', pool: ['slime', 'slime', 'hedgehog', 'mushroom', 'mushroom', 'hornet', 'bogWolf'],
       boss: 'toad', weather: 'pollen', bg: bgJungle, ground: groundJungle, weatherColor: '#f2f7a8', music: 'jungle',
       terrain: { kind: 'grass', top: '#55b65c', top2: '#6bcc70', edge: '#3c9148', body: '#6b4a2a', body2: '#52381e', dark: '#3a2814' },
       hazard: { name: 'БОЛОТО', kind: 'liquid', pad: 'lily', deep: '#0f2a18', body: '#2f8a4c', surf: '#7ed1a0', bubb: '#c8f5d0', edge: '#2a1c12', pebbles: true } },
@@ -1835,11 +1930,11 @@
     const fall = (w === 'sand' || w === 'leaves' || w === 'rocks' || w === 'snow');
     for (let i = 0; i < n; i++) {
       const sp = w === 'snow' ? 0.55 : 0.4;
-      const x = wrap(i * 97.3 - cam * (sp + (i % 5) * 0.13) + Math.sin(t * (fall ? 1.1 : 1.5) + i) * (fall ? 24 : 12), W + 40) - 20;
+      const x = wrap(i * 97.3 - cam * (sp + (i % 5) * 0.13) + Math.sin(t * (fall ? 1.1 : 1.5) + i) * (fall ? 24 : 12), VW + 40) - 20;
       let y;
-      if (up) y = H - ((i * 53.7 + t * (50 + (i % 7) * 14)) % (H + 20));
+      if (up) y = VH - ((i * 53.7 + t * (50 + (i % 7) * 14)) % (VH + 20));
       else if (w === 'stars') y = (i * 47.3) % (GY - 30);
-      else y = (i * 61.7 + t * (w === 'sand' ? 120 : 55 + (i % 7) * 12)) % (H + 20) - 10;
+      else y = (i * 61.7 + t * (w === 'sand' ? 120 : 55 + (i % 7) * 12)) % (VH + 20) - 10;
       ctx.globalAlpha = w === 'stars' ? (0.3 + 0.5 * Math.abs(Math.sin(t * 1.5 + i))) : (0.35 + 0.35 * Math.sin(t * 2 + i));
       const s = w === 'rocks' ? 6 : w === 'leaves' ? 5 : w === 'stars' ? 2 : (i % 3) + 2;
       px(x, y, s, s, col);
@@ -1874,6 +1969,9 @@
     wolf:     { name: 'Ледяной волк',   spr: SPR.wolf,     hp: 26, dmg: 9,  speed: 168, heal: 6,  ai: 'ground', color: '#5f9bd6',
                 charge: { range: 210, tele: 0.4, dur: 0.32, speed: 340, cd: 2.0 },
                 desc: 'Быстрый рывок после короткого замаха.' },
+    bogWolf:  { name: 'Топяной волк',   spr: SPR.bogWolf,  hp: 22, dmg: 8,  speed: 146, heal: 5,  ai: 'ground', color: '#5c6a54',
+                charge: { range: 180, tele: 0.6, dur: 0.3, speed: 290, cd: 2.7 },
+                desc: 'Красноглазый волк болот (острые ушки, белые клыки, косматый хвост): рывок после замаха «!» — можно топтать.' },
     golem:    { name: 'Снежный голем',  spr: SPR.golem,    hp: 34, dmg: 11, speed: 66,  heal: 8,  ai: 'ground', color: '#9fcbe8',
                 shoot: { range: 340, tele: 0.45, cd: 3.0, speed: 200, proj: 'shard' },
                 desc: 'Кидает ледяные осколки — отбиваются укусом.' },
@@ -2252,6 +2350,7 @@
       moveSpeed: ch.speed,               // скорость бега = база + «Лёгкий бег»
       jumpV: -790 * Math.sqrt(ch.jump || 1),   // скорость прыжка героя (у жабы выше на 30%)
       biteT: 0, biteCd: 0, biteCdMax: ch.cd, biteDmg: ch.dmg, biteId: 0,
+      biteUp: false, upT: 0,              // укус вверх (кнопка ⬆): направление хитбокса и кадр поднятой головы
       combo: 0, comboT: 0,               // шаг комбо (1..3) и таймер окна комбо
       hopAir: false,                     // жаба в воздухе после мелкого прыжочка (из него можно в длинный прыжок)
       dmgMult: 1, regen: 0,
@@ -2271,10 +2370,16 @@
     return { x: player.x + PLAYER_HB.ox, y: player.y + PLAYER_HB.oy, w: PLAYER_HB.w, h: PLAYER_HB.h };
   }
 
-  // fin — добивающий укус комбо: хитбокс шире и выше
+  // fin — добивающий укус комбо: хитбокс шире и выше.
+  // player.biteUp (укус вверх, кнопка ⬆): пасть над головой — достаёт летунов сверху.
   function biteBox(fin) {
-    const bw = fin ? 54 : 44, bh = fin ? 50 : 40, by = player.y + (fin ? 6 : 12);
-    return { x: player.facing > 0 ? player.x + 38 : player.x + DINO_W - 38 - bw, y: by, w: bw, h: bh };
+    const p = player;
+    if (p.biteUp) {
+      const bw = fin ? 46 : 38, bh = fin ? 64 : 56;
+      return { x: p.x + DINO_W / 2 - bw / 2, y: p.y - bh + 8, w: bw, h: bh };
+    }
+    const bw = fin ? 54 : 44, bh = fin ? 50 : 40, by = p.y + (fin ? 6 : 12);
+    return { x: p.facing > 0 ? p.x + 38 : p.x + DINO_W - 38 - bw, y: by, w: bw, h: bh };
   }
 
   function enemyBox(e) {
@@ -2362,6 +2467,7 @@
     p.iframes = 0; p.hurtFlash = 0;
     p.biteT = 0; p.biteCd = 0; p.biteCdMax = ch.cd;
     p.biteDmg = ch.dmg; p.biteId = 0;
+    p.biteUp = false; p.upT = 0;
     p.combo = 0; p.comboT = 0; p.hopAir = false;
     p.dmgMult = 1; p.regen = 0;
     p.dashT = 0; p.dashVx = 0; p.dashCharges = DASH_CHARGES; p.dashRe = 0;
@@ -2572,7 +2678,7 @@
     game.gen = { seed: game.level * 31 + 5, x: SAFE_START, sec: 0, hard: 0, rest: 0,
                  dashes: 0, dashX: null, dashTip: false, hazX: 0, padRanges: [],
                  tri: game.level % 5 === 4, triDone: false };   // tri: третий ярус (ярус 4) — каждый 5-й уровень (20%)
-    addGround(0, SAFE_START, 0);                   // безопасный старт: ровная земля
+    addGround(WORLD_LEFT, SAFE_START, 0);          // безопасный старт: ровная земля (с запасом влево — кадр камеры шире)
     for (let x = 640; x <= SAFE_START - 160; x += 320) addHint(x, 0);
     addHazardsTo(SAFE_START);
   }
@@ -2750,7 +2856,7 @@
   }
   // Обновление мира вокруг камеры: догенерация вправо и чистка далеко позади
   function updateWorld() {
-    ensureWorld(game.camX + W + 1200);
+    ensureWorld(game.camX + VW + 1200);
     const cut = game.camX - 2600;
     if (game.grounds.length && game.grounds[0].x1 < cut) game.grounds = game.grounds.filter(function (b) { return b.x1 >= cut; });
     if (game.plats.length && game.plats[0].x1 < cut) game.plats = game.plats.filter(function (p) { return p.x1 >= cut; });
@@ -2779,9 +2885,10 @@
     player.facing = 1; player.onGround = true;
     player.dashT = 0; player.dashVx = 0; player.dashCharges = DASH_CHARGES; player.dashRe = 0;
     player.jumpBuf = 0; player.combo = 0; player.comboT = 0; player.biteT = 0; player.stompGrace = 0;
+    player.biteUp = false; player.upT = 0;
     player.hopAir = false;
     player.surf = null; player.dropT = 0; player.dropFrom = null; player.downHeld = false; player.sinkT = 0; player.sinkH = null;
-    game.camX = player.x + DINO_W / 2 - W / 2;
+    game.camX = player.x + DINO_W / 2 - VW / 2;
     game.camYo = 0; game.flat = null; game.floorY = GROUND_Y;
     recalcStats();                               // урон/перезарядка/бег — от базы героя, перков и уровня
     if (net.coop) {                              // кооператив: порог босса от хоста, второй герой — на старт
@@ -2793,7 +2900,7 @@
       }
     }
     genReset();                                  // новый уровень — новый многослойный мир
-    ensureWorld(game.camX + W + 1200);
+    ensureWorld(game.camX + VW + 1200);
     game.banner = { text: 'УРОВЕНЬ ' + (i + 1), sub: LEVELS[i].name.toUpperCase(), t: 0, dur: 2.4 };
   }
 
@@ -2805,7 +2912,7 @@
     game.particles = [];
     game.projectiles = [];
     game.tongues = [];
-    game.camX = player.x + DINO_W / 2 - W / 2;   // дино всегда в центре экрана
+    game.camX = player.x + DINO_W / 2 - VW / 2;   // дино всегда в центре экрана
     startLevel(0);
     if (net.coop) netRunInit();                  // кооператив: второй герой и команда 'go' клиенту (только хост)
   }
@@ -2815,11 +2922,11 @@
     const lv = LEVELS[game.level];
     const dm = diffMuls();
     const ds = dpsScale();                       // рост ДПС: монстров больше, лечение за убийство меньше
-    const spr = def.spr;
+    const spr = enemySprite(def);                // случайная расцветка монстра (в пределах палитры типа)
     const flying = def.ai === 'fly';
     // место выхода — подсказка генератора (настил, островок, берег, ярус) за правым краем экрана
     let hx = null, hy = null;
-    const from = game.camX + W + 40, to = game.camX + W + 560;
+    const from = game.camX + VW + 40, to = game.camX + VW + 560;
     for (let i = 0; i < game.hints.length; i++) {
       const hn = game.hints[i];
       if (hn.used) continue;
@@ -2832,7 +2939,7 @@
       }
     }
     if (hx == null) {                            // подсказок нет — берём ближайшую поверхность у края экрана
-      const bx = game.camX + W + 40 + rnd(0, 60);
+      const bx = game.camX + VW + 40 + rnd(0, 60);
       const s = surfUnder(bx, -1000);
       if (!s || s.kind === 'pad') return null;
       hx = bx; hy = s.y;
@@ -2876,7 +2983,7 @@
     const dmg = Math.max(2, Math.round(def.dmg * lv.dmgMul * dm.dmg));
     const b = {
       boss: true, def: def, spr: spr, color: def.color,
-      x: game.camX + W + 20, y: (surfUnder(game.camX + W + 20 + spr.w / 2, -1000) || { y: GROUND_Y }).y - spr.h,
+      x: game.camX + VW + 20, y: (surfUnder(game.camX + VW + 20 + spr.w / 2, -1000) || { y: GROUND_Y }).y - spr.h,
       hp: hp, maxHp: hp, dmg: dmg,
       speed: def.speed, dashSpeed: def.dashSpeed,
       state: 'walk', timer: 1.2, t: 0, dir: -1, dashDir: -1,
@@ -2899,8 +3006,10 @@
     if (p.hurtFlash > 0) p.hurtFlash -= dt;
     if (p.biteCd > 0) p.biteCd -= dt;
     if (p.biteT > 0) { p.biteT -= dt; biteCheck(); }
+    if (p.upT > 0) p.upT -= dt;           // кадр поднятой головы (укус вверх)
     if (p.comboT > 0) { p.comboT -= dt; if (p.comboT <= 0) p.combo = 0; }
     if (keys['KeyA']) tryBite();          // удержание A — автоукус по перезарядке
+    if (keys['KeyE']) tryBiteUp();        // удержание ⬆ (E) — прыжок с укусом вверх (дино)
     if (p.dashCharges < DASH_CHARGES) {   // восстановление зарядов дэша
       p.dashRe -= dt;
       if (p.dashRe <= 0) { p.dashCharges++; p.dashRe = DASH_RECHARGE; }
@@ -2935,6 +3044,7 @@
     p.knockVx *= Math.pow(0.0025, dt);
     // Крутой уступ земли — стена: в обрыв не войти, только запрыгнуть сверху (ноги выше кромки)
     if (wallBlocked(p.x, p.y + DINO_H)) { p.x = xPrev; p.vx = 0; if (p.dashT > 0) p.dashT = 0; }
+    if (p.x < WORLD_LEFT + 16) { p.x = WORLD_LEFT + 16; if (p.vx < 0) p.vx = 0; if (p.dashT > 0) p.dashT = 0; }
 
     const cx = p.x + DINO_W / 2;
     const downNow = !!(keys['ArrowDown'] || keys['KeyS']);
@@ -2958,7 +3068,7 @@
     } else if (p.jumpBuf > 0) {
       p.jumpBuf -= dt;
       // жаба прыгает и из мелкого прыжочка — это её длинный прыжок (высота ×1.3)
-      if (p.onGround || (ch.hop && p.hopAir)) { p.vy = p.jumpV || JUMP_V; p.onGround = false; p.hopAir = false; p.jumpBuf = 0; sfx.jump(); }
+      if (p.onGround || (ch.hop && p.hopAir)) { p.vy = p.jumpV || JUMP_V; p.onGround = false; p.hopAir = false; p.jumpBuf = 0; p.biteUp = false; sfx.jump(); }
     }
     // Жаба не бегает: пока зажато направление — мелкие прыжочки, «прыжок» — длинный
     if (ch.hop && p.onGround && ax !== 0 && p.jumpBuf <= 0 && p.dashT <= 0) {
@@ -2973,7 +3083,7 @@
       p.y += p.vy * dt;
       const f1 = p.y + DINO_H;
       const overPit = !!hazardAt(cx);
-      if (p.vy > 0 && !overPit) stompCheck();     // падаем сверху — пробуем приземлиться на врага
+      if (p.vy > 0 && !overPit) stompCheck(dt);   // падаем сверху — пробуем приземлиться на врага
       const lp = p.vy >= 0 ? landAt(cx, f0, f1, p.dropFrom) : null;
       if (lp) {                                   // приземлились на землю/настил/кувшинку
         p.y = lp.y - DINO_H; p.vy = 0; p.onGround = true; p.surf = lp; p.dropFrom = null; p.hopAir = false;
@@ -3050,7 +3160,7 @@
 
   // Топтание (как в Марио): падение на врага сверху = урон укуса + отскок.
   // Шипастых (spiky) топтать нельзя — они ранят игрока.
-  function stompCheck() {
+  function stompCheck(dt) {
     const p = player;
     const pb = playerBox();
     const feet = p.y + DINO_H;
@@ -3059,6 +3169,25 @@
       if (e.dead || e.dying) continue;
       if (!aabb(pb, enemyBox(e))) continue;
       if (feet > e.y + e.spr.h * 0.62) continue;   // касание сбоку/снизу — не топтание
+      if (e.boss) {
+        // «терпение» босса: если дино долго скачет/топчет по нему (дольше BOSS_STOMP_T), босс
+        // сбрасывает его в сторону и наносит урон — бесконечно прыгать и топтать босса нельзя
+        if (e.stompLast != null && game.t - e.stompLast < BOSS_STOMP_GAP) e.stompT = (e.stompT || 0) + (game.t - e.stompLast);
+        else e.stompT = 0;
+        e.stompLast = game.t;
+        if (e.stompT >= BOSS_STOMP_T) {
+          e.stompT = 0; e.stompLast = null;
+          const dir = (p.x + DINO_W / 2) < (e.x + e.spr.w / 2) ? -1 : 1;
+          p.iframes = 0;                             // сброс бьёт всегда (даже после дэша)
+          hurtPlayer(e.dmg, e.x + e.spr.w / 2);
+          p.knockVx = dir * 330; p.vy = Math.min(p.vy, -420);
+          p.onGround = false; p.surf = null; p.dropFrom = null; p.dropT = 0;
+          game.shake = Math.max(game.shake, 0.45);
+          spawnParticles(p.x + 32, p.y + DINO_H, 12, '#ffe66a');
+          sfx.warn();
+          return;
+        }
+      }
       if (e.boss && !(e.vuln > 0)) {
         // босса нельзя топтать вне уязвимости (отдых / упавший орёл): без урона, лёгкий отскок
         p.vy = STOMP_BOUNCE * 0.6; p.onGround = false; p.stompGrace = 0.22;
@@ -3097,10 +3226,32 @@
     return false;
   }
 
+  // Укус вверх (кнопка ⬆ рядом с кнопками ходьбы, клавиша E): дино подпрыгивает и кусает вверх —
+  // так достаёт летунов (шершни, осы, летучки, орлы). У жабы язык сам наводится вверх — ей не нужно.
+  function tryBiteUp() {
+    const p = player;
+    if (game.state !== 'play' || p.sinkT > 0 || p.down) return;
+    const ch = p.char || CHARS[0];
+    if (ch.tongue) return;
+    if (p.onGround) {                               // прыжок вверх (укус — по перезарядке)
+      p.vy = p.jumpV || JUMP_V; p.onGround = false; p.hopAir = false; p.jumpBuf = 0; sfx.jump();
+    }
+    if (p.biteCd > 0) return;
+    if (p.comboT <= 0) p.combo = 0;
+    p.combo = (p.combo % COMBO_MAX) + 1;
+    const fin = p.combo === COMBO_MAX;
+    p.biteCd = p.biteCdMax * (fin ? COMBO_FIN_CD : 1);
+    p.biteT = BITE_DUR; p.upT = UP_BITE_T; p.biteUp = true;
+    p.comboT = COMBO_WINDOW;
+    p.biteId++;
+    sfx.bite(p.combo);
+  }
+
   function tryBite() {
     const p = player;
     if (p.biteCd > 0 || game.state !== 'play' || p.sinkT > 0) return;
     const ch = p.char || CHARS[0];
+    p.biteUp = false;                               // обычный укус — вперёд по взгляду
     if (p.comboT <= 0) p.combo = 0;
     p.combo = (p.combo % COMBO_MAX) + 1;            // 1 -> 2 -> 3 (добивающий / сквозной) -> 1
     const fin = p.combo === COMBO_MAX;
@@ -3274,15 +3425,28 @@
     // арена босса: ровная земля яруса, где стоит дино (±1400 px — есть где уклоняться от супер-атак);
     // настилы и опасности в ней не действуют
     const pcx = (net.coop && net.p2) ? (player.x + net.p2.x) / 2 + DINO_W / 2 : player.x + DINO_W / 2;
-    const tier = player.surf ? player.surf.tier : tierOfY(game.floorY);
+    let tier = player.surf ? player.surf.tier : tierOfY(game.floorY);
+    // Герой (или напарник) может в этот момент быть уже НИЖЕ выбранного яруса — прыгнул/упал с настила
+    // (surf и floorY к этому миг устарели). Тогда земля арены оказалась бы выше ног и он провалился бы
+    // сквозь неё внутрь грунта — арену опускаем до уровня того, кто ниже.
+    const fitTier = function (pp) {
+      if (!pp || pp.down) return;
+      while (tier > 0 && pp.y + DINO_H > yOfTier(tier) + 2) tier--;
+    };
+    fitTier(player);
+    if (net.coop && net.p2) fitTier(net.p2);
     const fl = { x0: r8(pcx - 1400), x1: r8(pcx + 1400), tier: tier };
     game.flat = fl;
     const hz2 = [];
     for (let i = 0; i < game.hazards.length; i++) {
       const h = game.hazards[i], hx1 = h.x + h.w;
       if (hx1 <= fl.x0 || h.x >= fl.x1) { hz2.push(h); continue; }
-      if (h.x < fl.x0 - 8) hz2.push({ x: h.x, w: fl.x0 - h.x, kind: h.kind, y: h.y });
-      if (hx1 > fl.x1 + 8) hz2.push({ x: fl.x1, w: hx1 - fl.x1, kind: h.kind, y: h.y });
+      // остатки опасности за ареной сохраняют свои кувшинки/льдины/камни (иначе они «пустые»)
+      const keepPads = function (lo, hi) {
+        return h.pads ? h.pads.filter(function (pd) { return pd.x + pd.w >= lo && pd.x <= hi; }) : undefined;
+      };
+      if (h.x < fl.x0 - 8) hz2.push({ x: h.x, w: fl.x0 - h.x, kind: h.kind, y: h.y, pad: h.pad, pads: keepPads(h.x, fl.x0) });
+      if (hx1 > fl.x1 + 8) hz2.push({ x: fl.x1, w: hx1 - fl.x1, kind: h.kind, y: h.y, pad: h.pad, pads: keepPads(fl.x1, hx1) });
     }
     game.hazards = hz2;
     const def = BOSSES[LEVELS[game.level].boss];
@@ -3411,9 +3575,9 @@
     };
     if (sup.kind === 'meteor') {
       const gapW = 132;
-      const gapX = clamp(player.x + 32 + rnd(-190, 190), game.camX + 80 + gapW / 2, game.camX + W - 80 - gapW / 2);
+      const gapX = clamp(player.x + 32 + rnd(-190, 190), game.camX + 80 + gapW / 2, game.camX + VW - 80 - gapW / 2);
       S.gapX = gapX; S.gapW = gapW;
-      for (let x = Math.round(game.camX - 24); x <= game.camX + W + 24; x += 44) {
+      for (let x = Math.round(game.camX - 24); x <= game.camX + VW + 24; x += 44) {
         if (Math.abs(x - gapX) < gapW / 2 + 18) continue;
         S.cols.push({ x: x, delay: rnd(0, 1.0), y: -rnd(60, 260), vy: rnd(620, 780), done: false });
       }
@@ -3562,7 +3726,7 @@
     } else if (S.kind === 'bolts') {
       S.nextBolt -= dt;
       if (S.boltsNeed > 0 && S.t >= S.tele && S.nextBolt <= 0) {
-        S.bolts.push({ x: clamp(pcx + rnd(-18, 18), game.camX + 24, game.camX + W - 24), t: 0, struck: false, dead: false });
+        S.bolts.push({ x: clamp(pcx + rnd(-18, 18), game.camX + 24, game.camX + VW - 24), t: 0, struck: false, dead: false });
         S.boltsNeed--; S.nextBolt = 0.52;
         sfx.warn();
       }
@@ -3593,7 +3757,7 @@
             const side = player.vx > 20 ? 1 : player.vx < -20 ? -1 : (Math.random() < 0.5 ? -1 : 1);
             tx = pcx + side * rnd(95, 155);
           } else tx = pcx + rnd(-6, 6);
-          tx = clamp(tx, game.camX + 48, game.camX + W - 48);
+          tx = clamp(tx, game.camX + 48, game.camX + VW - 48);
           const dir = tx < bcx ? -1 : 1;
           const sx = bcx + dir * sb.spr.w * 0.22, sy = sb.y + sb.spr.h * 0.3;
           const T = clamp(Math.abs(tx - sx) / 430, 0.62, 1.0);       // время полёта (скорость сгустка)
@@ -3655,7 +3819,7 @@
         if (wl.dead) continue;
         wl.t += dt;
         wl.x += wl.dir * 330 * dt;
-        if (wl.x < game.camX - 260 || wl.x > game.camX + W + 260) { wl.dead = true; continue; }
+        if (wl.x < game.camX - 260 || wl.x > game.camX + VW + 260) { wl.dead = true; continue; }
         alive = true;
         const inGap = feetAbove >= wl.gy0 - 6 && feetAbove <= wl.gy1 + 6;
         if (!wl.hit && !inGap && Math.abs(pcx - wl.x) < 28) {
@@ -3692,7 +3856,7 @@
         S.fountT -= dt;
         if (S.fountT <= 0) {
           const step = 136, shift = (S.fountWaves % 2) * step * 0.5;
-          for (let x = game.camX - 50 + shift; x < game.camX + W + 50; x += step) {
+          for (let x = game.camX - 50 + shift; x < game.camX + VW + 50; x += step) {
             S.founts.push({ x: Math.round(x + rnd(-14, 14)), delay: rnd(0, 0.55), t: 0, life: 0.9, done: false });
           }
           S.fountWaves++;
@@ -3714,7 +3878,7 @@
       // Зоны-метки под дино: успей выйти из круга; с linger — лужа/кислота остаётся на земле
       S.zoneT -= dt;
       if (S.t >= S.tele && S.zoneN < S.zoneNeed && S.zoneT <= 0) {
-        const zx = clamp(pcx + rnd(-10, 10), game.camX + 60, game.camX + W - 60);
+        const zx = clamp(pcx + rnd(-10, 10), game.camX + 60, game.camX + VW - 60);
         S.zones.push({ x: zx, t: 0, delay: S.def.delay || 0.8, life: S.def.linger || 0, erupted: false, done: false });
         S.zoneN++; S.zoneT = S.def.interval || 0.62;
         sfx.warn();
@@ -3762,7 +3926,7 @@
         if (sh.dead) continue;
         sh.t += dt;
         sh.x += sh.vx * dt;
-        if (sh.x < game.camX - 180 || sh.x > game.camX + W + 180) { sh.dead = true; continue; }
+        if (sh.x < game.camX - 180 || sh.x > game.camX + VW + 180) { sh.dead = true; continue; }
         alive = true;
         if (player.iframes <= 0 && aabb(playerBox(), { x: sh.x - 20, y: sh.y - 20, w: 40, h: 40 })) {
           sh.dead = true;
@@ -3784,7 +3948,7 @@
           }
         } else {
           sb.x += S.ramDir * 560 * dt;
-          const lo = game.camX + 10, hi = game.camX + W - sb.spr.w - 10;
+          const lo = game.camX + 10, hi = game.camX + VW - sb.spr.w - 10;
           if ((S.ramDir > 0 && sb.x >= hi) || (S.ramDir < 0 && sb.x <= lo)) {
             sb.x = clamp(sb.x, lo, hi);
             S.ramRun = false;
@@ -4170,7 +4334,7 @@
           b.state = 'rise'; b.timer = 0.7;
         } else if (b.y >= floorY || b.timer <= 0) {          // промах: врезался в землю
           b.y = Math.min(b.y, floorY);
-          b.x = clamp(b.x, game.camX + 10, game.camX + W - b.spr.w - 10);
+          b.x = clamp(b.x, game.camX + 10, game.camX + VW - b.spr.w - 10);
           b.state = 'crash'; b.timer = 2.4; b.vuln = 2.4;
           game.shake = Math.max(game.shake, 0.55);
           spawnParticles(b.x + b.spr.w / 2, game.floorY - 12, 22, b.def.color);
@@ -4247,7 +4411,7 @@
         pr.dead = true;
         spawnParticles(pr.x + pr.w / 2, pr.y + pr.h / 2, 10, '#ffffff');
       }
-      if (pr.x < game.camX - 320 || pr.x > game.camX + W + 420) pr.dead = true;
+      if (pr.x < game.camX - 320 || pr.x > game.camX + VW + 420) pr.dead = true;
     }
     game.projectiles = game.projectiles.filter(function (pr) { return !pr.dead; });
   }
@@ -4593,7 +4757,7 @@
     }
 
     if (game.banner) { game.banner.t += dt; if (game.banner.t > game.banner.dur) game.banner = null; }
-    if (!(net.coop && net.p2)) game.camX = player.x + DINO_W / 2 - W / 2;   // дино всегда в центре экрана (в коопе камера ведёт netCoopTick)
+    if (!(net.coop && net.p2)) game.camX = player.x + DINO_W / 2 - VW / 2;   // дино всегда в центре экрана (в коопе камера ведёт netCoopTick)
     // камера едет по высоте плавно: цель — ярус поверхности, на которой стоит дино
     // (настил/уступ/земля: параллельные маршруты остаются в кадре)
     const wantYo = (player.surf ? player.surf.tier : tierOfY(game.floorY)) * TIER_STEP;
@@ -4756,6 +4920,7 @@
     const ch = p.char || CHARS[0];
     let spr;
     if (ch.hop) spr = !p.onGround ? SPR[ch.sprAir] : SPR[ch.sprStand];   // жаба: в прыжке/прыжочке — «растянутый» кадр
+    else if (p.upT > 0 || (p.biteUp && !p.onGround)) spr = p.onGround ? SPR.dinoUpBite : SPR.dinoUpJump;   // укус вверх: голова поднята
     else if (p.biteT > 0) spr = p.onGround ? SPR.dinoBite : SPR.dinoBiteJump;
     else if (!p.onGround) spr = SPR.dinoJump;
     else if (p.animT > 0 && Math.floor(p.animT / 0.1) % 2 === 0) spr = SPR.dinoWalkB;
@@ -4765,7 +4930,7 @@
     // кадр укуса шире (шея подаётся вперёд): лишняя ширина уходит за спину,
     // а сам укус чуть выдвигает дино вперёд — «бросок мордой»
     const extra = spr.w - DINO_W;
-    const lunge = p.biteT > 0 && !ch.hop ? Math.round((p.biteT / BITE_DUR) * 8) : 0;
+    const lunge = p.biteT > 0 && !ch.hop && !p.biteUp ? Math.round((p.biteT / BITE_DUR) * 8) : 0;
     const x = Math.round(p.x) + p.facing * lunge - (flip ? extra : 0);
     const y = Math.round(p.y);
     const blink = p.iframes > 0 && Math.floor(p.iframes * 18) % 2 === 0;
@@ -4784,8 +4949,8 @@
       ctx.drawImage(spr.flash, x, y);
     }
     // добивающий укус комбо — золотая вспышка
-    if (p.biteT > 0 && p.combo >= COMBO_MAX) {
-      ctx.globalAlpha = 0.5 * clamp(p.biteT / BITE_DUR, 0, 1);
+    if ((p.biteT > 0 || p.upT > 0) && p.combo >= COMBO_MAX) {
+      ctx.globalAlpha = 0.5 * clamp((p.biteT > 0 ? p.biteT / BITE_DUR : p.upT / UP_BITE_T), 0, 1);
       ctx.drawImage(spr.flash, x, y);
     }
     ctx.globalAlpha = 1;
@@ -4902,7 +5067,7 @@
     for (let i = 0; i < game.hazards.length; i++) {
       const h = game.hazards[i];
       const x = Math.round(h.x), w = Math.round(h.w), gy = h.y;
-      if (x + w < game.camX - 40 || x > game.camX + W + 40) continue;
+      if (x + w < game.camX - 40 || x > game.camX + VW + 40) continue;
       const kind = h.kind || hv.kind || 'liquid';
       if (kind === 'chasm') {
         // обрыв: в проёме виден задний фон этого биома, ниже ступени уходят в тьму
@@ -4943,8 +5108,9 @@
           const dy3 = Math.round(yy + 48);
           if (dy3 < gy + PIT_DEPTH) px(x + dx, dy3, 4, gy + PIT_DEPTH - dy3, hv.deep);   // глубже — темнее
         }
-        // воронка в центре: песок кружится и уходит вниз
-        const vy = gy + lip + 12, rr = Math.max(8, Math.round(w * 0.13));
+        // воронка в центре: песок кружится и уходит вниз (радиус ограничен — на длинных зыбучих
+        // полосах она не раздувается в огромный круг поверх фона)
+        const vy = gy + lip + 12, rr = clamp(Math.round(w * 0.13), 8, 40);
         pxCircle(cx, vy, rr + 4, hv.edge);
         pxCircle(cx, vy, rr, hv.body);
         pxCircle(cx, vy + 2, Math.max(4, Math.round(rr * 0.5)), hv.deep);
@@ -4979,14 +5145,14 @@
   // Верхний слой (трава/песок/снег/порода/лава/луна/палуба) и толщу грунта рисует родная
   // земля биома (lv.ground), обрезанная по блоку; на стыках ярусов и у краёв — отвесные обрывы.
   function drawGroundPiece(lv, wx0, wx1, tier, camX, camYo) {
-    const x0 = Math.max(-PIX, Math.round(wx0 - camX)), x1 = Math.min(W + PIX, Math.round(wx1 - camX));
+    const x0 = Math.max(-PIX, Math.round(wx0 - camX)), x1 = Math.min(VW + PIX, Math.round(wx1 - camX));
     if (x1 <= x0) return null;
-    const sy = GROUND_Y - tier * TIER_STEP + camYo;
-    if (sy - 28 >= H) return null;                 // блок целиком под экраном
+    const sy = GROUND_Y - tier * TIER_STEP + camYo + CAM_DY;
+    if (sy - 28 >= VH) return null;                // блок целиком под экраном
     const top = Math.max(0, sy - 28);
     ctx.save();
     ctx.beginPath();
-    ctx.rect(x0, top, x1 - x0, H - top + PIX);
+    ctx.rect(x0, top, x1 - x0, VH - top + PIX);
     ctx.clip();
     GY = sy;                                       // земля биома рисуется от этой линии
     lv.ground(camX, game.t);
@@ -4998,11 +5164,11 @@
     const camX = game.camX, camYo = Math.round(game.camYo) || 0;
     const tp = lv.terrain || {};
     if (isTitle) {                                 // титул: ровная земля на весь экран
-      drawGroundPiece(lv, camX - 64, camX + W + 64, 0, camX, 0);
-      GY = GROUND_Y;
+      drawGroundPiece(lv, camX - 64, camX + VW + 64, 0, camX, 0);
+      GY = GROUND_Y + CAM_DY;
       return;
     }
-    const vis0 = camX - 32, vis1 = camX + W + 32;
+    const vis0 = camX - 32, vis1 = camX + VW + 32;
     const edges = [];
     for (let i = 0; i < game.grounds.length; i++) {
       const b = game.grounds[i];
@@ -5010,29 +5176,29 @@
       if (b.x0 > vis1) break;
       if (game.flat && b.x1 > game.flat.x0 && b.x0 < game.flat.x1) continue;   // арена босса перекрывает
       const wsy = yOfTier(b.tier);
-      const sy = wsy + camYo;
-      if (sy - 28 >= H) continue;
+      const sy = wsy + camYo + CAM_DY;
+      if (sy - 28 >= VH) continue;
       drawGroundPiece(lv, b.x0, b.x1, b.tier, camX, camYo);
       // стыки: сосед слева/справа другого яруса или его нет — отвесный обрыв
       // (соседа ищем за пределами «зацепа» края, иначе найдём сам блок)
       const ly = groundTopAny(b.x0 - PLAT_GRAB - 6), ry = groundTopAny(b.x1 + PLAT_GRAB + 6);
-      if (ly == null || Math.abs(ly - wsy) > 1) edges.push({ x: Math.round(b.x0 - camX), y: Math.min(sy, (ly == null ? wsy : ly) + camYo) });
-      if (ry == null || Math.abs(ry - wsy) > 1) edges.push({ x: Math.round(b.x1 - camX), y: Math.min(sy, (ry == null ? wsy : ry) + camYo) });
+      if (ly == null || Math.abs(ly - wsy) > 1) edges.push({ x: Math.round(b.x0 - camX), y: Math.min(sy, (ly == null ? wsy : ly) + camYo + CAM_DY) });
+      if (ry == null || Math.abs(ry - wsy) > 1) edges.push({ x: Math.round(b.x1 - camX), y: Math.min(sy, (ry == null ? wsy : ry) + camYo + CAM_DY) });
     }
     if (game.flat) {                               // арена босса: ровная земля своего яруса
       drawGroundPiece(lv, game.flat.x0, game.flat.x1, game.flat.tier, camX, camYo);
-      const fy = yOfTier(game.flat.tier) + camYo;
+      const fy = yOfTier(game.flat.tier) + camYo + CAM_DY;
       edges.push({ x: Math.round(game.flat.x0 - camX), y: fy });
       edges.push({ x: Math.round(game.flat.x1 - camX), y: fy });
     }
     // отвесные обрывы на стыках: тёмный скос + кромка земли биома
     for (let i = 0; i < edges.length; i++) {
       const e = edges[i];
-      if (e.x < -10 || e.x > W + 10 || e.y >= H) continue;
-      px(e.x - 4, e.y, 12, H - e.y + PIX, tp.dark || '#2a2a2a');
+      if (e.x < -10 || e.x > VW + 10 || e.y >= VH) continue;
+      px(e.x - 4, e.y, 12, VH - e.y + PIX, tp.dark || '#2a2a2a');
       px(e.x - 2, e.y, 8, 8, tp.edge || tp.top || '#4a4a4a');
     }
-    GY = GROUND_Y + Math.round(camYo * 0.8);
+    GY = GROUND_Y + CAM_DY + Math.round(camYo * 0.8);
   }
 
   // Настилы/мостики: пиксельная полоса с опорами (цвета земли биома); рисуются в мировых координатах
@@ -5042,7 +5208,7 @@
     for (let i = 0; i < game.plats.length; i++) {
       const p = game.plats[i];
       if (p.x1 < camX - 40) continue;
-      if (p.x0 > camX + W + 40) break;
+      if (p.x0 > camX + VW + 40) break;
       if (inFlat((p.x0 + p.x1) / 2)) continue;
       const y = yOfTier(p.tier), x0 = Math.round(p.x0), x1 = Math.round(p.x1);
       px(x0, y, x1 - x0, PLAT_TH, tp.body || '#6b4a2a');
@@ -5061,7 +5227,7 @@
     for (let i = 0; i < game.dashMarks.length; i++) {
       const m = game.dashMarks[i];
       if (m.x1 < camX - 60) continue;
-      if (m.x0 > camX + W + 60) break;
+      if (m.x0 > camX + VW + 60) break;
       const y = yOfTier(m.tier);
       ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(t * 3.2));
       for (let k = 0; k < 3; k++) {
@@ -5090,22 +5256,22 @@
     const camYo = isTitle ? 0 : Math.round(game.camYo) || 0;
     // горизонт фона едет за камерой по высоте, но не уходит с экрана: на верхних ярусах
     // биомный задний фон (дюны/скалы/земля) остаётся виден между ярусами
-    GY = Math.min(H, GROUND_Y + Math.round(camYo * 0.8));
+    GY = Math.min(VH, GROUND_Y + CAM_DY + Math.round(camYo * 0.8));
     lv.bg(game.camX, game.t);
     drawTerrain(lv, isTitle);
 
     if (isTitle) {
-      const hc = charDef();
+      const hc = charDef(), tY = GROUND_Y + CAM_DY;   // титул: герой и звери стоят на земле (вид отдалён)
       const spr = hc.hop ? ((Math.floor(game.t / 0.22) % 2 === 0) ? SPR[hc.sprAir] : SPR[hc.sprStand])
         : ((Math.floor(game.t / 0.1) % 2 === 0) ? SPR.dinoWalkB : SPR.dinoWalkA);
-      ctx.drawImage(spr.normal, 120, GROUND_Y - DINO_H);
-      ctx.drawImage(SPR.slime.normal, Math.round(500 + Math.sin(game.t * 0.7) * 24),
-        GROUND_Y - SPR.slime.h - Math.abs(Math.sin(game.t * 4)) * 8);
-      ctx.drawImage(SPR.hedgehog.normal, Math.round(590 + Math.cos(game.t * 0.5) * 18), GROUND_Y - SPR.hedgehog.h);
+      ctx.drawImage(spr.normal, Math.round(120 * CAM_ZOOM), tY - DINO_H);
+      ctx.drawImage(SPR.slime.normal, Math.round((500 + Math.sin(game.t * 0.7) * 24) * CAM_ZOOM),
+        tY - SPR.slime.h - Math.abs(Math.sin(game.t * 4)) * 8);
+      ctx.drawImage(SPR.hedgehog.normal, Math.round((590 + Math.cos(game.t * 0.5) * 18) * CAM_ZOOM), tY - SPR.hedgehog.h);
       drawParticles();
     } else {
       ctx.save();
-      ctx.translate(-Math.round(game.camX), camYo);   // камера: мир рисуется со сдвигом (и по высоте)
+      ctx.translate(-Math.round(game.camX), camYo + CAM_DY);   // камера: мир рисуется со сдвигом (и по высоте)
       drawHazards(lv);
       drawPlats(lv);
       drawDashMarks();
@@ -5126,7 +5292,7 @@
       drawFloaters();
       ctx.restore();
     }
-    GY = GROUND_Y + Math.round(camYo * 0.8);
+    GY = GROUND_Y + CAM_DY + Math.round(camYo * 0.8);
     drawWeather(lv, game.camX, game.t);
   }
 
@@ -5159,8 +5325,11 @@
       if (pm) {
         const r2 = clamp(pm.hp / (pm.maxHp || 1), 0, 1);
         drawBar(W / 2 - 100, H - 22, 150, 8, r2, '#6fd3ff');
-        text('НАПАРНИК', W / 2 + 58, H - 22, 10, '#9fd4ff', 'left');
+        if (pm.down) text('ВОЗРОЖДЕНИЕ ' + Math.max(0, Math.ceil(pm.downT || 0)) + ' С', W / 2 + 58, H - 23, 10, '#ffb3a8', 'left');
+        else text('НАПАРНИК', W / 2 + 58, H - 22, 10, '#9fd4ff', 'left');
       }
+      if (p.down) text('ВЫ ПАЛИ · ВОЗРОЖДЕНИЕ ' + Math.max(0, Math.ceil(p.downT || 0)) + ' С — ПРОДЕРЖИТЕСЬ С НАПАРНИКОМ',
+        W / 2, 96, 13, '#ffd85a', 'center');
       text(net.bot ? 'БОТ' : 'PING ' + net.rtt + ' МС', W - 12, H - 14, 11, '#7f95ae', 'right');
     }
 
@@ -5558,14 +5727,14 @@
       wrapText(ch.desc, x + 160, y0 + 40, 140, 13, 10, '#9fb4cd');
       if (sel) text('ВЫБРАН', x + 88, y0 + chh - 24, 11, '#ffe66a', 'left');
     }
-    text('← → — идти   ·   Пробел — прыжок   ·   A — атака   ·   Shift + ←/→ — дэш', W / 2, 262, 13, '#e6f0fb', 'center');
+    text('← → — идти   ·   Пробел — прыжок   ·   A — атака   ·   E — укус вверх (дино)   ·   Shift + ←/→ — дэш', W / 2, 262, 12, '#e6f0fb', 'center');
     text('Комбо из 3 атак!   Прыжок на монстра сверху — топтание.   ↓ + прыжок — спрыгнуть с настила.', W / 2, 280, 12, '#b8cbe0', 'center');
     text('Лужи, лаву, пропасти и зыбучие пески перепрыгивай — упал = проигрыш!', W / 2, 298, 12, '#ffb3a8', 'center');
     text('Убей 10 монстров — придёт босс. Победи и выбери перк (пул из 6).', W / 2, 316, 12, '#b8cbe0', 'center');
     if (Math.floor(game.t * 2) % 2 === 0) text('НАЖМИ ПРОБЕЛ / КОСНИСЬ ЭКРАНА — В БОЙ', W / 2, 340, 20, '#ffffff', 'center');
     text('10 биомов, уровни бесконечны. Выше ДПС — чаще монстры и больше убийств до босса', W / 2, 372, 12, '#8fd0ea', 'center');
     text('Шестерёнка справа сверху (или Esc) — пауза, сложность, настройки.', W / 2, 390, 12, '#8fd0ea', 'center');
-    if (touchUI()) text('На телефоне: кнопки ◀ ▶ ▼ ▲, дэш и «атака» — внизу экрана', W / 2, 408, 12, '#7f95ae', 'center');
+    if (touchUI()) text('На телефоне: кнопки ◀ ▶ ▼ ⬆ (у дино — прыжок с укусом вверх), дэш и «атака» — внизу', W / 2, 408, 12, '#7f95ae', 'center');
     text('M — звук вкл/выкл', W / 2, touchUI() ? 424 : 408, 12, '#7f95ae', 'center');
     // кнопка сетевой игры (2 игрока по сети) — справа сверху, клавиша N
     net.titleRect = { x: W - 190, y: 12, w: 174, h: 28 };
@@ -5638,7 +5807,10 @@
   }
 
   function render() {
+    // мир рисуется в «видовом» поле VW x VH (камера отдалена на 30%) и сжимается в кадр W x H:
+    // так видно больше мира; интерфейс/меню/кнопки дальше рисуются уже в экранных координатах 800x450
     ctx.save();
+    ctx.scale(W / VW, H / VH);
     if (game.shake > 0) {
       const s = game.shake * 9;
       ctx.translate(Math.round(rnd(-s, s)), Math.round(rnd(-s, s)));
@@ -5662,7 +5834,7 @@
   // Хост считает мир и 30 раз в секунду шлёт снапшот; клиент предсказывает своего героя сам,
   // а врагов/босса/снаряды/супер-атаки рисует по снапшоту. HP монстров и боссов: +75% за 2-го игрока.
   const COOP_HP_MUL = 0.75;                 // прибавка HP монстрам и боссам за каждого игрока со 2-го
-  const RESPAWN_T = 3;                      // через сколько секунд павший герой встаёт у напарника
+  const RESPAWN_T = 30;                     // павший герой встаёт у напарника, если тот продержался 30 с
   const NET_VER = 1;                        // версия протокола (у обоих игроков одна)
   const NET_APP = 'dino3m';                 // префикс топиков лобби
   const NET_SNAP_DT = 1 / 30;               // частота снапшотов хоста, с
@@ -5711,6 +5883,7 @@
     mq: null, pc: null, dc: null, sigOk: false,
     rtt: 0, pingT: 0, pingAt: 0,
     uid: 0, p2: null, p2keys: null, inp: { k: 0, j: 0, dash: 0 },
+    hostP: null,               // герой хоста (стабильная ссылка: player подменяется на p2 в netStepP2/netPass2)
     mate: null, emap: {}, prPool: [],
     snapT: 0, hbT: 0, lastSnapAt: 0, lastSnapSent: 0, camT: 0, cyT: 0,
     wasJB: false, wasDash: false, lastK: -1, lastInAt: 0, hadSa: false,
@@ -6517,10 +6690,12 @@
     if (!p2 || p2.down) return;
     if (net.bot) netBotThink(p2, dt);                    // бот-напарник сам формирует ввод (net.inp), как клиент
     const me = player, myKeys = keys, ks = net.p2keys || (net.p2keys = Object.create(null));
+    net.hostP = me;                                      // помним героя хоста (в netDown нужен напарник)
     ks['ArrowLeft'] = !!(net.inp.k & 1);
     ks['ArrowRight'] = !!(net.inp.k & 2);
     ks['ArrowDown'] = !!(net.inp.k & 4);
     ks['KeyA'] = !!(net.inp.k & 8);
+    ks['KeyE'] = !!(net.inp.k & 16);                     // укус вверх (кнопка ⬆ у дино)
     keys = ks; player = p2;
     if (net.inp.dash) { tryDash(net.inp.dash); net.inp.dash = 0; }
     if (net.inp.j) { p2.jumpBuf = 0.14; net.inp.j = 0; }
@@ -6650,6 +6825,7 @@
   // а состояние врагов, снарядов и супер-атаки откатывается к снимку после первого прохода
   function netPass2(fn, dt) {
     const me = player, myKeys = keys;
+    net.hostP = me;
     const es = netClone(game.enemies, ''), ps = netClone(game.projectiles, '');
     const sRef = game.superAtk, ss = sRef ? netClone(sRef, '') : null;
     const bn = game.banner;
@@ -6667,7 +6843,8 @@
       Math.round(p.biteT * 60), p.combo, Math.round(p.dashT * 60), Math.round(p.iframes * 60),
       p.onGround ? 1 : 0, Math.round(p.animT * 20), p.sinkT > 0 ? 1 : 0,
       p.surf ? p.surf.tier : 0,
-      (p.down ? 1 : 0) | (p.hurtFlash > 0 ? 2 : 0) | (p.hopAir ? 4 : 0), p.dashCharges];
+      (p.down ? 1 : 0) | (p.hurtFlash > 0 ? 2 : 0) | (p.hopAir ? 4 : 0), p.dashCharges,
+      Math.round((p.downT || 0) * 10)];
   }
   function netEnemyArr(en) {
     let t = 100;                                         // 100 — босс текущего уровня
@@ -6703,7 +6880,7 @@
       p1: netPState(player), p2: net.p2 ? netPState(net.p2) : null,
       e: [], pr: [], sa: game.superAtk ? netWire(game.superAtk) : null, pk: net.perkIds.join(',')
     };
-    const x0 = game.camX - 480, x1 = game.camX + W + 700;
+    const x0 = game.camX - 480, x1 = game.camX + VW + 700;
     for (let i = 0; i < game.enemies.length; i++) {
       const en = game.enemies[i];
       if (en.dead || !en.netId || en.x + en.spr.w < x0 || en.x > x1) continue;
@@ -6730,10 +6907,12 @@
   function netDown(p) {
     if (p.down) return;
     p.down = true; p.downT = RESPAWN_T; p.hp = 0; p.vx = 0; p.vy = 0; p.knockVx = 0;
-    p.dashT = 0; p.sinkT = 0; p.sinkH = null; p.biteT = 0; p.combo = 0; p.comboT = 0;
+    p.dashT = 0; p.sinkT = 0; p.sinkH = null; p.biteT = 0; p.combo = 0; p.comboT = 0; p.upT = 0;
     game.shake = Math.max(game.shake, 0.7);
     sfx.die();
-    const o = p === player ? net.p2 : player;
+    // напарник: НЕ через player — в netStepP2/netPass2 в player временно подменён второй герой (net.p2),
+    // из-за чего падение одного героя раньше считалось «лежат оба» и забег обрывался проигрышем
+    const o = p === net.p2 ? (net.hostP || null) : net.p2;
     if (!o || o.down) { game.deathByPit = false; game.deathBySand = false; game.state = 'dead'; game.endT = 0; }
   }
   function netCoopTick(dt) {
@@ -6745,16 +6924,16 @@
       if (p.downT > 0) continue;
       const o = ps[1 - i] || { x: player.x, y: player.y };
       p.down = false; p.hp = Math.max(1, Math.round(p.maxHp * 0.6)); p.iframes = 1.6;
-      p.x = clamp((o.x || 160) + (i ? 56 : -56), game.camX + 20, game.camX + W - DINO_W - 20);
+      p.x = clamp((o.x || 160) + (i ? 56 : -56), game.camX + 20, game.camX + VW - DINO_W - 20);
       p.y = (o.y || GROUND_Y - DINO_H) - 10;
       p.vx = 0; p.vy = 0; p.knockVx = 0; p.surf = null; p.onGround = false; p.dropFrom = null;
       spawnParticles(p.x + 32, p.y + 30, 16, '#7dfb8a');
       sfx.perk();
     }
     // камера на двоих: середина между героями + мягкие границы кадра (никто не уходит за экран)
-    const want = (player.x + net.p2.x) / 2 + DINO_W / 2 - W / 2;
+    const want = (player.x + net.p2.x) / 2 + DINO_W / 2 - VW / 2;
     game.camX += (want - game.camX) * Math.min(1, dt * 6);
-    const lo = game.camX + 20, hi = game.camX + W - DINO_W - 20;
+    const lo = game.camX + 20, hi = game.camX + VW - DINO_W - 20;
     for (let i = 0; i < 2; i++) { const p = ps[i]; if (p.x < lo) p.x = lo; else if (p.x > hi) p.x = hi; }
   }
   // --- Клиент: зеркала врагов/снарядов/супер-атаки и героя хоста (рисуем по снапшоту) ---
@@ -6774,7 +6953,7 @@
       return e;
     }
     const id = ENEMY_IDS[t] || ENEMY_IDS[0], def = ENEMY_TYPES[id];
-    return netEmptyEnemy(def, def.spr, def.color, def.ai);
+    return netEmptyEnemy(def, enemySprite(def), def.color, def.ai);
   }
   function netApplyEnemies(list) {
     const seen = {}, arr = list || [];
@@ -6850,6 +7029,7 @@
     m.biteT = a[5] / 60; m.combo = a[6]; m.dashT = a[7] / 60; m.iframes = a[8] / 60;
     m.onGround = !!a[9]; m.animT = a[10] / 20; m.sinkT = a[11] ? 1 : 0; m.sinkH = null;
     m.down = !!(a[13] & 1); m.hurtFlash = (a[13] & 2) ? 0.1 : 0; m.hopAir = !!(a[13] & 4);
+    m.downT = (a[15] || 0) / 10;
   }
   // Своя позиция в момент t по истории предсказания: [t, x, y, применённая правка X, Y]
   function netHistAt(t) {
@@ -6883,6 +7063,7 @@
     } else player.hp = hp;
     const down = !!(a[13] & 1);
     if ((hp <= 0 || down) && !player.down) { player.down = true; player.downT = RESPAWN_T; player.hp = 0; sfx.die(); game.shake = 0.7; }
+    if (down) player.downT = (a[15] || 0) / 10;          // сколько ещё ждать возрождения (считает хост)
     if (!down && player.down) {                          // возрождение: хост вернул героя к напарнику
       player.down = false; player.x = a[0]; player.y = a[1]; player.vx = 0; player.vy = 0;
       player.knockVx = 0; player.surf = null; player.onGround = false; player.sinkT = 0; player.sinkH = null;
@@ -6984,7 +7165,7 @@
     for (let i = 0; i < game.projectiles.length; i++) { const pr = game.projectiles[i]; pr.x += (pr.tx - pr.x) * k; pr.y += (pr.ty - pr.y) * k; }
     if (net.mate) { net.mate.x += (net.mate.tx - net.mate.x) * k; net.mate.y += (net.mate.ty - net.mate.y) * k; }
     if (net.mate) {                                      // камера как на хосте (середина между героями) — без лага пинга
-      const want = (player.x + net.mate.x) / 2 + DINO_W / 2 - W / 2;
+      const want = (player.x + net.mate.x) / 2 + DINO_W / 2 - VW / 2;
       game.camX += (want - game.camX) * Math.min(1, dt * 6);
     } else game.camX += (net.camT - game.camX) * Math.min(1, dt * 14);
     game.camYo += (net.cyT - game.camYo) * Math.min(1, dt * 14);
@@ -7005,6 +7186,7 @@
       if (keys['ArrowRight']) k |= 2;
       if (keys['ArrowDown'] || keys['KeyS']) k |= 4;
       if (keys['KeyA']) k |= 8;
+      if (keys['KeyE']) k |= 16;                 // укус вверх (кнопка ⬆ у дино)
     }
     let j = 0, d = 0;
     if (player.jumpBuf > 0 && !net.wasJB) j = 1;
@@ -7122,6 +7304,7 @@
     net.lastSnapSent = 0; net.snapT = 0; net.pingT = 0;
     if (net.role !== 'host') return;
     net.perkIds = []; net.inp = { k: 0, j: 0, dash: 0 }; net.p2keys = Object.create(null);
+    net.hostP = player;
     const p2 = net.p2 = newPlayer(CHARS[clamp(net.cliChar | 0, 0, CHARS.length - 1)]);
     resetPlayer(p2);
     p2.x = 240; p2.y = GROUND_Y - DINO_H; p2.hp = p2.maxHp; p2.down = false; p2.downT = 0;
@@ -7437,6 +7620,7 @@
       if (code === 'KeyC' && net.on && net.diag.open) { netDiagCopy(); return; }   // отчёт диагностики в буфер
       if (autoBot.on && code !== 'Escape' && code !== 'KeyP' && code !== 'KeyM' && code !== 'KeyD' && code !== 'KeyC') return;   // управление у бота
       if (code === 'KeyA') { tryBite(); return; }
+      if (code === 'KeyE') { tryBiteUp(); return; }           // укус вверх (у дино — с подскоком)
       if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW') { player.jumpBuf = 0.14; return; }
       if (code === 'Escape' || code === 'KeyP') {
         if (net.coop && !net.sim) { netSend({ t: 'pause' }); return; }   // клиент сети: паузу включает хост
@@ -7747,6 +7931,8 @@
       { id: 'bite',  x: W - 18 - 96,          y: by, w: 96, h: bh, spr: SPR.touch.bite },
       { id: 'dash',  x: W - 18 - 96 - 50,     y: by - 82, w: 96, h: 66, spr: SPR.touch.dash }
     ];
+    // дино: ⬆ рядом с кнопками ходьбы — прыжок с укусом вверх (по летунам); жабе не нужна (язык с автонаводкой)
+    if (!charDef().hop) touch.btns.push({ id: 'up', x: 18 + 3 * (bw + 8), y: by, w: 84, h: bh, spr: SPR.touch.up });
     return touch.btns;
   }
 
@@ -7773,6 +7959,7 @@
     else if (id === 'jump') keys['ArrowUp'] = down;
     else if (id === 'down') keys['ArrowDown'] = down;
     else if (id === 'bite') keys['KeyA'] = down;
+    else if (id === 'up') keys['KeyE'] = down;       // прыжок с укусом вверх (дино)
     else if (id === 'dash') {
       keys['ShiftLeft'] = down;
       if (down) touchDash();                   // дэш, если направление уже зажато (иначе — по нажатию стрелки)
@@ -7784,6 +7971,7 @@
     touchKey(id, true);
     if (id === 'jump') onKeyDown('ArrowUp');       // прыжок = player.jumpBuf
     else if (id === 'bite') onKeyDown('KeyA');     // укус = tryBite (удержание бьёт по КД)
+    else if (id === 'up') onKeyDown('KeyE');       // прыжок с укусом вверх = tryBiteUp
     else if (id === 'left') onKeyDown('ArrowLeft');   // с зажатым дэшем — отскок/рывок
     else if (id === 'right') onKeyDown('ArrowRight');
   }
@@ -7801,7 +7989,7 @@
   function clearTouch() {
     touch.ptrs.clear();
     keys['ArrowLeft'] = false; keys['ArrowRight'] = false;
-    keys['ArrowUp'] = false; keys['ArrowDown'] = false; keys['KeyA'] = false; keys['ShiftLeft'] = false;
+    keys['ArrowUp'] = false; keys['ArrowDown'] = false; keys['KeyA'] = false; keys['KeyE'] = false; keys['ShiftLeft'] = false;
   }
 
   function onPointerDown(e) {

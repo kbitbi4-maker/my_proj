@@ -69,16 +69,17 @@ function parseColor(s) {
 const buf = new Uint8Array(W * H * 3);
 const raster = {
   fillStyle: '#000000', globalAlpha: 1,
-  _stack: [], _tx: 0, _ty: 0, _clip: null, _path: null,
-  save() { this._stack.push({ tx: this._tx, ty: this._ty, a: this.globalAlpha, clip: this._clip }); },
+  _stack: [], _tx: 0, _ty: 0, _sx: 1, _sy: 1, _clip: null, _path: null,
+  save() { this._stack.push({ tx: this._tx, ty: this._ty, sx: this._sx, sy: this._sy, a: this.globalAlpha, clip: this._clip }); },
   restore() {
     const s = this._stack.pop();
-    if (s) { this._tx = s.tx; this._ty = s.ty; this.globalAlpha = s.a; this._clip = s.clip; }
+    if (s) { this._tx = s.tx; this._ty = s.ty; this._sx = s.sx; this._sy = s.sy; this.globalAlpha = s.a; this._clip = s.clip; }
   },
-  translate(x, y) { this._tx += x; this._ty += y; },
+  translate(x, y) { this._tx += x * this._sx; this._ty += y * this._sy; },
+  scale(x, y) { this._sx *= x; this._sy *= (y === undefined ? x : y); },   // отдалённая камера: мир сжимается в кадр
   // прямоугольная область отсечения (нужна рельефу: земля яруса рисуется в своей ячейке)
   beginPath() { this._path = null; },
-  rect(x, y, w, h) { this._path = { x: x + this._tx, y: y + this._ty, w: w, h: h }; },
+  rect(x, y, w, h) { this._path = { x: x * this._sx + this._tx, y: y * this._sy + this._ty, w: w * this._sx, h: h * this._sy }; },
   clip() {
     const r = this._path, c = this._clip;
     if (!r) return;
@@ -89,8 +90,8 @@ const raster = {
   fillRect(x, y, w, h) {
     const col = parseColor(this.fillStyle);
     const a = Math.max(0, Math.min(1, col[3] * this.globalAlpha));
-    let x0 = Math.round(x + this._tx), y0 = Math.round(y + this._ty);
-    let x1 = x0 + Math.round(w), y1 = y0 + Math.round(h);
+    let x0 = Math.round(x * this._sx + this._tx), y0 = Math.round(y * this._sy + this._ty);
+    let x1 = x0 + Math.round(w * this._sx), y1 = y0 + Math.round(h * this._sy);
     const c = this._clip;
     if (c) {
       x0 = Math.max(x0, Math.round(c.x)); y0 = Math.max(y0, Math.round(c.y));
