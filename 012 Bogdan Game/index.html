@@ -64,7 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '2.5.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '2.6.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   // Камера отдалена на 30%: мир рисуется в «видовом» поле VW x VH (мир виден шире и выше) и сжимается
   // в кадр W x H (render -> ctx.scale). Интерфейс, меню и тач-кнопки остаются в экранных координатах 800x450.
@@ -304,16 +304,22 @@
     '......GGMMMMMMMMMMMM',
     '......GGWGWGWGWGWGWG'
   ];
-  // Голова ПОДНЯТА вверх (укус вверх — кнопка ⬆ рядом с кнопками ходьбы, клавиша E): морда смотрит
-  // в небо, пасть раскрыта вверх (верхние зубы → глотка → нижние) — кадр поднятой головы для укуса.
+  // Голова ПОДНЯТА вверх (укус вверх — кнопка ⬆ рядом с кнопками ходьбы, клавиша E): тирекс откинул
+  // голову и раскрыл пасть в небо — длинная морда-клин уходит вверх-вправо (ноздря K у кончика),
+  // глаз E у основания, глотка M между рядами зубов W (верхняя челюсть → глотка → нижняя челюсть).
+  // Кадр выше обычного (11 строк): drawPlayer выравнивает спрайт по ногам (DINO_H - spr.h).
   const D_HEAD_UP_BITE = [
-    '.......GGG.GGG..',
-    '......GGWGWGWG..',
-    '......GG.....GG.',
-    '.....GGEKGGGGGG.',
-    '......GGGGGGGG..',
-    '.......GGGGGG...',
-    '........GGGG....'
+    '..........GGGG..',
+    '.........GGGGK..',
+    '.........GGGGGG.',
+    '........GGGGGGGG',
+    '.......GGGGGGGGG',
+    '......GGWGWGWGWG',
+    '.....GGEKMMMMMMM',
+    '.....GGGGGGMMMMM',
+    '......GGGGWGWGWG',
+    '......GGGGGGGGG.',
+    '.......GGGGGGG..'
   ];
   const PAD_BITE = '....';   // добор до 20 колонок для тела/ног в кадре укуса
   function padBite(rows) { return rows.map(function (r) { return r + PAD_BITE; }); }
@@ -1830,43 +1836,43 @@
   // hazard.pad — чем засыпаны широкие озёра: 'lily' кувшинки, 'floe' льдины, 'stone' камни над лавой.
   const WORLDS = [
     { name: 'Изумрудные джунгли', pool: ['slime', 'slime', 'hedgehog', 'mushroom', 'mushroom', 'hornet', 'bogWolf'],
-      boss: 'toad', weather: 'pollen', bg: bgJungle, ground: groundJungle, weatherColor: '#f2f7a8', music: 'jungle',
+      boss: 'toad', weather: 'pollen', bg: bgJungle, ground: groundJungle, sky: '#3ea98a', weatherColor: '#f2f7a8', music: 'jungle',
       terrain: { kind: 'grass', top: '#55b65c', top2: '#6bcc70', edge: '#3c9148', body: '#6b4a2a', body2: '#52381e', dark: '#3a2814' },
       hazard: { name: 'БОЛОТО', kind: 'liquid', pad: 'lily', deep: '#0f2a18', body: '#2f8a4c', surf: '#7ed1a0', bubb: '#c8f5d0', edge: '#2a1c12', pebbles: true } },
     { name: 'Костяная пустошь', pool: ['scorpion', 'skeleton', 'vulture', 'scorpion', 'skeleton', 'hyena'],
-      boss: 'titan', weather: 'dust', bg: bgDesert, ground: groundDesert, weatherColor: '#ffd9a0', music: 'desert',
+      boss: 'titan', weather: 'dust', bg: bgDesert, ground: groundDesert, sky: '#6b3a72', weatherColor: '#ffd9a0', music: 'desert',
       terrain: { kind: 'sand', top: '#e6b877', top2: '#f7dca8', edge: '#d9a860', body: '#7a5228', body2: '#9a6a3a', dark: '#5a3a1c' },
       hazard: { name: 'ЗЫБУЧИЕ ПЕСКИ', kind: 'sand', deep: '#7a4f1e', body: '#c08a44', surf: '#f2d08a', bubb: '#ffe8b8', edge: '#a8743a' } },
     { name: 'Ледяные пики', pool: ['wolf', 'golem', 'wasp', 'wolf', 'golem', 'penguin'],
-      boss: 'wyrm', weather: 'snow', bg: bgIce, ground: groundIce, weatherColor: '#ffffff', music: 'ice',
+      boss: 'wyrm', weather: 'snow', bg: bgIce, ground: groundIce, sky: '#0b1730', weatherColor: '#ffffff', music: 'ice',
       terrain: { kind: 'ice', top: '#e6f4ff', top2: '#ffffff', edge: '#bfe8ff', body: '#8fb6dc', body2: '#6d93bb', dark: '#4a6f9c' },
       hazard: { name: 'ЛЕДЯНАЯ ПОЛЫНЬЯ', kind: 'liquid', pad: 'floe', deep: '#08182e', body: '#2c5a8c', surf: '#bfe8ff', bubb: '#eaf8ff', edge: '#cfe6ff' } },
     { name: 'Лавовое жерло', pool: ['lavaImp', 'lavaImp', 'magmaBat', 'lavaImp', 'salamander'],
-      boss: 'ifrit', weather: 'embers', bg: bgVolcano, ground: groundVolcano, weatherColor: '#ffb347', music: 'volcano',
+      boss: 'ifrit', weather: 'embers', bg: bgVolcano, ground: groundVolcano, sky: '#2a0d16', weatherColor: '#ffb347', music: 'volcano',
       terrain: { kind: 'lava', top: '#5a3030', top2: '#7a4038', edge: '#ff6a2a', body: '#2e1a1a', body2: '#241414', dark: '#160c0c' },
       hazard: { name: 'ЛАВОВАЯ ЛУЖА', kind: 'liquid', pad: 'stone', deep: '#1a0806', body: '#ff5a1a', surf: '#ffd24a', bubb: '#fff0a0', edge: '#4a2c22' } },
     { name: 'Барханы', pool: ['sandWorm', 'scorpion', 'sandWorm', 'duneHawk'],
-      boss: 'colossus', weather: 'sand', bg: bgBarhan, ground: groundBarhan, weatherColor: '#ffe0a0', music: 'barhan',
+      boss: 'colossus', weather: 'sand', bg: bgBarhan, ground: groundBarhan, sky: '#e88a4a', weatherColor: '#ffe0a0', music: 'barhan',
       terrain: { kind: 'sand', top: '#f2c878', top2: '#ffe4a8', edge: '#f0c070', body: '#966a2e', body2: '#b8843c', dark: '#6e4c20' },
       hazard: { name: 'ЗЫБУЧИЕ ПЕСКИ', kind: 'sand', deep: '#805420', body: '#cc964c', surf: '#f6d896', bubb: '#fff0c0', edge: '#b07c3a' } },
     { name: 'Гиблый лес', pool: ['fspider', 'treant', 'fspider', 'treant', 'firefly'],
-      boss: 'elder', weather: 'leaves', bg: bgForest, ground: groundForest, weatherColor: '#a8e08a', music: 'forest',
+      boss: 'elder', weather: 'leaves', bg: bgForest, ground: groundForest, sky: '#12301e', weatherColor: '#a8e08a', music: 'forest',
       terrain: { kind: 'grass', top: '#4a7a34', top2: '#5f9442', edge: '#35592a', body: '#4a3a24', body2: '#35291a', dark: '#241b10' },
       hazard: { name: 'ЛЕСНОЕ ОЗЕРО', kind: 'liquid', pad: 'lily', deep: '#0e2418', body: '#1e5a4a', surf: '#63c0a0', bubb: '#b6f0e0', edge: '#2a3a22', pebbles: true } },
     { name: 'Каменные кряжи', pool: ['troll', 'eagle', 'troll', 'rockling'],
-      boss: 'skyrage', weather: 'rocks', bg: bgMountain, ground: groundMountain, weatherColor: '#dbe8f4', music: 'mountain',
+      boss: 'skyrage', weather: 'rocks', bg: bgMountain, ground: groundMountain, sky: '#3a5a86', weatherColor: '#dbe8f4', music: 'mountain',
       terrain: { kind: 'rock', top: '#8a98ab', top2: '#b6c4d4', edge: '#a8b6c8', body: '#5b6678', body2: '#48536a', dark: '#333c4e' },
       hazard: { name: 'ГОРНАЯ ПРОПАСТЬ', kind: 'chasm', bgc: '#a9c1d8', deep: '#5b7496', edge: '#7a8698' } },
     { name: 'Кислотные топи', pool: ['acidSlug', 'toxicFly', 'acidSlug', 'toxicFly', 'acidBeetle'],
-      boss: 'hydra', weather: 'acid', bg: bgAcid, ground: groundAcid, weatherColor: '#c8ff6a', music: 'acid',
+      boss: 'hydra', weather: 'acid', bg: bgAcid, ground: groundAcid, sky: '#1a2a14', weatherColor: '#c8ff6a', music: 'acid',
       terrain: { kind: 'grass', top: '#7a9a34', top2: '#9abd4a', edge: '#55692a', body: '#3c4a1c', body2: '#2c3814', dark: '#1c240c' },
       hazard: { name: 'КИСЛОТНОЕ ОЗЕРО', kind: 'liquid', pad: 'lily', deep: '#14200a', body: '#7ac42a', surf: '#d9ff7a', bubb: '#f2ffb0', edge: '#37481a' } },
     { name: 'Лунные пустоши', pool: ['moonAlien', 'ghost', 'moonAlien', 'moonBoulder'],
-      boss: 'reaper', weather: 'stars', bg: bgMoon, ground: groundMoon, weatherColor: '#e8f0ff', music: 'moon',
+      boss: 'reaper', weather: 'stars', bg: bgMoon, ground: groundMoon, sky: '#05060f', weatherColor: '#e8f0ff', music: 'moon',
       terrain: { kind: 'moon', top: '#9a9fb8', top2: '#b6bbd0', edge: '#7e83a0', body: '#6a6f8a', body2: '#565b74', dark: '#3a3e56' },
       hazard: { name: 'ЛУННЫЙ КРАТЕР', kind: 'chasm', bgc: '#1e2340', deep: '#0d1124', edge: '#8a90a8', stars: true } },
     { name: 'Космический корабль', pool: ['android', 'drone', 'moonAlien', 'android', 'drone', 'loaderBot'],
-      boss: 'shipai', weather: 'stars', bg: bgShip, ground: groundShip, weatherColor: '#7dfbff', music: 'ship',
+      boss: 'shipai', weather: 'stars', bg: bgShip, ground: groundShip, sky: '#0c1220', weatherColor: '#7dfbff', music: 'ship',
       terrain: { kind: 'ship', top: '#6a80a4', top2: '#8fa8cc', edge: '#7dfbff', body: '#33486a', body2: '#243450', dark: '#141d30' },
       hazard: { name: 'ПРОБОИНА В КОРПУСЕ', kind: 'chasm', bgc: '#243450', deep: '#141d30', edge: '#6a80a4', stars: true } }
   ];
@@ -1905,7 +1911,7 @@
     const w = WORLDS[wi];
     return {
       name: w.name, world: wi, pool: w.pool.slice(), boss: w.boss, weather: w.weather,
-      bg: w.bg, ground: w.ground, weatherColor: w.weatherColor, music: w.music, hazard: w.hazard, terrain: w.terrain,
+      bg: w.bg, ground: w.ground, sky: w.sky, weatherColor: w.weatherColor, music: w.music, hazard: w.hazard, terrain: w.terrain,
       hpMul: Math.round((1 + 0.16 * i) * 100) / 100,
       dmgMul: Math.round((1 + 0.09 * i) * 100) / 100,
       maxAlive: Math.min(5, 2 + Math.floor(i / 2)),
@@ -2394,6 +2400,7 @@
     boss: null, bossSpawned: false, bossPending: 0,
     spawnT: 1.2, banner: null,
     perkChoices: [], perkSel: 0,
+    nextWorlds: [], nextWorldSel: 0,       // выбор локации после босса: 0 — «СЛУЧАЙНО», 1..3 — биом из nextWorlds
     damageTaken: 0, runTime: 0, diff: 1,
     grounds: [], plats: [], hazards: [], hints: [], dashMarks: [],   // многослойный мир уровня (генератор)
     gen: null, flat: null,                 // состояние генератора и ровная арена босса {x0,x1,tier}
@@ -2422,7 +2429,7 @@
   }
 
   let keys = Object.create(null);      // let: хост подменяет объект клавиш на ввод второго героя (netStepP2)
-  let perkRects = [], charRects = [];
+  let perkRects = [], perkWorldRects = [], charRects = [];
   const GEAR = { x: W - 46, y: 36, w: 32, h: 32 };   // кнопка паузы/сложности
   let diffRects = [], pauseRects = [];
   let pauseHelp = 0;                     // 0 — меню паузы, 1..N — страницы справки «БОССЫ»
@@ -3082,7 +3089,9 @@
       const f0 = p.y + DINO_H;
       p.y += p.vy * dt;
       const f1 = p.y + DINO_H;
-      const overPit = !!hazardAt(cx);
+      // «падение в опасность» — только когда ноги уже на линии опасности (ярус 0); на верхних ярусах
+      // над низиной (настил/терраса/кувшинки над озером) топтание работает как обычно
+      const overPit = f1 >= GROUND_Y - 2 && !!hazardAt(cx);
       if (p.vy > 0 && !overPit) stompCheck(dt);   // падаем сверху — пробуем приземлиться на врага
       const lp = p.vy >= 0 ? landAt(cx, f0, f1, p.dropFrom) : null;
       if (lp) {                                   // приземлились на землю/настил/кувшинку
@@ -4371,6 +4380,15 @@
     game.superAtk = null;
     game.perkChoices = PERKS.slice();        // выбор всегда из полного пула перков (6 шт.)
     game.perkSel = 0;
+    // выбор локации дальше: 3 случайных биома (кроме текущего); не выбрал вручную — сработает случайный
+    game.nextWorlds = [];
+    const cur = LEVELS[game.level].world;
+    for (let guard = 0; game.nextWorlds.length < 3 && guard < 60; guard++) {
+      const wi = rndInt(0, WORLDS.length - 1);
+      if (wi === cur || game.nextWorlds.indexOf(wi) >= 0) continue;
+      game.nextWorlds.push(wi);
+    }
+    game.nextWorldSel = 0;                   // 0 — «СЛУЧАЙНО», 1..3 — биом из списка
     game.state = 'perk';
     game.endT = 0;
     sfx.perk();
@@ -4784,6 +4802,10 @@
     // Уровни бесконечные: после босса всегда идём дальше, пока игрок жив
     const next = game.level + 1;
     ensureLevel(next);
+    // локация следующего уровня: выбрана вручную на экране перка — берём её, иначе уже готовый случайный биом
+    const wi = game.nextWorldSel > 0 ? game.nextWorlds[game.nextWorldSel - 1] : -1;
+    if (wi >= 0) LEVELS[next] = makeLevel(next, LEVELS[game.level].world, wi);
+    game.nextWorlds = []; game.nextWorldSel = 0;
     player.maxHp += 10;                       // равномерное усиление игрока вместе с монстрами
     player.hp = Math.min(player.maxHp, player.hp + 50);
     if (net.coop && net.p2) { net.p2.maxHp += 10; net.p2.hp = Math.min(net.p2.maxHp, net.p2.hp + 50); }
@@ -4932,7 +4954,7 @@
     const extra = spr.w - DINO_W;
     const lunge = p.biteT > 0 && !ch.hop && !p.biteUp ? Math.round((p.biteT / BITE_DUR) * 8) : 0;
     const x = Math.round(p.x) + p.facing * lunge - (flip ? extra : 0);
-    const y = Math.round(p.y);
+    const y = Math.round(p.y) + DINO_H - spr.h;    // кадр выше 64 px (укус вверх) — выравниваем по ногам
     const blink = p.iframes > 0 && Math.floor(p.iframes * 18) % 2 === 0;
     // тонет в зыбучем песке — видна только часть над поверхностью песка (clip по линии лунки)
     const sinkClip = p.sinkT > 0;
@@ -5181,9 +5203,11 @@
       drawGroundPiece(lv, b.x0, b.x1, b.tier, camX, camYo);
       // стыки: сосед слева/справа другого яруса или его нет — отвесный обрыв
       // (соседа ищем за пределами «зацепа» края, иначе найдём сам блок)
+      // отвес — только на стыке ярусов (сосед-земля другого яруса); у обрыва в опасность/разрыв
+      // стены нет: край земли читается как берег, и дино видит, что дальше — падение в воду
       const ly = groundTopAny(b.x0 - PLAT_GRAB - 6), ry = groundTopAny(b.x1 + PLAT_GRAB + 6);
-      if (ly == null || Math.abs(ly - wsy) > 1) edges.push({ x: Math.round(b.x0 - camX), y: Math.min(sy, (ly == null ? wsy : ly) + camYo + CAM_DY) });
-      if (ry == null || Math.abs(ry - wsy) > 1) edges.push({ x: Math.round(b.x1 - camX), y: Math.min(sy, (ry == null ? wsy : ry) + camYo + CAM_DY) });
+      if (ly != null && Math.abs(ly - wsy) > 1) edges.push({ x: Math.round(b.x0 - camX), y: Math.min(sy, ly + camYo + CAM_DY) });
+      if (ry != null && Math.abs(ry - wsy) > 1) edges.push({ x: Math.round(b.x1 - camX), y: Math.min(sy, ry + camYo + CAM_DY) });
     }
     if (game.flat) {                               // арена босса: ровная земля своего яруса
       drawGroundPiece(lv, game.flat.x0, game.flat.x1, game.flat.tier, camX, camYo);
@@ -5198,7 +5222,7 @@
       px(e.x - 4, e.y, 12, VH - e.y + PIX, tp.dark || '#2a2a2a');
       px(e.x - 2, e.y, 8, 8, tp.edge || tp.top || '#4a4a4a');
     }
-    GY = GROUND_Y + CAM_DY + Math.round(camYo * 0.8);
+    GY = Math.min(VH, GROUND_Y + CAM_DY + Math.round(camYo * 0.8));
   }
 
   // Настилы/мостики: пиксельная полоса с опорами (цвета земли биома); рисуются в мировых координатах
@@ -5254,10 +5278,18 @@
     const isTitle = game.state === 'title' || game.state === 'net';
     const lv = LEVELS[isTitle ? 0 : game.level];
     const camYo = isTitle ? 0 : Math.round(game.camYo) || 0;
-    // горизонт фона едет за камерой по высоте, но не уходит с экрана: на верхних ярусах
-    // биомный задний фон (дюны/скалы/земля) остаётся виден между ярусами
-    GY = Math.min(VH, GROUND_Y + CAM_DY + Math.round(camYo * 0.8));
-    lv.bg(game.camX, game.t);
+    // Горизонт фона едет за камерой по высоте (0.8 подъёма) и не уходит за нижний край кадра.
+    // При подъёме на ярусы 2/4 фон сдвигается вниз целиком (над ним — цвет верхней полосы неба
+    // биома), а от горизонта до низа кадра идёт грунт биома: нижняя полоса экрана не пустует
+    const hz0 = GROUND_Y + CAM_DY;                                  // горизонт фона при camYo = 0
+    const hzY = Math.min(VH, hz0 + Math.round(camYo * 0.8));       // его линия на экране
+    const bgDy = hzY - hz0;                                         // сдвиг всего фона вниз
+    if (bgDy > 0) px(0, 0, VW, bgDy + 4, lv.sky || '#0a1220');
+    GY = hz0;
+    if (bgDy > 0) { ctx.save(); ctx.translate(0, bgDy); lv.bg(game.camX, game.t); ctx.restore(); }
+    else lv.bg(game.camX, game.t);
+    GY = hzY;
+    lv.ground(game.camX, game.t);                                  // грунт биома от горизонта вниз (за рельефом)
     drawTerrain(lv, isTitle);
 
     if (isTitle) {
@@ -5292,7 +5324,7 @@
       drawFloaters();
       ctx.restore();
     }
-    GY = GROUND_Y + CAM_DY + Math.round(camYo * 0.8);
+    GY = Math.min(VH, GROUND_Y + CAM_DY + Math.round(camYo * 0.8));
     drawWeather(lv, game.camX, game.t);
   }
 
@@ -5777,7 +5809,27 @@
       const cnt = player.perkCounts[perk.id] || 0;
       if (cnt > 0) text('ВЗЯТО ×' + cnt, x + cw / 2, y0 + ch - 26, 11, '#7f96ae', 'center');
     }
-    text('← → — выбрать  ·  ПРОБЕЛ / клик — подтвердить', W / 2, 344, 14, '#cfe0f0', 'center');
+    text('← → — перк  ·  ↑ ↓ или клик — локация дальше  ·  ПРОБЕЛ / клик по перку — вперёд', W / 2, 320, 13, '#cfe0f0', 'center');
+    perkWorldRects = [];
+    if (!game.nextWorlds.length) return;
+    // локация следующего уровня: «СЛУЧАЙНО» + 3 биома (не выбрал вручную — сработает случайная)
+    text('КУДА ДАЛЬШЕ ПОСЛЕ БОССА:', W / 2, 340, 12, '#9fb4cd', 'center');
+    const chips = [{ label: 'СЛУЧАЙНО' }];
+    for (let i = 0; i < game.nextWorlds.length; i++) chips.push({ label: WORLDS[game.nextWorlds[i]].name });
+    const cgap = 8, chh = 46, cy = 360;
+    const cwid = Math.floor((W - 60 - (chips.length - 1) * cgap) / chips.length);
+    const cx0 = (W - (chips.length * cwid + (chips.length - 1) * cgap)) / 2;
+    for (let i = 0; i < chips.length; i++) {
+      const x = Math.round(cx0 + i * (cwid + cgap)), sel = i === game.nextWorldSel;
+      perkWorldRects.push({ x: x, y: cy, w: cwid, h: chh, i: i });
+      ctx.fillStyle = sel ? '#22364c' : '#111a24';
+      ctx.fillRect(x, cy, cwid, chh);
+      ctx.fillStyle = sel ? '#ffe66a' : '#2f4761';
+      ctx.fillRect(x, cy, cwid, 3); ctx.fillRect(x, cy + chh - 3, cwid, 3);
+      ctx.fillRect(x, cy, 3, chh); ctx.fillRect(x + cwid - 3, cy, 3, chh);
+      wrapText(chips[i].label, x + cwid / 2, cy + (i === 0 ? 15 : 8), cwid - 12, 14, 12, sel ? '#ffffff' : '#cfdcea');
+    }
+    text('локация не выбрана — сработает случайная', W / 2, 416, 11, '#6f859e', 'center');
   }
 
   function drawDead() {
@@ -6878,7 +6930,7 @@
       cam: Math.round(game.camX), cy: Math.round(game.camYo), fy: Math.round(game.floorY),
       fl: game.flat ? [Math.round(game.flat.x0), Math.round(game.flat.x1), game.flat.tier] : null,
       p1: netPState(player), p2: net.p2 ? netPState(net.p2) : null,
-      e: [], pr: [], sa: game.superAtk ? netWire(game.superAtk) : null, pk: net.perkIds.join(',')
+      e: [], pr: [], sa: game.superAtk ? netWire(game.superAtk) : null, pk: net.perkIds.join(','), tn: []
     };
     const x0 = game.camX - 480, x1 = game.camX + VW + 700;
     for (let i = 0; i < game.enemies.length; i++) {
@@ -6890,6 +6942,13 @@
       const pr = game.projectiles[i];
       if (pr.dead || pr.x < x0 || pr.x > x1) continue;
       s.pr.push([String(pr.type || ''), Math.round(pr.x), Math.round(pr.y), pr.vx < 0 ? 0 : 1]);
+    }
+    // Язык жабы хоста: клиент рисует его зеркалом (свой язык он считает сам, см. netApplyTongues)
+    for (let i = 0; i < game.tongues.length; i++) {
+      const tg = game.tongues[i];
+      if (tg.owner !== player) continue;              // язык напарника клиент уже симулирует у себя
+      s.tn.push([Math.round(tg.x), Math.round(tg.y), Math.round(tg.dx * 100), Math.round(tg.dy * 100),
+        Math.round(tg.reach), tg.step, tg.pierce ? 1 : 0, Math.round(tg.t * 100), tg.dur, tg.stuck ? 1 : 0]);
     }
     return s;
   }
@@ -7109,8 +7168,25 @@
     if (m.p2) netApplySelf(m.p2);
     netApplyEnemies(m.e);
     netApplyProjectiles(m.pr);
+    netApplyTongues(m.tn);
     netApplySuper(m.sa);
     netApplyMate(m.p1);
+  }
+  // Языки жабы-напарника (зеркало хоста): старые зеркала убираем, новые берём из снапшота.
+  // owner — герой хоста (net.mate), поэтому клиентский updateTongues(dt, player) их не трогает:
+  // рост/затухание языка приходят готовыми в снапшоте (30 Гц)
+  function netApplyTongues(list) {
+    const keep = [];
+    for (let i = 0; i < game.tongues.length; i++) if (!game.tongues[i].net) keep.push(game.tongues[i]);
+    const arr = list || [];
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i];
+      const d = Math.sqrt(a[2] * a[2] + a[3] * a[3]) || 1;
+      keep.push({ x: a[0], y: a[1], dx: a[2] / d, dy: a[3] / d, reach: a[4], max: TONGUE_LEN,
+        t: a[7] / 100, dur: a[8] || TONGUE_DUR, step: a[5], pierce: !!a[6], stuck: !!a[9],
+        hit: [], owner: net.mate || null, net: true });
+    }
+    game.tongues = keep;
   }
   // Смена уровня на клиенте: биом приходит от хоста (world), рельеф дальше детерминирован
   function netClientLevel(l, w) {
@@ -7688,6 +7764,9 @@
       const n = game.perkChoices.length || 1;
       if (code === 'ArrowLeft') { game.perkSel = (game.perkSel + n - 1) % n; sfx.bite(); return; }
       if (code === 'ArrowRight') { game.perkSel = (game.perkSel + 1) % n; sfx.bite(); return; }
+      const nw = game.nextWorlds.length + 1;            // 0 — «СЛУЧАЙНО», 1..3 — биомы
+      if (code === 'ArrowUp') { game.nextWorldSel = (game.nextWorldSel + nw - 1) % nw; sfx.bite(); return; }
+      if (code === 'ArrowDown') { game.nextWorldSel = (game.nextWorldSel + 1) % nw; sfx.bite(); return; }
       if ((code === 'Space' || code === 'Enter') && game.endT > 0.25) { choosePerk(); return; }
     }
     if ((st === 'dead' || st === 'victory') && code === 'KeyB') { autoBotToggle(); return; }
@@ -7791,6 +7870,12 @@
     if (game.state === 'net') { netClick(pt); return; }
     if (game.state === 'perk') {
       if (net.coop && !net.sim) return;
+      for (let i = 0; i < perkWorldRects.length; i++) {   // плашка «локация дальше» — выбрать биом
+        const r = perkWorldRects[i];
+        if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
+          game.nextWorldSel = r.i; sfx.bite(1); return;
+        }
+      }
       for (let i = 0; i < perkRects.length; i++) {
         const r = perkRects[i];
         if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
@@ -7912,6 +7997,10 @@
     for (let i = 0; i < perkRects.length; i++) {
       const r = perkRects[i];
       if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) game.perkSel = r.i;
+    }
+    for (let i = 0; i < perkWorldRects.length; i++) {
+      const r = perkWorldRects[i];
+      if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) game.nextWorldSel = r.i;
     }
   }
 
