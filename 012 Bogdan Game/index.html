@@ -64,7 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '2.3.5';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '2.3.6';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   const GRAVITY = 1900, MOVE_SPEED = 190;   // MOVE_SPEED — БАЗОВАЯ скорость бега (перк «Лёгкий бег» даёт % от неё)
   const BITE_DUR = 0.16;
@@ -5707,6 +5707,7 @@
     gotHi: false, connT: 0, hiT: 0,    // получен ли 'hi' напарника, ожидание WebRTC, повтор 'hi' в релее
     lan: false,                // режим «локальная сеть»: прямое соединение по LAN-адресам (без брокера в игре)
     lanIp: '', peerIp: '', lanWait: false,   // свой локальный IPv4 (авто/вручную), IPv4 напарника (сообщение 'lan'), идёт авто-определение
+    lanT: 0, lanClash: false,  // повтор обмена адресами при подключении; напарник прислал наш же IP (кто-то ввёл чужой адрес)
     iceMdns: [], iceState: ''  // host-кандидаты напарника с mDNS-именем (ждём его IP) и состояние ICE для UI
   };
   try {                        // режим LAN и свой IP помним между запусками
@@ -5849,12 +5850,16 @@
     if (m.t === 'sdp' && m.to === net.myCid) { netOnSdp(m); return; }
     if (m.t === 'ice' && m.to === net.myCid && m.c) { netAddIce(m.c); return; }
     if (m.t === 'lan') {                                    // LAN-режим: обмен локальными адресами
+      if (m.from === net.myCid) return;                      // своё же эхо от брокера: свой IP за адрес напарника не берём
       const ip = netLanIpOk(m.ip) ? String(m.ip) : '';
       if (m.q && !net.lan && !net.relay) {                   // напарник включил LAN — подхватываем режим
         net.lan = true; netLanSave();
         netLanGet(false);
       }
-      if (ip && ip !== net.peerIp) { net.peerIp = ip; netLanApplyIp(); }
+      if (ip && ip !== net.peerIp) {
+        if (net.lanIp && ip === net.lanIp) net.lanClash = true;   // пришёл наш же адрес — кто-то ввёл чужой IP
+        else { net.lanClash = false; net.peerIp = ip; netLanApplyIp(); }
+      }
       if (m.q) netLanSend(false);
       return;
     }
@@ -5968,6 +5973,7 @@
     if (v && !netLanIpOk(v)) { net.err = 'НЕВЕРНЫЙ IP — НУЖЕН ВИД 192.168.1.5'; return; }
     net.lanIp = v;
     netLanSave();
+    net.lanClash = false;                                      // адрес сменили — конфликт «одинаковых IP» снят
     if (!net.lan) return;
     net.err = '';
     if (v) netLanSend(true);                                   // новый адрес — сразу напарнику
@@ -5984,11 +5990,11 @@
   // Сообщить напарнику свой LAN-адрес (q=1 — ждём ответный адрес, q=0 — просто ответ)
   function netLanSend(q) {
     if (net.id && (net.phase === 'host' || net.phase === 'conn' || net.phase === 'ready'))
-      netPubGame({ t: 'lan', ip: net.lanIp || '', q: q ? 1 : 0 });
+      netPubGame({ t: 'lan', from: net.myCid, ip: net.lanIp || '', q: q ? 1 : 0 });
   }
   // Копия host-кандидата напарника с его LAN-адресом вместо mDNS-имени (порт/ufrag не меняются)
   function netLanSub(c) {
-    if (!net.peerIp || !c || !c.candidate) return null;
+    if (!net.peerIp || net.peerIp === net.lanIp || !c || !c.candidate) return null;   // свой же адрес напарнику не подставляем
     const f = String(c.candidate).split(' ');
     if (f.length < 8 || f[7] !== 'host' || f[4].indexOf('.local') < 0) return null;
     f[4] = net.peerIp;
@@ -6010,7 +6016,9 @@
     netLanProbe(function (ip) {
       net.lanWait = false;
       if (net.lanIp) return;
-      if (ip) { net.lanIp = ip; netLanSave(); netLanSend(q); } else netLanAsk();
+      if (ip) { net.lanIp = ip; netLanSave(); netLanSend(q); net.err = ''; }
+      else if (net.phase === 'conn') net.err = 'IP НЕ ЗАДАН — НАЖМИТЕ I И ВВЕДИТЕ IP ЭТОГО УСТРОЙСТВА';   // окно prompt не рвёт рукопожатие
+      else netLanAsk();
     });
   }
   function netLanToggle() {
@@ -6047,7 +6055,7 @@
     if (net.pc) { try { net.pc.oniceconnectionstatechange = null; net.pc.close(); } catch (e) { /* уже */ } }
     net.dc = null; net.pc = null;
     net.iceQ = []; net.relay = false; net.gotHi = false; net.connT = 0; net.hiT = 0;
-    net.iceMdns = []; net.iceState = ''; net.peerIp = '';
+    net.iceMdns = []; net.iceState = ''; net.peerIp = ''; net.lanT = 0; net.lanClash = false;
   }
   // Не пробились по ICE (failed): в бою — обрыв, при подключении — сначала пробуем релей через брокер.
   // 'disconnected' не считаем приговором: канал часто восстанавливается сам, а если нет — ICE уйдёт в 'failed'.
@@ -6062,7 +6070,7 @@
   }
   async function netHostAccept(cid) {
     if (net.pc || !cid) return;
-    net.phase = 'conn'; net.peer = cid; net.err = ''; net.connT = 0;
+    net.phase = 'conn'; net.peer = cid; net.err = ''; net.connT = 0; net.lanT = 0.8;
     try {
       const pc = new RTCPeerConnection({ iceServers: NET_ICE });
       net.pc = pc;
@@ -6099,6 +6107,7 @@
     net.dc = dc;
     dc.onopen = function () {
       net.phase = 'ready';
+      net.err = '';
       netHi();
       sfx.perk();
     };
@@ -6713,7 +6722,7 @@
     const g = net.lobby[id];
     if (!g || !net.mq || !net.mq.open) return;
     netCloseRtc();
-    net.role = 'client'; net.phase = 'conn'; net.err = ''; net.partnerName = '';
+    net.role = 'client'; net.phase = 'conn'; net.err = ''; net.partnerName = ''; net.lanT = 0.8;
     net.bot = null;
     net.id = id; net.hostCid = g.c;
     mqSend(net.mq, 'sub', NET_APP + '/g/' + id);
@@ -6770,7 +6779,16 @@
     }
     if (net.phase === 'conn' && !net.relay) {          // WebRTC не пробился за отведённое время — уходим на релей
       net.connT += dt;
-      if (net.connT > (net.lan ? NET_CONN_T + 5 : NET_CONN_T)) netRelayOrFail();   // в LAN даём проверкам больше времени
+      if (net.lan && (!net.lanIp || !net.peerIp)) {     // LAN: адреса ещё не сошлись — повторяем обмен (QoS 0 мог потерять)
+        net.lanT -= dt;
+        if (net.lanT <= 0) {
+          net.lanT = 1.2;
+          netLanSend(true);
+          if (!net.lanIp && !net.lanWait) netLanGet(false);
+        }
+      }
+      const lim = net.lan ? (net.lanIp && net.peerIp ? NET_CONN_T + 5 : NET_CONN_T + 18) : NET_CONN_T;
+      if (net.connT > lim) netRelayOrFail();            // в LAN даём проверкам больше времени (и ждём, пока введут IP)
     }
     if (net.relay && net.phase === 'ready' && !net.gotHi) {   // в релее 'hi' мог потеряться (QoS 0) — повторяем
       net.hiT -= dt;
@@ -6869,6 +6887,7 @@
     if (!on) sub = 'одна Wi-Fi: включите LAN на обоих — прямое соединение, пинг 1-5 мс';
     else if (net.lanWait) sub = 'определяем ваш IP в локальной сети...';
     else if (!net.lanIp) sub = 'IP не задан — нажмите I и введите IP устройства';
+    else if (net.lanClash) sub = 'напарник прислал ваш же IP — введите IP ЭТОГО устройства (I)';
     else if (net.peerIp) sub = 'мой ' + net.lanIp + '  ↔  напарник ' + net.peerIp +
       (net.iceState ? '  ·  ICE: ' + net.iceState : '') + '  ·  I — сменить IP';
     else sub = 'мой ' + net.lanIp + '  ·  ждём адрес напарника' + (net.iceState ? '  ·  ICE: ' + net.iceState : '') +
@@ -6913,7 +6932,8 @@
         (net.role === 'client' ? ' (хост)' : (net.bot ? ' (бот)' : '')), W / 2, 262, 13, '#9fd4ff', 'center');
       text('HP монстров и боссов +75% за второго игрока', W / 2, 284, 13, '#9fd4ff', 'center');
       if (net.relay && !net.bot)
-        text('МЕДЛЕННО (релей через брокер) — Esc и включите LAN (L) в лобби для прямого соединения',
+        text(net.lan ? 'LAN НЕ ПОДНЯЛСЯ (ФАЙРВОЛ / ИЗОЛЯЦИЯ WI-FI) — ИГРА ИДЁТ ЧЕРЕЗ БРОКЕР, МЕДЛЕННО'
+          : 'МЕДЛЕННО (релей через брокер) — Esc и включите LAN (L) в лобби для прямого соединения',
           W / 2, 304, 12, '#ffb86a', 'center');
       if (net.role === 'host') {
         if (Math.floor(game.t * 2) % 2 === 0) text('ПРОБЕЛ / ENTER — СТАРТ', W / 2, 326, 22, '#ffffff', 'center');
