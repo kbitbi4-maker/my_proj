@@ -64,7 +64,7 @@
   'use strict';
 
   /* ============================ КОНСТАНТЫ ============================ */
-  const VERSION = '2.3.9';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
+  const VERSION = '2.4.0';              // версия игры (титульный экран; растёт после каждого фикса/апдейта)
   const W = 800, H = 450, PIX = 4, GROUND_Y = 352;
   const GRAVITY = 1900, MOVE_SPEED = 190;   // MOVE_SPEED — БАЗОВАЯ скорость бега (перк «Лёгкий бег» даёт % от неё)
   const BITE_DUR = 0.16;
@@ -5671,15 +5671,28 @@
   const NET_CORR_SPEED = 260;               // скорость плавной подтяжки своей позиции к хосту, px/с
   const NET_CONN_T = 7;                     // сколько ждём WebRTC (с): не пробился (один NAT / строгий файрвол) — уходим на релей
   const NET_RELAY_SNAP = 1 / 15;            // частота снапшотов в релей-режиме (трафик идёт через MQTT-брокер), с
-  const NET_ICE = [
+  // STUN (как в Trystero: Google/Cloudflare + Twilio/Nextcloud): свой публичный адрес и «дырка» в NAT
+  const NET_STUN = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
     { urls: 'stun:global.stun.twilio.com:3478' },
     { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.nextcloud.com:443' }
+  ];
+  // TURN — «железное» соединение при строгом NAT/файрволе: Open Relay (80/443, TCP и TLS/443 turns:)
+  // + публичный TURN PeerJS (как в его DEFAULT_CONFIG) — запасной провайдер, если Open Relay недоступен
+  const NET_ICE = NET_STUN.concat([
     { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
     { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-    { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
-  ];
+    { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
+  ]);
+  const NET_RTC_CFG = { bundlePolicy: 'max-bundle', iceCandidatePoolSize: 2 };   // один ICE-транспорт (меньше портов — легче пройти файрвол), кандидаты собираются заранее
+  const NET_PROBE_T = 1.5;                  // сколько ждём авто-определение своего LAN-IP (с)
+  function netRtcCfg() { return Object.assign({ iceServers: NET_ICE }, NET_RTC_CFG); }
   const NET_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/'];
   const NET_EST = ['', 'walk', 'tele', 'dash', 'shoot', 'rest', 'super', 'crash', 'rise'];   // состояния врагов/боссов
   const NET_PSTATE = ['play', 'perk', 'pause', 'dead', 'victory', 'title'];
@@ -5708,9 +5721,11 @@
     relay: false,              // запасной транспорт: сообщения идут через MQTT-брокер (WebRTC не пробился)
     gotHi: false, connT: 0, hiT: 0,    // получен ли 'hi' напарника, ожидание WebRTC, повтор 'hi' в релее
     lan: false,                // режим «локальная сеть»: прямое соединение по LAN-адресам (без брокера в игре)
-    lanIp: '', lanSrc: '',     // свой локальный IPv4 ЭТОГО подключения и как он получен ('авто' / 'вручную')
+    lanIp: '', lanIps: [], lanSrc: '',   // свой IPv4 ЭТОГО подключения (основной / все найденные) и как получен ('авто' / 'вручную')
+    lanGen: 0,                 // поколение авто-пробоя: после сброса старый пробой не имеет права записать адрес
+    pubIp: '',                 // свой публичный IPv4 (srflx-кандидат STUN) — в диагностику
     lanHint: '',               // последний известный свой IP — только подсказка в окне ввода (адрес мог смениться!)
-    peerIp: '', lanWait: false,   // IPv4 напарника (сообщение 'lan'), идёт авто-определение
+    peerIp: '', peerIps: [], lanWait: false,   // IPv4 напарника (сообщение 'lan': основной / все), идёт авто-определение
     lanT: 0, lanClash: false,  // повтор обмена адресами при подключении; напарник прислал наш же IP (кто-то ввёл чужой адрес)
     iceMdns: [], iceState: '', // host-кандидаты напарника с mDNS-именем (ждём его IP) и состояние ICE для UI
     // автодиагностика соединения (панель по клавише D): кандидаты ICE, пары из getStats и вывод «где рвётся»
@@ -5856,18 +5871,15 @@
     if (m.t === 'join' && net.role === 'host' && net.phase === 'host') { netHostAccept(m.from); return; }
     if (m.t === 'sdp' && m.to === net.myCid) { netOnSdp(m); return; }
     if (m.t === 'ice' && m.to === net.myCid && m.c) { netAddIce(m.c); return; }
-    if (m.t === 'lan') {                                    // LAN-режим: обмен локальными адресами
+    if (m.t === 'lan') {                                    // LAN-режим: обмен локальными адресами (ip + ips — все интерфейсы)
       if (m.from === net.myCid) return;                      // своё же эхо от брокера: свой IP за адрес напарника не берём
-      const ip = netLanIpOk(m.ip) ? String(m.ip) : '';
-      net.diag.lan = "ip='" + ip + "' q=" + (m.q ? 1 : 0); net.diag.lanAt = game.t; net.diag.lanN++;
+      const ips = netLanIpsOf(m);
+      net.diag.lan = "ip='" + (ips[0] || '') + "' q=" + (m.q ? 1 : 0); net.diag.lanAt = game.t; net.diag.lanN++;
       if (m.q && !net.lan && !net.on) {                      // напарник включил LAN — подхватываем режим (в бою не лезем с prompt)
         net.lan = true; netLanSave();
         netLanGet(false);
       }
-      if (ip && ip !== net.peerIp) {
-        if (net.lanIp && ip === net.lanIp) net.lanClash = true;   // пришёл наш же адрес — кто-то ввёл чужой IP
-        else { net.lanClash = false; net.peerIp = ip; netLanApplyIp(); }
-      }
+      if (ips.length) netLanSetPeer(ips);                    // адреса напарника (конфликт «наш же IP» отсеивается там же)
       if (m.q) netLanSend(false);
       return;
     }
@@ -5880,11 +5892,9 @@
       let c;
       try { c = ev.candidate.toJSON(); } catch (e) { c = { candidate: ev.candidate.candidate, sdpMid: ev.candidate.sdpMid, sdpMLineIndex: ev.candidate.sdpMLineIndex }; }
       netDiagCand('loc', c.candidate);                  // в диагностику: какой кандидат предлагаем сами
-      if (net.lan && !net.lanIp) {                      // браузер отдал наш адрес без mDNS — берём его сами (без окна prompt)
-        const f = String(c.candidate).split(' ');
-        const ip = (f.length > 7 && f[7] === 'host' && f[4].indexOf('.local') < 0) ? netPrivIp(f[4]) : '';
-        if (ip) { net.lanIp = ip; net.lanSrc = 'авто'; netLanSave(); netLanSend(true); }
-      }
+      const ca = netCandAddr(c.candidate);              // host без mDNS → наш LAN-IP; srflx → LAN-IP в raddr + публичный IP
+      if (ca.pub) net.pubIp = ca.pub;
+      if (net.lan && ca.priv) netAutoIp(ca.priv, true); // адрес отдал сам браузер — берём без окна prompt
       netPubGame({ t: 'ice', from: net.myCid, to: to, c: c });
     };
   }
@@ -5900,7 +5910,7 @@
     if (!pc || !c) return;
     if (c.candidate && String(c.candidate).indexOf('.local') > 0) {
       net.iceMdns.push(c);                            // пригодится в LAN-режиме (подставим адрес напарника)
-      if (net.lan) { const sub = netLanSub(c); if (sub) { netIceAdd(pc, sub); netDiagCand('rem', sub.candidate, true); } }
+      if (net.lan) netLanSubAdd(pc, c);
     }
     netIceAdd(pc, c);
     netDiagCand('rem', c.candidate, false);           // в диагностику: что пришло от напарника
@@ -5929,51 +5939,121 @@
     const m = String(s || '').match(/\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/);
     return m ? m[0] : '';
   }
-  // Свой локальный IPv4: пробуем вытащить из статистики ICE (relatedAddress у srflx), не вышло — спросим
-  function netLanProbe(cb) {
-    let pc = null, done = false;
-    const fin = function (ip) {
-      if (done) return; done = true;
-      if (pc) { try { pc.close(); } catch (e) { /* уже */ } }
-      cb(ip || '');
-    };
-    if (typeof RTCPeerConnection === 'undefined') { fin(''); return; }
-    try { pc = new RTCPeerConnection({ iceServers: NET_ICE }); } catch (e) { fin(''); return; }
-    const scan = function (st) {
-      let ip = '';
-      try {
-        st.forEach(function (r) {
-          if (ip || !r) return;
-          if (r.type === 'local-candidate' || r.type === 'candidate')
-            ip = netPrivIp(r.address) || netPrivIp(r.relatedAddress) || netPrivIp(r.ip);
-        });
-      } catch (e) { /* нет статистики */ }
-      if (ip) fin(ip);
-    };
-    try {
-      pc.onicecandidate = function (ev) {                     // вдруг браузер отдал адрес без mDNS
-        const c = ev.candidate && ev.candidate.candidate;
-        if (!c || c.indexOf('.local') > 0) return;
-        const ip = netPrivIp(c);
-        if (ip) fin(ip);
-      };
-      pc.createDataChannel('probe');
-      pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () {
-        setTimeout(function () { pc.getStats().then(scan).catch(function () { }); }, 400);
-        setTimeout(function () { pc.getStats().then(scan).catch(function () { }); }, 1500);
-      }).catch(function () { fin(''); });
-      setTimeout(function () { fin(''); }, 2600);
-    } catch (e) { fin(''); }
+  // Разбор строки ICE-кандидата: приватный адрес (host без mDNS / srflx-raddr) и публичный (srflx.address)
+  function netCandAddr(str) {
+    const f = String(str || '').split(' '), i = f.indexOf('typ'), out = { priv: '', pub: '' };
+    if (f.length < 8 || i < 0) return out;
+    if (f[i + 1] === 'host' && f[4].indexOf('.local') < 0) out.priv = netPrivIp(f[4]);
+    else if (f[i + 1] === 'srflx') {
+      const j = f.indexOf('raddr');
+      out.priv = (j >= 0 ? netPrivIp(f[j + 1]) : '') || netPrivIp(f[4]);
+      if (!out.priv && netLanIpOk(f[4])) out.pub = f[4];
+    }
+    return out;
   }
-  // Спросить свой локальный IPv4 у игрока (ПК: ipconfig, телефон: Настройки → Wi-Fi → IP-адрес)
-  function netLanAsk() {
-    let v = '';
-    try {
-      v = (typeof prompt === 'function') ? prompt('IP ЭТОГО устройства в локальной сети (например 192.168.1.5).\n' +
-        'ПК: ipconfig · Телефон: Настройки → Wi-Fi → этот Wi-Fi → IP-адрес', net.lanIp || net.lanHint || '') : '';
-    } catch (e) { v = ''; }
-    v = String(v || '').trim();
-    if (netLanIpOk(v)) { net.lanIp = v; net.lanHint = v; net.lanSrc = 'вручную'; netLanSave(); netLanSend(); }
+  // Свой локальный IPv4 — авто-пробой из НЕСКОЛЬКИХ независимых источников (mDNS-обфускацию обходим, где браузер даёт):
+  //  1) host-кандидаты БЕЗ STUN (приходят мгновенно): Safari/Firefox и Chrome с отключённой mDNS отдают адрес прямо;
+  //  2) srflx-кандидат: в Chrome настоящий LAN-IP лежит в relatedAddress / raddr, а address — публичный IP;
+  //  3) адресная строка (если игра открыта по IP, напр. http://192.168.1.5:8000);
+  //  4) собираем ВСЕ приватные адреса (Wi-Fi + кабель + VPN): напарник подставит каждый, лишний не мешает.
+  function netLanProbe(cb) {
+    const found = [], pub = { ip: '' };
+    let done = false, watch = 0, hostPc = null, stunPc = null;
+    const add = function (ip) { if (ip && found.indexOf(ip) < 0 && found.length < 4) found.push(ip); };
+    const fin = function () {
+      if (done) return; done = true;
+      if (watch) { clearInterval(watch); watch = 0; }
+      if (hostPc) { try { hostPc.close(); } catch (e) { /* уже */ } }
+      if (stunPc) { try { stunPc.close(); } catch (e) { /* уже */ } }
+      cb(found, pub.ip);
+    };
+    if (typeof RTCPeerConnection === 'undefined') { fin(); return; }
+    try { if (typeof location !== 'undefined') add(netPrivIp(location.hostname)); } catch (e) { /* нет location */ }
+    const cand = function (str) {
+      const ca = netCandAddr(str);
+      if (ca.priv) add(ca.priv);
+      if (ca.pub) pub.ip = ca.pub;
+    };
+    const sdpCand = function (pc) {
+      try {
+        const sdp = pc && pc.localDescription && pc.localDescription.sdp;
+        const m = sdp ? sdp.match(/a=candidate:[^\r\n]+/g) : null;
+        if (m) for (let i = 0; i < m.length; i++) cand(m[i].slice(2));
+      } catch (e) { /* нет SDP */ }
+    };
+    const scan = function (pc) {
+      if (!pc || typeof pc.getStats !== 'function') return;
+      try {
+        const p = pc.getStats();
+        if (!p || !p.then) return;
+        p.then(function (st) {
+          try {
+            st.forEach(function (r) {
+              if (!r || !(r.type === 'local-candidate' || r.type === 'candidate')) return;
+              const ad = String(r.address || r.ip || '');
+              if (r.candidateType === 'host' && ad.indexOf('.local') < 0) add(netPrivIp(ad));
+              add(netPrivIp(r.relatedAddress));                    // LAN-IP в Chrome (у srflx-кандидата)
+              if (r.candidateType === 'srflx' && !netPrivIp(ad) && netLanIpOk(ad)) pub.ip = ad;
+            });
+          } catch (e) { /* нет статистики */ }
+        }).catch(function () { /* нет статистики */ });
+      } catch (e) { /* нет статистики */ }
+    };
+    const mk = function (ice) {
+      let pc = null;
+      try { pc = new RTCPeerConnection({ iceServers: ice, bundlePolicy: 'max-bundle' }); } catch (e) { return null; }
+      pc.onicecandidate = function (ev) { if (ev.candidate && ev.candidate.candidate) cand(ev.candidate.candidate); };
+      try {
+        pc.createDataChannel('probe');
+        const o = pc.createOffer();
+        if (o && o.then) o.then(function (d) { return pc.setLocalDescription(d); })
+          .then(function () { sdpCand(pc); scan(pc); }).catch(function () { /* не собралось */ });
+      } catch (e) { /* не собралось */ }
+      return pc;
+    };
+    hostPc = mk([]);                                  // host-кандидаты: мгновенно и без сети
+    stunPc = mk(NET_STUN);                            // srflx: LAN-IP (raddr/relatedAddress) + публичный IP
+    if (!hostPc && !stunPc) { fin(); return; }
+    const gs = function (pc) { return !pc || pc.iceGatheringState === 'complete'; };
+    watch = setInterval(function () {
+      sdpCand(hostPc); sdpCand(stunPc); scan(hostPc); scan(stunPc);
+      if (gs(hostPc) && gs(stunPc)) fin();            // оба пробоя закончили сбор — не ждём таймер
+    }, 150);
+    setTimeout(fin, NET_PROBE_T * 1000);
+  }
+  // Все корректные IPv4 из сообщения 'lan' напарника (новый формат: ip + ips, старый — только ip)
+  function netLanIpsOf(m) {
+    const out = [], add = function (v) {
+      const s = String(v || '').trim();
+      if (netLanIpOk(s) && out.indexOf(s) < 0 && out.length < 4) out.push(s);
+    };
+    if (m && Array.isArray(m.ips)) for (let i = 0; i < m.ips.length; i++) add(m.ips[i]);
+    if (m) add(m.ip);
+    return out;
+  }
+  // Запомнить адреса напарника: наш же адрес отсеиваем (конфликт «одинаковых IP» — кто-то ввёл чужой)
+  function netLanSetPeer(ips) {
+    const mine = net.lanIps.length ? net.lanIps : (net.lanIp ? [net.lanIp] : []), other = [];
+    for (let i = 0; i < ips.length; i++) if (mine.indexOf(ips[i]) < 0) other.push(ips[i]);
+    if (!other.length) { if (mine.length) net.lanClash = true; return; }
+    const same = other.length === net.peerIps.length &&
+      other.every(function (v, i) { return v === net.peerIps[i]; });
+    if (same && !net.lanClash) return;
+    net.lanClash = false; net.peerIps = other; net.peerIp = other[0];
+    netLanApplyIp();
+  }
+  function netPeerIps() { return net.peerIps.length ? net.peerIps : (net.peerIp ? [net.peerIp] : []); }
+  // Запомнить автоматически найденный свой IPv4 (без prompt): первый — основной, остальные — в список адресов
+  function netAutoIp(ip, send) {
+    if (!ip || !netLanIpOk(ip)) return false;
+    if (net.lanSrc === 'вручную' && net.lanIp) return false;          // ручной адрес авто-пробой не перебивает
+    let ch = false;
+    if (net.lanIps.indexOf(ip) < 0 && net.lanIps.length < 4) { net.lanIps.push(ip); ch = true; }
+    if (!net.lanIp) { net.lanIp = ip; ch = true; }
+    if (!ch) return false;
+    net.lanSrc = 'авто'; net.lanClash = false;
+    if (send) { netLanSave(); netLanSend(true); }
+    return true;
   }
   // Сменить свой LAN-IP вручную (ошиблись при вводе / адрес сменился): клавиша I в сетевом экране или клик по строке диагностики
   function netLanEdit() {
@@ -5987,6 +6067,7 @@
     v = String(v).trim();
     if (v && !netLanIpOk(v)) { net.err = 'НЕВЕРНЫЙ IP — НУЖЕН ВИД 192.168.1.5'; return; }
     net.lanIp = v;
+    net.lanIps = v ? [v] : [];
     net.lanSrc = v ? 'вручную' : '';
     if (v) net.lanHint = v;
     netLanSave();
@@ -6008,40 +6089,59 @@
   // Сброс LAN-адресов перед новым подключением: запомненный IP мог устареть (роутер выдал другой),
   // поэтому при каждом переподключении свой адрес определяем заново — авто-пробой, а не вышло — вопрос с подсказкой.
   function netLanReset() {
-    net.lanIp = ''; net.lanSrc = ''; net.peerIp = ''; net.lanClash = false; net.lanT = 0; net.iceMdns = [];
+    net.lanGen++;               // старый авто-пробой (если ещё идёт) уже ничего не запишет
+    net.lanIp = ''; net.lanIps = []; net.lanSrc = ''; net.peerIp = ''; net.peerIps = [];
+    net.lanClash = false; net.lanT = 0; net.iceMdns = []; net.lanWait = false;
   }
   // Сообщить напарнику свой LAN-адрес (q=1 — ждём ответный адрес, q=0 — просто ответ)
   function netLanSend(q) {
     if (net.id && (net.phase === 'host' || net.phase === 'conn' || net.phase === 'ready'))
-      netPubGame({ t: 'lan', from: net.myCid, ip: net.lanIp || '', q: q ? 1 : 0 });
+      netPubGame({ t: 'lan', from: net.myCid, ip: net.lanIp || '',
+        ips: net.lanIps.length ? net.lanIps.slice(0) : (net.lanIp ? [net.lanIp] : []), q: q ? 1 : 0 });
   }
   // Копия host-кандидата напарника с его LAN-адресом вместо mDNS-имени (порт/ufrag не меняются)
-  function netLanSub(c) {
-    if (!net.peerIp || net.peerIp === net.lanIp || !c || !c.candidate) return null;   // свой же адрес напарнику не подставляем
+  function netLanSub(c, ip) {
+    if (!ip || !c || !c.candidate) return null;
     const f = String(c.candidate).split(' ');
     if (f.length < 8 || f[7] !== 'host' || f[4].indexOf('.local') < 0) return null;
-    f[4] = net.peerIp;
+    f[4] = ip;
     return { candidate: f.join(' '), sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex, usernameFragment: c.usernameFragment };
+  }
+  // Все копии mDNS-кандидата напарника — с каждым его LAN-адресом (Wi-Fi/кабель/VPN: какой-нибудь да сработает)
+  function netLanSubAdd(pc, c) {
+    const ips = netPeerIps(), mine = net.lanIps.length ? net.lanIps : (net.lanIp ? [net.lanIp] : []);
+    for (let i = 0; i < ips.length; i++) {
+      if (mine.indexOf(ips[i]) >= 0) continue;                         // свой же адрес напарнику не подставляем
+      const sub = netLanSub(c, ips[i]);
+      if (sub) { netIceAdd(pc, sub); netDiagCand('rem', sub.candidate, true); }
+    }
   }
   // Пришёл LAN-адрес напарника: подставляем его в уже полученные mDNS-кандидаты
   function netLanApplyIp() {
     const pc = net.pc;
-    if (!pc || !net.lan || !net.peerIp) return;
-    for (let i = 0; i < net.iceMdns.length; i++) {
-      const sub = netLanSub(net.iceMdns[i]);
-      if (sub) { netIceAdd(pc, sub); netDiagCand('rem', sub.candidate, true); }
-    }
+    if (!pc || !net.lan || !netPeerIps().length) return;
+    for (let i = 0; i < net.iceMdns.length; i++) netLanSubAdd(pc, net.iceMdns[i]);
   }
-  // Узнать свой LAN-адрес: авто-пробой, а не вышло — спросить у игрока (подскажем прошлый адрес, он мог смениться)
+  // Узнать свой LAN-адрес: авто-пробой (несколько источников, БЕЗ блокирующих окон); не вышло — подсказка «I — вручную»
   function netLanGet(q) {
     if (net.lanIp) { netLanSend(q); return; }
+    if (net.lanWait) return;                           // авто-пробой уже идёт
+    const gen = net.lanGen;
     net.lanWait = true;
-    netLanProbe(function (ip) {
+    netLanProbe(function (ips, pub) {
+      if (gen !== net.lanGen) return;                  // пока пробовали — началось другое подключение
       net.lanWait = false;
-      if (net.lanIp) return;
-      if (ip) { net.lanIp = ip; net.lanSrc = 'авто'; net.lanHint = ip; netLanSave(); netLanSend(q); net.err = ''; }
-      else if (net.phase === 'conn') net.err = 'IP НЕ ЗАДАН — НАЖМИТЕ I И ВВЕДИТЕ IP ЭТОГО УСТРОЙСТВА';   // окно prompt не рвёт рукопожатие
-      else netLanAsk();
+      if (pub) net.pubIp = pub;                        // публичный IP (STUN) — в диагностику
+      if (ips && ips.length) {
+        for (let i = 0; i < ips.length; i++) netAutoIp(ips[i], false);
+        net.lanHint = net.lanIp;
+        netLanSave();
+        netLanSend(q);
+        net.err = '';
+        return;
+      }
+      // без блокирующего prompt: прямое соединение идёт по mDNS-кандидатам, ручной адрес — по клавише I
+      if (net.phase === 'conn') net.err = 'IP НЕ ЗАДАН — НАЖМИТЕ I И ВВЕДИТЕ IP ЭТОГО УСТРОЙСТВА';
     });
   }
   function netLanToggle() {
@@ -6230,7 +6330,9 @@
       '  ·  dtls: ' + (dg.dtls || '—') + '  ·  релей: ' + (net.relay ? 'да' : 'нет') + '  ·  hi: ' + (net.gotHi ? 'да' : 'нет') +
       '  ·  ping: ' + net.rtt + ' мс');
     add('LAN: ' + (net.lan ? 'ВКЛ' : 'ВЫКЛ') + '  ·  мой IP: ' + (net.lanIp || '—') + (net.lanSrc ? ' (' + net.lanSrc + ')' : '') +
+      '  ·  все мои IP: ' + (net.lanIps.join(', ') || '—') + '  ·  публичный IP: ' + (net.pubIp || '—') +
       '  ·  подсказка из памяти: ' + (net.lanHint || '—') + '  ·  IP напарника: ' + (net.peerIp || '—') +
+      (net.peerIps.length > 1 ? ' (все: ' + net.peerIps.join(', ') + ')' : '') +
       '  ·  конфликт IP: ' + (net.lanClash ? 'да' : 'нет') + '  ·  идёт авто-пробой: ' + (net.lanWait ? 'да' : 'нет') +
       '  ·  mDNS-кандидатов напарника: ' + net.iceMdns.length +
       '  ·  от напарника lan: ' + (dg.lanN ? dg.lan + ' (' + Math.max(0, Math.round(game.t - dg.lanAt)) + ' с назад, ' + dg.lanN + ' шт)' : 'не приходило'));
@@ -6326,7 +6428,7 @@
     net.phase = 'conn'; net.peer = cid; net.err = ''; net.connT = 0; net.lanT = 0.8;
     netDiagReset();
     try {
-      const pc = new RTCPeerConnection({ iceServers: NET_ICE });
+      const pc = new RTCPeerConnection(netRtcCfg());
       net.pc = pc;
       netIceWatch(pc);
       netIceOut(pc, cid);
@@ -6341,7 +6443,7 @@
     try {
       if (net.role === 'client' && !net.pc) {
         netDiagReset();
-        const pc = new RTCPeerConnection({ iceServers: NET_ICE });
+        const pc = new RTCPeerConnection(netRtcCfg());
         net.pc = pc;
         netIceWatch(pc);
         netIceOut(pc, m.from);
@@ -6978,7 +7080,7 @@
     net.id = 'D' + Math.random().toString(36).slice(2, 5).toUpperCase();
     mqSend(net.mq, 'sub', NET_APP + '/g/' + net.id);
     net.hbT = 0;
-    if (net.lan) netLanGet(false);   // LAN: авто-пробой, а не вышло — спросим IP (подскажем прошлый)
+    if (net.lan) netLanGet(false);   // LAN: авто-определение своего IP (не вышло — остаются mDNS и клавиша I)
     sfx.perk();
   }
   function netJoin(id) {
@@ -6989,7 +7091,7 @@
     net.role = 'client'; net.phase = 'conn'; net.err = ''; net.partnerName = ''; net.lanT = 0.8;
     net.bot = null;
     net.id = id; net.hostCid = g.c;
-    if (net.lan && !net.lanIp) netLanAsk();          // спросим свой IP ДО подключения (в окне — прошлый адрес)
+    if (net.lan && !net.lanIp) netLanGet(true);      // LAN: авто-определение своего IP (без блокирующего окна)
     mqSend(net.mq, 'sub', NET_APP + '/g/' + id);
     netPubGame({ t: 'join', from: net.myCid, to: g.c, v: NET_VER });
     sfx.perk();
@@ -7161,12 +7263,12 @@
     let sub;
     if (!on) sub = 'одна Wi-Fi: включите LAN на обоих — прямое соединение, пинг 1-5 мс';
     else if (net.lanWait) sub = 'определяем ваш IP в локальной сети...';
-    else if (!net.lanIp) sub = 'IP не задан — нажмите I и введите IP устройства';
+    else if (!net.lanIp) sub = 'IP не определён — прямое mDNS; I — ввести IP устройства вручную';
     else if (net.lanClash) sub = 'напарник прислал ваш же IP — введите IP ЭТОГО устройства (I)';
-    else if (net.peerIp) sub = 'мой ' + net.lanIp + '  ↔  напарник ' + net.peerIp +
-      (net.iceState ? '  ·  ICE: ' + net.iceState : '') + '  ·  I — сменить IP';
-    else sub = 'мой ' + net.lanIp + '  ·  ждём адрес напарника' + (net.iceState ? '  ·  ICE: ' + net.iceState : '') +
-      '  ·  I — сменить IP';
+    else if (net.peerIp) sub = 'мой ' + net.lanIp + (net.lanIps.length > 1 ? ' (+' + (net.lanIps.length - 1) + ')' : '') +
+      '  ↔  напарник ' + net.peerIp + (net.iceState ? '  ·  ICE: ' + net.iceState : '') + '  ·  I — сменить IP';
+    else sub = 'мой ' + net.lanIp + (net.lanIps.length > 1 ? ' (+' + (net.lanIps.length - 1) + ')' : '') +
+      '  ·  ждём адрес напарника' + (net.iceState ? '  ·  ICE: ' + net.iceState : '') + '  ·  I — сменить IP';
     if (on) net.rects.push({ x: bx, y: y + bh + 2, w: bw, h: 18, act: 'ip' });   // клик по строке диагностики — сменить IP
     text(sub, W / 2, y + bh + 6, 12, on ? '#9fd4ff' : '#8fa6bd', 'center');
   }
@@ -7851,6 +7953,7 @@
       // автодиагностика соединения (клавиша D)
       netDiagToggle: netDiagToggle, netDiagReset: netDiagReset, netDiagRead: netDiagRead, netDiagCand: netDiagCand,
       netDiagText: netDiagText, netDiagCopy: netDiagCopy, netLanReset: netLanReset, netLanGet: netLanGet,
+      netLanProbe: netLanProbe, netAutoIp: netAutoIp, netLanSetPeer: netLanSetPeer,
       netCandInfo: netCandInfo, netDiagVerdict: netDiagVerdict,
       // автопилот «БОТ»
       autoBot: autoBot, autoBotToggle: autoBotToggle, BOT_BTN: BOT_BTN
