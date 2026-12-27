@@ -1,0 +1,369 @@
+# Проект: два режима — «ДИНО: Три Мира» (аркада) и «РОЛЕВАЯ: Проклятие Безумного Короля» (action-RPG)
+
+## Суть
+Оба режима — браузерные игры без сборки и зависимостей; выбор режима на корневом экране `index.html` (лаунчер).
+1) «ДИНО: Три Мира» — пиксельная аркада (Chrome-динозаврик + левел-дизайн как в Марио): на титуле выбирается герой
+(дино или фиолетовая жаба); бег по бесконечным мирам (10 биомов), атака (A), прыжок (Пробел/↑), многослойные уровни
+(земля + односторонние настилы на ярусах 0/2/4, развилки, низины-озёра, дэш-разрывы), босс за каждые ~10 убийств →
+1 перк из пула (6 шт.), кооп на двоих по сети (WebRTC + мини-MQTT).
+2) «РОЛЕВАЯ: Проклятие Безумного Короля» — action-RPG с изометрией как в Diablo 3: отряд 1–3 героя
+(воин/лучник/маг/целитель), 11 видов монстров и 4 босса, характеристики и уровни (СИЛА/ЛОВКОСТЬ/ИНТЕЛЛЕКТ/ЖИВУЧЕСТЬ),
+умения, квесты, крафт оружия и брони, редакторы уровней/зданий/персонажей, кооп 2–3 игрока по сети.
+Стек: чистый HTML+CSS+JS (ES6), Canvas 2D, **без сборки и зависимостей**; страницы открываются по file://,
+скрипты — обычные `<script src>` (общая глобальная область видимости, БЕЗ ES-модулей: file:// их не грузит).
+
+## Структура
+```
+index.html            экран выбора режима (лаунчер): «ДИНО» → dino/index.html, «РОЛЕВАЯ» → rpg/index.html
+common/               ОБЩЕЕ для обоих режимов (имена глобальные — не дублировать в режимах!)
+  util.js             clamp rnd rndInt pick wrap aabb copyText
+  sprite.js           buildSprite (ASCII-строки+палитра → canvas normal/flipped/flash), hexToHsl hslToHex varyPal
+  ui.js               canvas/ctx, text(), wrapText(), drawBar()
+  audio.js            AudioCore (WebAudio: tone/noise/note/toggle/isMuted)
+  net-transport.js    сетевой транспорт: NET_STUN/NET_ICE/NET_RTC_CFG, мини-MQTT (mqConnect mqSend mqParse…),
+                      проба LAN-IP, разбор ICE-кандидатов, утилиты диагностики
+dino/                 режим «ДИНО»
+  index.html          HTML/CSS + подключение скриптов (common/* затем js/*)
+  js/const.js         КОНСТАНТЫ (VERSION W H PIX GRAVITY JUMP_V CAM_ZOOM VW/VH…) + applyCharMetrics
+  js/sprite-art.js    ASCII-арт: дино, жаба, монстры, иконки, тач-кнопки + SPR + enemySprite
+  js/world.js         фон и локации (px/pxCircle/pxHill…, bgJungle/bgDesert/bgIce, WORLDS, MUSIC, drawWeather)
+  js/data.js          ТИПЫ ВРАГОВ (ENEMY_TYPES), БАЛАНС (BAL_*), ГЕРОИ (CHARS), ПЕРКИ (PERKS), ATK
+  js/audio.js         sfx (звуки поверх AudioCore) + музыка биомов (musicTick)
+  js/state.js         newPlayer/player, game, keys, touch, autoBot, BOT_BTN
+  js/logic.js         логика: updatePlayer, tryBite, генератор мира (genSection…), боссы, бой, лут/перки
+  js/render.js        отрисовка: drawPlayer/drawEnemy/drawWorld/drawHazards/drawTerrain/drawPlats…
+  js/ui.js            интерфейс: drawHud, drawTitle, drawPerk, drawDead, drawBalance, drawTouch, render…
+  js/net.js           сеть (кооп 2 игрока): лобби, WebRTC, снапшоты, предсказание, бот-напарник, диагностика
+  js/input.js         ввод и запуск: onKeyDown, canvasPos, мышь, Pointer Events, frame, init, DINO_DEBUG
+rpg/                  режим «РОЛЕВАЯ» (Diablo-подобная action-RPG)
+  index.html          HTML/CSS + скрытый <input id="rpgImport"> + подключение скриптов (порядок важен!)
+  js/core.js          реестры RPGModel/RPGTile/RPGProp, изометрия (TW=64 TH=32), rpgBuildModel/rpgFrame, rsfx, правила стройки
+  js/data.js          HERO_CLASSES, MONSTERS, BOSSES, ITEMS, RECIPES, QUESTS, MATERIALS, RPG_PROGRESS, тюнинг (tune*)
+  js/party.js         герои, формулы характеристик (heroStats/heroRecalc), опыт и уровни, крафт (doCraft), квесты (questCheck)
+  js/world.js         карта: tiles/objects/spawns/boss/start, префабы (mapStamp), чанки земли, коллизии, save/load, RPG_LEVELS
+  js/ai.js            бой и ИИ: снаряды, урон, смерть, умения героев (heroTryCast/heroResolve), монстры, боссы (bossAI)
+  js/render.js        отрисовка мира (глубина по Y), эффекты/телеграфы, HUD, миникарта (renderPlay/drawHud)
+  js/ui.js            экраны: титул, выбор отряда, панели героя/кузницы/квестов/умений/паузы, dead/victory; uiBtn/uiAct
+  js/editor.js        РЕДАКТОР УРОВНЕЙ (кисть тайлов/объектов/спавнов/босса/старта, штампы частей, слой 1/2/3, файлы карты)
+  js/builder.js       РЕДАКТОР ЗДАНИЙ (комнаты/дома/залы, стены ×1..×4, окна, двери 2 тайла, арки, крыши, колонны, пол, мебель, декор)
+  js/touch.js         СЕНСОРНОЕ УПРАВЛЕНИЕ (джойстик бега, джойстик прицела/атаки, кнопки Q/E/F/II)
+  js/char-editor.js   РЕДАКТОР ПЕРСОНАЖЕЙ (статы героев/монстров/боссов, превью анимации, сохранение/сброс)
+  js/net.js           сеть (кооп 2–3 игрока): MQTT-лобби, WebRTC/релей, снапшоты, предсказание
+  js/game.js          состояние rg, runStart, step/render, ввод, rpgLoop, rpgInit, window.RPG_DEBUG
+  maps/parts.js       ЧАСТИ КАРТЫ (35 префабов) + хелперы зданий (PRoofInside/PWallsRect/PBuild/PCottage/PAnnex/PWallLine…)
+  maps/arc.js         buildArcMap(cfg) — генератор уровня-тропы (sine/zigzag/snake, залы, развилка, заливы, скалы/месы, природа, спавны)
+  maps/level1..5.js   buildLevel1..5() — 5 встроенных карт (боссы madKing/graveLord/spiderQueen/flameDuke, exit boat|cliff)
+  models/terrain/     tile_*.js: void grass darkgrass dirt cobble stone water shallow (мелководье) sand rock
+  models/props/       prop_*.js: объекты, природа, хозяйство, скалы, стены/крыши/декор/мебель, выходы (см. «Модели»)
+  models/hero_*.js    warrior archer mage cleric (16x18, scale 2)
+  models/mon_*.js     11 монстров (14x16…18x20, scale 2; necromancer поднимает зомби/скелетов)
+  models/boss_*.js    4 босса (20x24, scale 3)
+test/headless-check.js  автопроверки логики «ДИНО» в Node (заглушки canvas)
+test/net-check.js       сетевая «петля» «ДИНО»: 2 экземпляра с фальшивым DataChannel
+test/balance-sim.js     бот-симулятор баланса «ДИНО» (3 профиля реакции)
+test/render-frames.js   растеризатор кадров «ДИНО» в PNG (text не рисует) → test/frames/*.png
+test/rpg-check.js       автопроверки «Ролевой»: модели, карта, бой, уровни, крафт, редакторы (+ test/rpg-run.js)
+test/lib/load-dino.js   загрузчик скриптов «ДИНО» по dino/index.html
+```
+
+## «ДИНО: Три Мира» — ключевые факты
+
+### Мир, координаты, камера
+- `player.x` — левый верх спрайта 64×64; ноги на опоре `player.surf` (`{kind:'ground'|'plat'|'pad', y, tier, ref}`),
+  ярус 0 — `GROUND_Y=352`, шаг `TIER_STEP` (64 у дино / 84 у жабы — выведен из `JUMP_H`), `yOfTier(t)=GROUND_Y-t*TIER_STEP`, `TIER_MAX=4` (маршруты 0/2/4).
+- Камера отдалена на 30%: `CAM_ZOOM=1.3`, поле вида мира `VW=1040 x VH=585` (`W=800,H=450` — экран/интерфейс), `CAM_DY=106`.
+  `game.camX = player.x + DINO_W/2 - VW/2` (герой в центре), `game.camYo` плавно едет за `surf.tier*TIER_STEP` (3.4/с).
+  `render()` рисует мир через `ctx.scale(W/VW, H/VH)`, интерфейс/меню/тач-кнопки — после `ctx.restore()` в экранных 800x450.
+  **В мире всё в видовых координатах: фон/рельеф/погода/опасности/настилы/камера/спавн/обрезка — только `VW`/`VH`, НЕ `W`/`H`.**
+  `GY = Math.min(VH, GROUND_Y + CAM_DY + camYo*0.8)` — горизонт фона; сущности — после `ctx.translate(-camX, camYo + CAM_DY)` в `drawWorld`;
+  рельеф (`drawTerrain`/`drawGroundPiece`) прибавляет `CAM_DY` сам.
+- Фон при подъёме камеры (ярусы 2/4): `hz0 = GROUND_Y + CAM_DY` → `hzY = min(VH, hz0 + 0.8*camYo)`, фон рисуется со сдвигом `bgDy = hzY - hz0`;
+  сверху — небо биома (`WORLDS[i].sky` → `lv.sky`), от горизонта вниз — `lv.ground`.
+  Земля уходит и влево от старта (`WORLD_LEFT=-1920`); старт уровня — ровная земля `SAFE_START=1280`.
+- Canvas фиксированный 800×450, CSS масштабирует (`image-rendering: pixelated`, `touch-action: none`, safe-area в `#stage`);
+  `canvasPos(e)` переводит клиентские координаты в логические с клампом.
+
+### Герои
+- `CHARS` + выбор на титуле (`charSel`, `charDef()`, `charRects`; `←/→` или тап по карточке, пробел/тап вне карточек — старт).
+  **дино** — укус 10, cd 0.45, комбо [1, 1.2, 1.6]; **фиолетовая жаба** — язык: `TONGUE_LEN=W/3≈267`, урон `10*2/3`,
+  автонаводка (`tongueTarget`), хитбокс `segHitsBox`, комбо [1, 1.2, сквозной] (1-я и 2-я гаснут на препятствии, 3-я пробивает насквозь);
+  враг ближе `TONGUE_NEAR=150` — КД x2; жаба не бегает — прыгает мелкими прыжками (`FROG_HOP_V=-330`, `hopAir`), «прыжок» из них длинный (высота ×1.3).
+- Метрики от множителя прыжка: `applyCharMetrics(jumpMul, speed)` (в `resetPlayer`) задаёт `JUMP_V/JUMP_H/JUMP_LEN/TIER_STEP/GAP_J/GAP_DASH_MIN/MAX/PAD_STEP`
+  (дино: 64/128/192/240/144; жаба ×1.3: 84/144/216/272/160); `DINO_DEBUG` отдаёт их геттерами.
+- Перки/уровни от базы героя (`player.baseDmg/baseCd/baseMove/baseDps`, `recalcStats()` в `startLevel`): +30% урона, −18% cd, +10% бега,
+  −15% получаемого урона, +0.9 HP/с, +5% урона за уровень; пул перков всегда полный (6).
+### Баланс и таблицы
+- Табличные правки вместо кода: `ENEMY_TYPES`, `BOSSES`, `LEVELS.pool/hpMul/dmgMul/maxAlive/spawnEvery`, `PERKS`, `CHARS`, `ATK`/`ATK_BASE`, `DIFFS`.
+- Игрок: HP 100, укус 10 (комбо 10/12/16), cd 0.45 (добивающий 0.65), i-frames 1.0; боссы 240..425 HP, урон 4.5..8, фазы 60%/30%, уязвимость (rest/crash) x1.6;
+  `DIFFS`: ЛЕГКО 0.8/0.75/1.2, НОРМА 1.0 (эталон тестов), СЛОЖНО 1.3/1.4/0.82; урон атаки = `e.dmg * ATK[kind]`.
+- Числа крутятся в игре: пауза → БАЛАНС (`bal`, `BAL_ROWS`, `balSet/balGet`; ключи `atk:*`, `enemy:<id>:dmg|hp`, `boss:<id>:dmg|hp`; база — `ATK_BASE`/`BAL_BASE`;
+  в буфер копируются только изменённые параметры). Меню БИОМЫ — `biomesOpen`, `drawBiomes`, `biomeRects`.
+- ДПС-масштаб (`PLAYER_BASE_DPS=10/0.45`, `dpsScale()`, `killsNeeded()`): рост урона/скорости укуса ускоряет спавн (`spawnT/dsc`), поднимает лимит монстров
+  (`maxAlive*dsc`, кап 24) и убийства до босса (`KILLS_PER_LEVEL*dsc`); лечение за убийство делится на `dsc`; база — 10 убийств.
+- Миры: `WORLDS` — 10 биомов (`pool/boss/weather/bg/ground/sky/music/hazard`); уровни бесконечные: `makeLevel(i)`/`ensureLevel(i)`, буфер `RUN_LEVELS=24`;
+  рост `hpMul=1+0.16i`, `dmgMul=1+0.09i`; за уровень игроку +10 maxHp и +5% укуса; выбор локации после босса — `game.nextWorlds`/`nextWorldSel` (`perkWorldRects`, `choosePerk`).
+- Флаги врагов: `spiky: true` (топтание ранит), `charge: {range,tele,dur,speed,cd}` (телеграфируемый рывок), `shoot:{range,tele,cd,speed,proj}`, `ai: 'ground'|'hop'|'fly'`;
+  монстры без `charge`/`shoot` бьют выпадом `MELEE` (`{range:130,tele:0.4,dur:0.2,speed:380,cd:2}`, флаг `e.lunge`).
+- Цель баланса (`test/balance-sim.js`): «средний» 4-5/5 побед, «новичок» 0-1/5, «опытный» 5/5. Бот симулятора понимает многослойный рельеф
+  (прыжок ≤ `GAP_J`=128, прыжок+дэш 192..240, ▼ — спуск), но плохо переносит супер-атаки боссов — при правках боссов/арен смотреть и его.
+
+### Спрайты
+- Спрайты — массив строк ОДНОЙ длины (иначе throw при загрузке). Арт дино смотрит вправо, монстры — влево (`drawEnemy`: flip = dir>0).
+- `enemySprite(def)` — `ENEMY_VARIANTS=4` вариантов расцветки (`varyPal`: ±12° тон, ±15% насыщенность/яркость; ленивые `def._vars`, у боссов нет).
+- Спрайт дино: `D_HEAD` — вытянутая морда; кадр укуса 80x64 (`D_HEAD_BITE` + `padBite`), в `drawPlayer` смещение `extra = spr.w - DINO_W` и выпад `lunge`.
+- Боссы: `BOSS_SCALE=6` (132..156 x 108, ширина >2x дино, высота меньше прыжка героя); `spiky` у боссов не используется.
+
+### Ввод, тач, дэш, настройки
+- `A` — укус (`tryBite`, удержание = автоукус по КД), `Пробел`/`↑`/`W` — прыжок (`player.jumpBuf=0.14`), `←/→` — ходьба,
+  `↓`/`S`/▼ — спрыгнуть с настила/кувшинки (`dropT/dropFrom`, `canDrop`, `downHeld`), `E` — укус вверх (только дино), `Shift+←/→` — дэш, `M` — звук;
+  меню — Пробел/Enter/клик/тап; вся логика в `onKeyDown(code)`; клик/тап по полю в игре — тоже укус.
+- Тач (Pointer Events, мультитач, `touch.ptrs: Map(pointerId → кнопка)`): слева `◀ ▶ ▼` (+ `⬆` у дино — укус вверх, если `!charDef().hop`),
+  справа кластер-геймпад `▲` + `зубы` + `дэш` над ними (`touchButtons()`, рисует `drawTouch()` при `touchUI()` и `state==='play'`).
+  Кнопки только выставляют `keys[...]` и зовут `onKeyDown(...)` (`touchDash()` — дэш по зажатой ◀/▶); `touch.on` включается касанием
+  и гаснет при вводе с клавиатуры (в авто-режиме `settings.touchMode===0`); без `window.PointerEvent` — фолбэк на touch-события.
+- Дэш (`tryDash(dir)`): назад — отскок без разворота, вперёд — рывок; `DASH_CHARGES=3`, `DASH_RECHARGE=0.55`, `DASH_IFRAMES=0.3`,
+  `DASH_FWD={780,0.214}`, `DASH_BACK={720,0.24}`.
+- Настройки (`settings`) в паузе: `screen` (0 свободно/1 горизонт/2 вертикаль, `applyScreen()` + `rot90` в `canvasPos`), `dmgNumbers` (`addFloater`/`drawFloaters`),
+  `touchMode` (0 авто/1 вкл/2 выкл, `TOUCH_MODES`, `touchUI()`). Музыка биомов — `MUSIC` + `sfx.musicTick(dt,id)` в `step`.
+- Пауза: ПРОДОЛЖИТЬ / БОССЫ (`pauseHelp`, `drawBossHelp`) / БИОМЫ / БАЛАНС (`helpRects`, `biomeOpenRects`, `balOpenRects`, `balRects`, `balBtnRects`; клавиша `B`),
+  ПОЛНЫЙ ЭКРАН (`fullscreenEl()`, `toggleFullscreen()`, `fullscreenchange` → `applyScreen`) и ВЫХОД В МЕНЮ (`exitToTitle()`, в коопе через `netAbort`).
+### Враги, бой, физика
+- Монстры: патруль своей поверхности (`freeRange` → `patrolL/R`), агр при `|dx|<AGGRO_R=460`, шаг `moveEnemy` (в опасность и в уступ не заходят — `hazardBlocked`/`enemyWall`,
+  на краю разворот), с обрыва/настила сваливаются (`fallEnemy`, упал в разрыв — гибнет); спавн по `game.hints` (`spawnEnemy`); летуны — пике (`mode: hover/tele/dive/rise`, `atkKind`, `dvx/dvy`).
+- Разведение: `standOffDx(e, dx)` — враг держит зазор `need = spr.w/2 + 40` (чистые стрелки 140); дино выталкивается плавно (≤450 px/с) и НЕ выталкивается,
+  если он сверху (ноги выше 0.62 высоты врага = топтание); проходить сквозь можно при `player.iframes > 0` или враг в рывке (`dashT > 0`). Боссы бьют по таймеру `b.timer`.
+- Топтание: `player.stompGrace=0.22` после не-шипастого врага; боссов топтать нельзя вне `b.vuln > 0` (иначе отскок); «терпение» босса — `e.stompT`,
+  пауза `BOSS_STOMP_GAP=1.1`, сброс через `BOSS_STOMP_T=2` (`knockVx=±330`, `vy=-420`, `hurtPlayer`). `overPit` в `updatePlayer` — только у земли
+  (`f1 >= GROUND_Y - 2 && hazardAt(cx)`), иначе на ярусах монстров не затоптать.
+- Лазерные выстрелы укусом не отбиваются (`LASER_SHOTS = {bolt, moonBolt, laser}` — дрон, лунный пришелец, пушка `shipai`); остальные снаряды отбиваются (`biteCheck`).
+- Укус вверх (дино): `tryBiteUp()` (`KeyE` / кнопка ⬆) — подскок `vy=jumpV` + хитбокс над головой (`player.biteUp`, `UP_BITE_T=0.3`, `SPR.dinoUpBite`/`dinoUpJump`);
+  в сети — бит 16 маски ввода.
+- Многослойный мир: `game.grounds` (`{x0,x1,tier}` — сплошной грунт), `game.plats` (`{x0,x1,tier}` — ловят сверху, снизу пролетаем),
+  `game.hazards` (`{x,w,kind,y, pads?}` — только ярус 0), `game.hints`, `game.dashMarks`; списки отсортированы по x (`sortWorld`).
+  Физика: `surfUnder`/`supportAt`/`landAt`/`canDrop`, `PLAT_GRAB=8` (зацеп края), `wallBlocked`/`enemyWall`, `hazardAt(x)`; `kind`: `'liquid'`/`'sand'`/`'chasm'`;
+  зыбучий песок тонет (`sinkT`/`SINK_TIME`/`SINK_SPEED`, клип `h.y+SINK_SURF`), смерть — `pitDeath(sand)`; кувшинки `h.pads` (`WORLDS[i].hazard.pad`: `lily`/`floe`/`stone`, шаг `PAD_STEP`).
+- Генератор `genReset`/`genSection` (детерминированно `hash2(sec, seed)`, `seed = level*31+5`): лента секций, каждая начинается и кончается землёй яруса 0;
+  `ensureWorld(x)` догенерирует вправо, `updateWorld()` чистит позади (~±2600 px). Секции: `secLand`, `secJump` (разрыв 72..128), `secDash` (разрыв 192..240, маркер),
+  `secTerraces`, `secLowland` (низина с настилом 2; варианты: островки, кувшинки внизу, ярусы 2 и 4, дэш-разрыв), `secSplit` (развилка 2–3 маршрута),
+  `secThird` (сквозной ярус 4 — при `level % 5 === 4`). Гарантии: подъём Δ≤2, заход на настил за 160 px до обрыва, минимум один дэш-разрыв на уровень,
+  опасность только на ярусе 0 (`addHazardsTo`).
+- Рисуют: `drawGroundPiece`/`drawTerrain` (обрывы только на стыке ярусов), `drawPlats`, `drawDashMarks` (шевроны `DASH_COL`), `drawHazards` (воронка `clamp(…, 8, 40)`).
+- Босс: `beginBossPhase` — ±1400 px ровной земли (`game.flat`, `inFlat/flatY`; настилы/опасности в арене не действуют), пол арены `game.floorY`, `fitTier` опускает ярус до нижнего из героев.
+  Летающий `skyrage` (`fly: true`, `flyBossAI`, пике `ATK.dive`; промах → `crash` 2.4 c, `vuln=2.4`).
+- Супер-атаки (фазы 2/3): `BOSSES[id].super = [ф2, ф3]` → `{kind, name, tip, color, mult?, count?}`; урон `b.dmg * (ATK[kind] || mult)`;
+  `startSuper`/`updateSuper`/`drawSuperMarks`/`drawSuperFx`, состояние `'super'` (`b.invuln`). Виды: `meteor`, `wave`, `bolts` (`look:'dive'`, `radius`),
+  `blobs` (жаба), `wall` (`look:'laser'`), `beam`, `fountains`, `ram` (`bossRamming`), `zones` (`linger`), `volley`. Справка «как уклоняться» — пауза → БОССЫ.
+### Сеть «ДИНО» (кооп 2 игрока)
+- Секция `/* СЕТЕВАЯ ИГРА */` → `dino/js/net.js`, объект `net`, `game.state === 'net'` (`drawNet`, `netEnter` — кнопка на титуле и клавиша `N`; лобби — `netKey`/`netClick`).
+- Транспорт: WebRTC DataChannel (P2P, 30 Гц снапшоты, trickle ICE — `NET_STUN`/`NET_ICE`, `netRtcCfg()`) с сигналингом через мини-MQTT
+  (`NET_BROKERS`, топики `dino3m/lobby`, `dino3m/g/<id>`); запасной релей через тот же брокер (`net.relay`, топик `/r`, 12 Гц, `NET_CONN_T=7`);
+  режим LAN (`net.lan`, клавиша `L`, `I` — ручной адрес, `netLanProbe`/`netAutoIp`, `net.peerIp`); автодиагностика (`D` — панель `drawNetDiag`, `C` — отчёт `netDiagText` в буфер).
+- Роли: `net.role` ('host'/'client'), `net.phase` ('lobby'/'host'/'conn'/'ready'), `net.sim` (считает ли этот браузер мир), `net.coop`, `net.players`.
+- Клиент шлёт ввод (`netClientInput`: маска `k` + фронты `j`/`d`) → хост применяет через `netStepP2` (подмена `player`/`keys` → `updatePlayer`) и `netPass2` (второй проход урона);
+  хост шлёт `netBuildSnap` (враги индексом `ENEMY_IDS`, 100 = босс), клиент применяет `netApplySnap` (`netApplyEnemies/Projectiles/Tongues/Super/Mate/Self`),
+  предсказывает своего героя (`netClientPlay`, история `net.hist`, плавная коррекция ≤260 px/с, телепорт только > `NET_SNAP_ERR=160`).
+- Правила коопа: `netCoopHp() = 1 + COOP_HP_MUL(0.75)*(players-1)`; павший встаёт у напарника через `RESPAWN_T=30` (`netDown`/`netCoopTick`; напарник — через `net.hostP`),
+  оба пали → `dead`; перк выбирает хост (`netApplyPerk`, `netApplyPerks`); биом уровня — числом `w`; рельеф детерминирован (`hash2`);
+  в коопе метрики рельефа всегда дино (`applyCharMetrics(net.coop ? 1 : ch.jump, …)`), пер-игровой прыжок — `p.jumpV`. Обрыв — `netAbort`.
+- Бот-напарник: `netHostBot()` из лобби (`B` / «ВЗЯТЬ БОТА»), `netBotThink` пишет ввод как клиент; ввод/снапшоты без `dc` — no-op; HUD показывает «БОТ».
+
+### Автопилот «БОТ»
+- `autoBot`, `autoBotToggle()`, кнопка `BOT_BTN` (в HUD справа под шестерёнкой) или клавиша `B` в бою/перке/финале. ИИ общий: `botThink(me, mate, B, out, dt)`
+  (`netBotThink` — бот-напарник, `autoBotDrive` — сам игрок; без напарника бот идёт вперёд по уровню).
+  В коопе ведёт героя за напарником; при `autoBot.on && net.sim` сам берёт перк и перезапускает забег после смерти/победы; ручной ввод игрока игнорируется (кроме паузы и `M`).
+- `window.DINO_DEBUG` экспортирует внутренности для тестов (не удалять; там же хуки `net*`).
+
+## «РОЛЕВАЯ: Проклятие Безумного Короля» — ключевые факты
+
+### Запуск, масштаб
+- `rpg/index.html`; скрипты подключаются в строгом порядке: common → core → модели → data → party → world → maps/parts → maps/level1 → ai → render → ui → editor → builder → char-editor → net → touch → game.
+  Имена глобальные — новые сущности называть уникально (`rg`, `rpg*`, `ed`, `ce`, `bd`, `rsfx`…).
+- Масштаб вида: `RPG_ZOOM=0.5` (мир рисуется в половину пикселя), `RPG_SPR_MUL=2` + `rpgKindMul(def)` (герои/монстры/босс собираются ×2, стены/тайлы выглядят «тоньше»);
+  экран 800x450 ↔ мир: `rpgScreenToWorld/rpgWorldToScreen` (камера боя `rg.cam`, редакторов `ed.camX/bd.camX`); `drawTerrainChunks` считает видимое через `RPG_ZOOM`.
+
+### Прицел (наведение атаки)
+- `screenDirToTile(sx,sy)` (экран → оси тайлов), `aimDir(h)`: джойстик прицела (`rg.touch.aimActive`) → курсор мыши (`rg.mouseLive`, `mouseTile()`, если курсор дальше 0.5 тайла) → `null` (авто-цель).
+- `heroTryCast(h, slot, target, ax, ay)` (при цели `faceToward`, иначе лицом по `ax/ay` и `h.atkAim={x,y}`); `heroResolve` при `atkAim` бьёт по направлению (`heroShoot`/`heroDash`),
+  `heroDash` без цели — на всю `sk.range`. `playerUpdate`: атака/`Q`/`E` — по захваченной кликом цели, иначе по прицелу, иначе по ближайшему; стоя герой поворачивается к прицелу.
+- Индикатор `drawAimIndicator(lead)`; дуга удара `addFx({kind:'arc', ang, span, x, y, r})`. В сети прицел уходит в `i` (`ax, ay`) → `rg.netAim`.
+  Без движения мыши (`rg.mouseLive=false`) ПРОБЕЛ бьёт по ближайшему (на это опирается тест).
+
+### Сенсорное управление (`rpg/js/touch.js`)
+- `RTOUCH` (800x450: `mv` — бег слева, `aim` — прицел/атака справа, кнопки `pause/q/e/f`), `rg.touch {on, mv, aim, aimActive, atk, q, e, ptrs}`.
+  `rpgTouchDown/Move/Up(id, pt)` (из `rpgPointerDown/Move/Up` до кнопок и мира; тап мимо контролов = клик по миру), `rpgTouchReset` (blur).
+- Джойстик бега → аналоговый вектор в `playerMoveVec()`; удержание джойстика прицела = атака (без направления — авто-цель); `Q/E` — флаги удержания,
+  `F` → `onKeyDownRpg('KeyF')`, `II` → `rg.menu='pause'`. `drawTouchUI()` — только `state==='play' && !rg.menu && rg.touch.on`;
+  `rg.touch.on` включается касанием, гаснет при вводе мышью; в сенсорном режиме миникарта HUD поднята (y=70). В сеть уходят движение, `touch.q/e/atk` и прицел.
+
+### Слои объектов и карта
+- Изометрия 2:1 (`TW=64 TH=32`, камера фиксирована): координаты сущностей — в тайлах; `entSX(e)=(x-y)*32`, `entSY(e)=(x+y)*16+16`, `isoToTile(sx,sy)`; экран `RW/RH` (render.js).
+- Мир: `map.tiles[y][x]` (id из `RPG_TILES`), `map.objects [{k,x,y,h?,lay?,f?}]` (id из `RPG_PROPS`), `map.spawns [{t,x,y,n}]`, `map.boss {t,x,y}`, `map.start {x,y}`.
+  Производные `map.solid`/`map.ocells`/`map.roofCells` — `mapRebuild(map)` после правки карты; проходимость `tileWalk(id)` + `map.solid`; движение `cellBlocked/posFree/moveEnt` (скольжение по осям).
+  `mapToJSON/mapFromJSON` (v2: объекты компактно `[k,x,y,h?,lay?,f?]`, читается и старый `{k,x,y}`), `mapStamp`, `mapResetProps`.
+- Слои: `propLayer(o)` = `o.lay` (1..3) или `layer` из описания, иначе 2; сортировка `(lay, Y, z)`, `propZ`: стена 0 → декор 1 → крыша 2.
+  1 — задний план, 2 — обычный (стены перекрывают то, что за ними), 3 — передний (поверх героев). В редакторе — кнопка «СЛОЙ» (`ed.layer`).
+
+### Правила стройки
+- `RPG_WALL_MIN = 3`, `RPG_BUILD_MIN = 5` (глубина), `RPG_BUILD_MIN_W = 7` (ширина): стены не ниже 2 ростов героя (72 px), здание не меньше 7×5, дома вытянутые/с пристройками.
+  `propLvl` поднимает hgtLvl-объекты до ×3, `PBuildH/PBuildSize/PWallsRect/PCottage` и `bd`-правила не дают строить ниже/меньше (мелкая комната отклоняется с подсказкой).
+  Пристройка — `opt.wing: {side:'E'|'W'|'S'|'N', w, d}` у `PCottage` (`PAnnex`, дом становится Г-образным).
+- Высота стен ×1..×4 (`o.h`): `RPG_WALL_H = [44, 58, 72, 88]` строк арта ×2 px = 88/116/144/176 px (герой 72 px, босс 144 px).
+  Арт стены/колонны масштабируется (`hgtLvl`, `rpgArtModel(id, mid, lvl)` → модель `<mid>:h<lvl>`, кэш `propModelId` по `map.cacheKey:lvl`).
+  Крыша поднята на верх стен: `propGeom` → `lift = (RPG_WALL_H[lvl-1] - def.roofThk) * 2` px, спад по скату `ROOF_SLOPE=13`
+  (`mapRoofSlope(map)` — BFS-расстояние до клеток конька `def.ridge`); передний ряд крыши — eave-вариант (`def.eave`, `rpgRoofArt({eave:true})`).
+  Стены/окна/бойницы/факелы привязаны к полу (`wBot = hgt - 9.6`, факел `H - 27`).
+
+### Элементы зданий, стены, крыши
+- `prop_build.js` + `rpgWallArt` (`prop_wall.js`, палитра `WALL_PAL`, `wallDef` пишет `RPG_ART[model]`): `wallTall`, `wallWindow`/`wallWindowLit` (`win:true|'lit'`), `wallTallWindow`,
+  `wallDoor` (закрытая дверь, `door:true`), проходимые `door`/`arch` (`block:0`, `wall:true`, `hole:{hw,open,arch,door}` — `open` = абсолютная высота проёма в строках арта;
+  дверь `hw:8, open:76` → просвет 152 px, босс 144 px проходит; два блока рядом = проход 2 тайла),
+  крыши `roof/roofPeak`, `roofStraw/roofStrawPeak`, `roofStone/roofStonePeak` (`rpgRoofArt({mat,thk,ridge,eave})`; `roof:true`, `ridge:true`, `roofThk` 8/7/9, палитры `ROOF*_PAL`),
+  колонны `colTall`/`colBroken` (`rpgColArt`, hgt 22 × уровень, hp 46/30), `cliff` (палитра `ROCK_PAL`, `hgtLvl:false`, граница карты). Кладка и тайлы бесшовные.
+- `prop_wall_variants.js`: `wall` (авто-варианты и авто-стык: углы/Т/концы → `wallPost`), `wallIvy`, `wallCracked`, `wallMoss`, `wallDark` (бойница), `wallTorch`, `wallPost`,
+  `wallLow`, `wallLowIvy`, `wallRuin`, `cliff`; флаги `wall:true`, `hgtLvl:true` (высота по `o.h`), `tall:true` (прозрачнеет у героя). `propModelId(map,o)` выбирает вариант/пилон и высоту.
+- Отрисовка: `propGeom/drawPropGeom` (стены — низ спрайта на нижнем углу ромба + `artOx/artOy`, крыши — с подъёмом, декор — наклон по грани);
+  высокие объекты впереди героя (`def.tall`) получают альфу `occAlphaRect` (`OCCL_R=246`).
+  **Крыша скрывается, когда герой внутри**: `mapRoofGroups(map)` (BFS по клеткам крыш), `renderPlay` прячет крыши группы ведомого и гасит стены рядом (`OCCL_R_IN=150`, alpha 0.12).
+- Декор на стенах (`prop_decor.js`: `decorPicture/decorWindow/decorTrophy/decorArmor/decorWeapons`, `decor:true, up` px): плоский спрайт на грани (`ctx.transform(±1, -0.5, 0, 1, …)`, `f:1` — отражение),
+  подъём `up + (lvl-1)*26`; инструменты в редакторе зданий (КАРТИНА/ВИТРАЖ/ЧУЧЕЛО/ДОСПЕХ/ОРУЖИЕ).
+- Мебель (`prop_furn.js`): `bed/table/chair` — изометрические коробки `rpgFurnArt({w,h,ox,oy,boxes})` (`scale:2`, привязка к полу `furnDef` → `oy = art.h*sc - art.oy`);
+  `carpet/carpetB` (ромб-ковёр, `block:0`, `layer:1`, `oy:16`); `reed`/`lily` — в `prop_bush.js`.
+
+### Редактор зданий (`rpg/js/builder.js`)
+- `rg.state==='build'` (`drawBuild`; вход: титул → «РЕДАКТОР ЗДАНИЙ» / `B` / кнопка «ЗДАНИЯ» в редакторе уровней, выход `Esc`).
+  `bd {tool, floor, hgt, roofMat, mon, camX, camY, hover, drag, msg, undo, pc}`; `BD_TOOLS` (room/house/hall/wall/tall/win/door/arch/roof/roofp/col/colb/floor/erase +
+  bed/table/chair/carpet/mon/pic/awn/hd/arm/wpn), `BD_PROP`, `BD_FLOORS`, `BD_ROOFS`; клавиши H (высота стен), K (материал крыши), M (монстр).
+- Протяжка `builderClick/buildMove/builderUp` → `builderApply(x0,y0,x1,y1,erase)`; `bdPut` раскладывает по слотам (`bdSlotOf`: w/r/d/f) — крыша не стирает стену,
+  декор живёт на стене, мебель под крышей; крыша берёт высоту стены (`o.h`), дверь ставится парой, `mon` — точка спавна `bd.mon`.
+  `bdRoom` (пол + периметр + дверь 2 тайла в стене `y1` + окна каждые 3 клетки; `hall` — колонны с шагом 3 + ковёр; `house`/`hall` — крыша с коньком),
+  отмена `builderUndo` (снимок `mapToJSON` в `bd.undo`, Z), `bdSave/bdPlay/bdExit`, камера `bdPan`. Карта общая — `rg.map`; объекты рисует `drawMapObjects(map, t, bd.camX, bd.camY)`.
+
+### Модели (`rpg/models/`)
+- `RPGModel(id, {name, kind:'hero'|'mon'|'boss'|'prop', pal, scale, frames:{anim:[[строки…]]}, fps, …})`; спрайт — строки одной длины + палитра (общий `buildSprite`),
+  кадры лениво (`rpgBuildModel`), кадр — `rpgFrame(def, anim, t)`; модели смотрят вправо, отражение по `flip`.
+  Размеры: герои 16x18 scale 2, монстры 14x16…18x20 scale 2, боссы 20x24 scale 3 (120x144 px), объекты 8..28 строк.
+- Деревья процедурные, `scale: 4`: `rpgTreeArt` (дуб 48x66, варианты `tree/treeB/treeC`), `rpgPineArt` (`pine/pineB`), `rpgDeadTreeArt` (`deadtree/deadtreeB`); варианты по месту (`auto`).
+- Крупные объекты `scale 4` с auto-вариантами: `rock`, `pot`, `chest`, `barrel`, `grave`, `pillar`, `house`, `campfire`, `forge`, мебель, `cliffLow`, `haystack`.
+- Проходимая природа (`prop_nature.js`, `block:0, shot:true`): плоские слоем 1 (`layer:1, oy:16`): `puddle`, `mud`, `moss`, `leaves`, `twigs`;
+  прочие scale 4 с 2–5 вариантами: `grass`, `grassTall`, `grassDry`, `clover`, `fern`, `flower`, `flowerB`, `bush`/`bushTall`/`bushBerry`/`bushDry`, `pebble`/`pebbleBig`, `mushroom`, `wheat`;
+  процедурные: `rpgTuftArt`, `rpgBushArt`, `rpgFlowerArt`, `rpgFlowerPatchArt`, `rpgPebbleArt`, `rpgFlatPatchArt`, `rpgScatterArt`.
+- Скалы (`prop_cliff.js`, `rpgCliffArt`, `snow`, `skew`): `cliffS`, `cliff` (auto `cliff/cliffB/cliffC`), `cliffTall`, `cliffHuge`, `cliffLow/cliffLowB`;
+  месы `rpgMesaArt({w,h,top,ledge,ledgePad,plateau,seed})`: `cliffMesa` (auto), `cliffMesaTop` (auto, `plateau:true` — травяное плато).
+- Хозяйство (`prop_farm.js`): `fence`/`fenceB` (`shot:true`), `scarecrow`, `appleTree` (`rpgAppleArt`, 3 варианта), `chicken`/`chickenDead`, `pig`/`pigDead`, `peasantDead` (тела, слой 1).
+- Новый монстр: `models/mon_<id>.js` (RPGModel) → строка в `MONSTERS` (data.js) → id в `MON_ORDER` → в спавны карты/части. `node test/rpg-check.js` валидирует длины строк и палитру.
+
+### Карта, уровни, части
+- Генератор тропы `buildArcMap(cfg)` (`maps/arc.js`): осевая тропа-туннель (`arcPathPts`: `sine`/`zigzag`/`snake`, `passes`, `amp`, `waves`, `zig`; `arcPathSampler` — отрезки по 4 тайла,
+  `arcPointAt(path, s)`), части на станциях `total*(0.03+0.94*i/(N-1))`, «зал» вокруг части `R = max(w,h)/2+1.5` (клетки части проходимы — `partTile`), дорога по центру (`cen < ~1.5`),
+  поле `field = dist-half` (`applySegs`), `playable = field<=0 || partTile`. Развилка (`cfg.branches`=1): петля в сторону (`half*2.5`) на станциях 0.24..0.39.
+  Заливы (`cfg.lakes = [{t, side, r}]`): у кромки — песок и проходимое мелководье `shallow`, глубина (`water`) снаружи, постройки/тропу не топим (`partTile`, `solid`, `cen<2.2`).
+  Вне коридора — `rock`, гряды (`edge = -field` ≤ 2.2), склон (≤6), лес (≤12), утёсы, месы (`mesaStep`=28); внутри — природа (`ARC_NATURE` + куртины), спавны из `cfg.pool` (шаг `spawnStep`=40).
+  `m.exitKind = cfg.exit` ('boat'|'cliff'). Символы `rows` — `TILE_LEGEND`: '.'void 'g'grass 'G'darkgrass 'd'dirt 'c'cobble 's'stone 'w'water '~'shallow 'a'sand 'r'rock.
+- Уровни: `RPG_LEVELS` + `levelMap(i)` (world.js): 0 — `buildLevel2()` «КОРОЛЕВСТВО» (256x256, 19 частей, madKing, boat), 1 — `buildLevel1()` (224x224, madKing, cliff),
+  2 — `buildLevel3()` «ДУГА МОГИЛ» (graveLord), 3 — `buildLevel4()` «ЛЕСНОЕ КОЛЬЦО» (spiderQueen), 4 — `buildLevel5()` «ПЕПЕЛЬНАЯ ДУГА» (flameDuke).
+  `defaultMap()` = карта из localStorage (`rpg3_map`), иначе `buildLevel2()`. Выбор карты — в меню отряда (`rg.levelSel`, `levelSel`);
+  `runStart(map, keep)` (`keep` — переход: отряд/уровни/умения/добыча/квесты переносятся).
+- Части (`maps/parts.js`, 35 префабов): camp, road, forest, forestDeep, glade, creek, lake, cliffs, homestead, village, burnedVillage, swamp, campOut, campUndead, quarry, towerYard,
+  graveyard, ruins, stoneCircle, outpost, campDemon, pass, barracks, keep, castleGate, castle, meadow, field, grove, wheatField, orchard, villageTaken, crypt, lair, forgeArena.
+  Хелперы: `PWallLine`, `PBuildH/PBuildSize`, `PAnnex`, `PRoofInside`, `PWallsRect`, `PBuild`, `PCottage`.
+  Деревни: `PVillageBuild({houses, base, road, burned|taken|dead, seed})`, `PBurnedHouse`; `village`, `burnedVillage`, `villageTaken` — у каждого дома тела и павшая живность (`layer: 1`).
+  Стены: ×3 — избы, `barracks`, `keep`, `towerYard`, `outpost`, `pass`, `castleGate`; ×4 — `castle`, `crypt` (ворота 2 тайла). Крыши: солома — избы, `barracks`; камень — `keep`, `castle`, `crypt`.
+  Части ставятся с промежутками; границы генератор дуги украшает композициями (камыш/кувшинки/камни/кусты, гряды скал, лес, поляны цветов).
+- Рендер ландшафта: чанками (`MAP_CHUNK=16`): кэш `map.chunks` — LRU на `CHUNK_KEEP=48` (давние освобождаются `canvas.width=0`), готовый чанк хранится в ПОЛОВИННОМ
+  разрешении 512x272 (≈0.53 МБ вместо 2.13 МБ; `RPG_ZOOM=0.5` → на экран 1:1). Сборка рядами `mapChunkStart/mapChunkRow/mapChunkStep/mapChunkDone`
+  с бюджетом `CHUNK_BUDGET_MS`/`CHUNK_BUDGET_FAST_MS` (один недостроенный чанк в `map._cb`, рисуется из `_cb.fc`; вне кадра — бросается);
+  `drawTerrainChunks` → `drawTerrain(map,vx,vy)` рисует только пересекающие кадр чанки; `mapChunkCanvas` — синхронный (тесты/утилиты); `mapTerrainCanvas` — для совместимости.
+- Видимость объектов: пространственный индекс `mapObjGrid(map)` (сетка `OBJ_CELL=8` тайлов, кэш по `map.cacheKey`, элементы с предрассчитанными `sx/sy/lay/z`,
+  внутри клеток отсортированы `rpgObjCmp`); `mapQueryObjs(map,vx,vy,padX,padUp,padDown,out)` пишет объекты видимых клеток в переиспользуемый буфер.
+  `renderPlay` и `drawMapObjects(map,t,vx,vy)` (редакторы передают `ed.camX/bd.camX`) используют общий буфер `rpgDrawBuf` и пул `rpgPoolItem()` —
+  без обхода `map.objects` (33 тыс.) и без аллокаций на кадр; спрайты за пределами кадра отсекаются по `g.rect`.
+- Кэши отрисовки: `rpgShadowImg(alpha)` (тени — текстура-эллипс вместо path+ellipse), виньетка — offscreen-canvas `rpgVig` (один блит),
+  в HUD-миникарте `fillStyle` меняется только при смене цвета; `propModelId` кэширует модель на объекте числами (`o._mk/_mkl/_mid`),
+  `rpgFrame` берёт `def.spr` и `spr.first` без `Object.keys`.
+  Переходные тайлы (`tileBlends` → `drawTileEdge`, стили `TILE_EDGE_STYLE`), берег отдельно (`SHORE_TILES={water,shallow,sand}` → `drawShoreEdge`, `shoreBand`/`shoreFoam`);
+  `shallow` — проходимая отмель (`walk:true, shot:true`).
+
+### Персонажи, бой, прогресс
+- `HERO_CLASSES`: warrior/archer/mage/cleric; `basic` + пул `abilities` (10: kind melee|cleave|dash|shot|bolt|volley|fireball|nova|heal|buff|shield;
+  `buff:{dmg,armor,speed,regen,dur}` — бафф отряду, `shield` — щит (доля HP, `party`), `stun`, `slow`, `selfHeal`, `blest`, `mag`).
+  Герой начинает с одной абилкой (`h.skills[0]`, слот Q); каждые `RPG_PROGRESS.abilEvery`=3 уровня `h.abilPts++` → панель «УМЕНИЯ» (клавиша T, `drawPanelAbil`,
+  `abilChoices(h)`, `applyAbilityPick(h, id, up)`, клавиши 1–4; ИИ — `autoPickAbil`). Слоты Q/E/R (`ABIL_SLOTS`, `ABIL_KEYS`), ранг 1..5 (`abilRankMax`),
+  `abilScale`: сила +25%/ранг, КД −8%/ранг, радиус +6%; `heroSkill(h, slot)` (ai.js). Баффы — `h.buffs` (`heroBuffAdd`/`heroBuffSum`), щит — `h.shield/shieldT`,
+  оглушение — `m.stun` (монстр стоит, боссы замедляются).
+- `MONSTERS` (11: zombie, skeleton, skelArcher, ghoul, imp, demon, spider, bat, cultist, ogre, necromancer — `raise:{types,cd,n,cap,range}`, свита `summonedBy`);
+  `kind` melee|ranged|brute, `undead` — святой урон x1.5.
+- `BOSSES` (общий `bossAI`: 2 фазы, ярость <50% HP, slam по площади с телеграфом, charge, `def.summon`): `madKing` (БЕЗУМНЫЙ КОРОЛЬ, скелеты),
+  `graveLord` (ВЛАДЫКА МОГИЛ, зомби), `spiderQueen` (ПАУЧЬЯ МАТКА, пауки), `flameDuke` (ПЛАМЕННЫЙ ГЕРЦОГ, бесы).
+- Характеристики: СИЛА (физ. ближний бой), ЛОВКОСТЬ (урон лучника, крит/скорость атаки), ИНТЕЛЛЕКТ (магия), ЖИВУЧЕСТЬ (HP/броня); формулы — `heroStats/heroRecalc` (party.js):
+  физ. урон = (dmg+оружие)*(1+стат*коэф), стат класса — `def.dmgStat` (`archer`: `dex` 3%, воин/целитель: сила 2.5%); магия = (mag+оружие)*(1+ИНТ*0.05),
+  магические умения помечены `mag:true`; урон по герою — `heroMitigate` (100/(100+броня*3)).
+  Скорости: бег героев 5.5–6.1 тайла/с, монстры 1.9–6.4, босс 3.4 (рывок 9.5), снаряды 11–21.
+- Опыт: `xpNeed(level)` (`RPG_PROGRESS`: 55 + 45*(у-1) + 6*(у-1)^2), +3 очка за уровень; ведомый тратит сам (панель C), напарники-ИИ — `autoSpend` по `def.grow`.
+  Отряд 1–3 (`rg.partySel`), ведомый — `rg.leader` (Tab), напарники — `heroAI`; павший встаёт через 10 с, все пали → `rg.state='dead'`.
+- ИИ: поле потока BFS (`flowGet/flowDirTo/stepToward`, кэш `rg.flows`, TTL `AI_FLOW_T`), напрямую при `walkLineClear`, обход `stuckCheck/strafeStep`; клик-движение и `heroAI` тоже по flow.
+- Управление: WASD/стрелки или ЛКМ по земле; ПРОБЕЛ/ЛКМ по врагу; Q/E — умения; F — костёр/кузница/сундук; Tab — ведомый; C — герой; V — кузница; J — квесты; T — умения; Esc — пауза; M — звук.
+  `rg.keys`, `rg.mouse`, `onKeyDownRpg`, `rpgPointerDown/Move/Up` (`rpgCanvasPos`), `step(dt)`/`render()`.
+- Крафт: `ITEMS` (18: 3 тира оружия на класс + 3 тира тяжёлой/лёгкой брони, `tier` 1..3), `RECIPES` (18, порядок по тирам), `MATERIALS` (bone/hide/iron/essence/crystal),
+  общий кошелёк `rg.loot` (`lootAdd`), `doCraft` надевает предмет по `recipeHero`; панель кузницы V (сетка 3×6). Монстры/сундуки/разрушаемое дают ресурсы на все 3 тира.
+- Квесты: `QUESTS` (kill 12 → 45 → 90 → босс), `rg.killsTotal`/`rg.bossDead`, `giveReward`, `questCheck`.
+- Прострел и разрушаемое: `shot:true` пропускает снаряды (вода `tile_water`, куст, костёр, `wallLow/wallLowIvy/wallRuin`); `shotBlocked(map,x,y)`, `losClear`.
+  Разрушаемые (`RPG_PROPS[k].hp + loot + fxCol`): `grave`, `pillar`, `barrel`, `pot` (`damageProp(o,dmg)` в world.js, `propsNear`, `map.ocells`);
+  уничтоженные не попадают в `mapToJSON`, `mapResetProps(map)` восстанавливает перед забегом.
+- Переходы: после босса `killMonster` ставит `rg.bossPos`/`rg.portalT`; `openExit()` ищет `findExitSpot(map,'boat'|'cliff')` и кладёт `boat`/`cliffPass` (`prop_exit.js`, `act:'next'`, `block:0`),
+  `rg.exit` (кольцо `drawExitMarker`, «F — ПЕРЕЙТИ ДАЛЬШЕ»); `doInteract` по F → `nextArea()` → `runStart(levelMap(next), true)`; после последней карты — `victory`. В сети переход — полем `ex`.
+
+### Редакторы
+- `ed` + `editorEnter/editorStep/editorApply/editorClick/editorKey`: кисть тайлов/объектов/спавнов/босса/старта, штампы частей, слой (`ed.layer`), палитра листается
+  (`ed.palPage`, `ED_PAL_N=11`), босс из всех `BOSSES` (`ed.boss`), сетка G, сохранение в localStorage. Файлы карты — только на ПК (`edIsPc()`, `ed.pc`):
+  «ФАЙЛ ↓» (`editorExport`/`editorMapJS`), «КОПИР. ФАЙЛ» (`editorCopyFile`), «ЗАГРУЗИТЬ ФАЙЛ» (`editorImport`/`editorParseMapText` — читает .json и .js с `mapFromJSON({...})`).
+- `ce` + `charEditEnter/ceAct/charEditClick`: статы героев/монстров/боссов (`TUNE_FIELDS.hero/.mon`), превью анимации; `tuneSave/tuneLoad/tuneReset/tuneSnapshot/tuneApply`, ключ `rpg3_tuning`.
+
+### Сеть «Ролевой» (кооп 2–3 игрока)
+- `rpg/js/net.js` (перед game.js), `rg.state==='net'` (`drawNet`, кнопка на титуле или `N`). Транспорт общий (`common/net-transport.js`): MQTT-лобби `rpg3cm/lobby`/`rpg3cm/g/<id>`
+  (2 слота напарников), WebRTC + trickle ICE, релей `/r` при непробое (10 Гц), LAN-режим (`net.lan`, `L`, `I`), диагностика (`D`, `C`).
+- Хост считает мир и шлёт снапшоты 20 Гц (`netBuildSnap`: герои, монстры в радиусе 17, снаряды, лут, квесты, сундуки, разрушенные объекты); клиент шлёт ввод
+  (`netClientInput`: маска клавиш 1/2/4/8 = W/S/A/D, 16/32 = Q/E, атака `a`, клики `tg/mv`, `f`, `cr`, `sp`), своего героя предсказывает локально (`playerUpdate` + подтяжка `netClientPlay`,
+  телепорт > `NET_SNAP_ERR`), мир — из снапшотов (`netApplySnap`). Герой напарника на хосте — `netHeroUpdate` (подмена `rg.keys/rg.mouse`); классы не повторяются (`netClassPick/netFixClsFor/netRosterRebuild`).
+- Клиент не считает урон/добычу (`damageMonster/hurtHero/damageProp/lootAdd` возвращаются при `net.on && role==='client'`). Рестарт/итоги — сообщение 'go' (`runStart` на хосте шлёт карту и состав).
+- Ограничения: тач-управление «Ролевой» — только в бою (редакторы — тапами, панели — кликами); панели крафта/героя клиента работают через запросы хосту;
+  новые уровни — через редактор или `RPGPart` + `mapStamp`.
+
+## Правила для ассистента
+
+### Экономия токенов (главное правило)
+- `index.html` целиком НЕ читать. Сначала `search_codebase`/`Select-String` по имени функции/константы/текста, затем `read_files` только нужным диапазоном строк (~40–150 строк вокруг цели).
+  Уже описанное в этом файле не перечитывать — опираться на факты выше.
+- Независимые чтения/поиски/команды объединять в ОДИН вызов инструмента (несколько запросов в одном `search_codebase`, несколько файлов в одном `read_files`).
+- Правки — минимальные и точечные: `editor` с коротким уникальным `old_text`/`new_text`; не пересоздавать файл, не переписывать большие блоки, не делать рефакторинг «заодно», не менять форматирование соседнего кода.
+- Не выводить в чат содержимое файлов, большие diff'ы и пересказ кода — только краткий итог: что изменено, где (файл/функция), зачем.
+- Не дублировать функциональность и не вводить новые сущности, если задачу решает правка 1–3 строк в существующей функции/таблице (`ENEMY_TYPES`, `BOSSES`, `PERKS`, `WORLDS`, `LEVELS`, `MONSTERS`, `ITEMS`).
+- Команды запускать с фильтрами вывода (`Select-String`, `-First`, `-TotalCount`), без `git log`/полных листингов; читать ровно тот фрагмент, где нужен контекст.
+- Первая же рабочая версия правки предпочтительнее серии проб: сверять `old_text` со считанным текстом и делать правку один раз.
+
+### Проверки и тесты: минимум, а не ритуал
+- По умолчанию после правки тесты НЕ запускаем; запускаем только при острой нужде (менялась игровая логика/механика/баланс/графика или явно попросил пользователь).
+- Максимум одна проверка на задачу и один прогон: `node test/headless-check.js` — логика/механика «ДИНО» (ждём «Все проверки пройдены», exit 0);
+  `node test/balance-sim.js` — только если менялись числа баланса «ДИНО»; `node test/render-frames.js` — только если менялась графика «ДИНО»;
+  `node test/rpg-check.js` — логика/модели/карта «Ролевой» (ждём «Все проверки «Ролевой» пройдены», exit 0). Тесты «ДИНО» грузят скрипты через `test/lib/load-dino.js`.
+- Правки комментариев, текстов UI без логики, README и этого файла `.clinerules` — вообще без запусков.
+- Не запускать повторные/дополнительные проверки «на всякий случай», не тестировать то, что не менялось, не добавлять новые тесты в `test/headless-check.js` без прямой просьбы.
+- Если проверка упала — разобраться по сообщению и починить точечно; не переписывать тест под сломанный код.
+
+### Общие правила
+- ВЕРСИЯ: `const VERSION` в `dino/js/const.js` (титул «ДИНО»), `RPG_VERSION` в `rpg/js/core.js`, `v2.9.x` в лаунчере `index.html` — держать синхронно и увеличивать после каждого фикса/апдейта.
+- Никаких внешних библиотек/сети; страницы режимов должны работать по `file://` (только классические `<script src>`, без ES-модулей, без fetch/XHR).
+- Сохранять пиксельный стиль (кратность 4 px, палитра из sprite-строк, спрайты вместо картинок); не менять раскладку/размеры без необходимости (экран 800×450, HUD сверху).
+- UI-текст и комментарии — по-русски; стиль и названия — как в существующем коде.
+- `.clinerules` — только краткая АКТУАЛЬНАЯ информация (что есть сейчас: API, константы, правила, где что лежит). Историю изменений НЕ писать:
+  никаких «что раньше было», «что добавили/исправили/переименовали», дат, номеров версий и хронологии правок. Устаревшее — заменять/удалять, а не копить.
+
+### Заливка на GitHub (делать сразу, подтверждение НЕ спрашивать)
+- Куда: репозиторий `https://github.com/kbitbi4-maker/my_proj.git`, ветка `main`, папка игры `012 Bogdan Game/`
+  (https://github.com/kbitbi4-maker/my_proj/tree/main/012%20Bogdan%20Game). Это монорепозиторий (рядом 013..015, arifmet, scaner и т.п. — их не трогать).
+- Локальный репозиторий игры — корень проекта («012 Bogdan Game»); его `origin` — заглушка, НАПРЯМУЮ `git push` из корня НЕ делать
+  (залил бы файлы в корень my_proj).
+- Порядок заливки: временный клон (`%TEMP%\myproj_push`, `git clone --depth 5 https://github.com/kbitbi4-maker/my_proj.git`),
+  зеркалирование файлов проекта в клон `012 Bogdan Game/` (`robocopy . "<клон>\012 Bogdan Game" /MIR /XD .git /NFL /NDL /NJH /NJS /NP`),
+  затем `git -C <клон> add -A`, коммит («012 Bogdan Game: <суть обновления>») и `git -C <клон> push origin main`
+  (логин/токен берутся из Windows Credential Manager — `git:https://github.com`). После пуша временный клон удалить.
+- В папку игры на GitHub входят `common/ dino/ rpg/ test/ index.html README.md .gitignore .clinerules` (`test/frames/` — в `.gitignore`).

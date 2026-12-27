@@ -66,7 +66,7 @@ function mapRebuild(map) {
       }
     }
   });
-  map.canvas = null; map.chunks = null; map.mini = null;
+  map.canvas = null; map.chunks = null; map.mini = null; map._cb = null; map._chunkN = 0; map._og = null;
   map.cacheKey = (map.cacheKey || 0) + 1;
   map.dirty = false;
 }
@@ -161,6 +161,65 @@ function nearestFree(map, x, y, maxR) {
 // ---- Экранные координаты сущности (изометрия 2:1) ----
 function entSX(e) { return (e.x - e.y) * (TW / 2); }
 function entSY(e) { return (e.x + e.y) * (TH / 2) + TH / 2; }
+
+// ---- Пространственный индекс объектов (сетка OBJ_CELL x OBJ_CELL тайлов, как сетки видимости Diablo) ----
+// В кадр попадают только объекты видимых клеток (≈1 тыс. из 33 тыс. на большой карте); экранные координаты
+// и порядок отрисовки считаются ОДИН раз на версию карты (map.cacheKey) — в кадре нет обхода всей карты,
+// нет аллокаций на каждый объект (меньше мусора для сборщика → нет «подлагиваний»).
+const OBJ_CELL = 8;
+function rpgObjCmp(a, b) { return (a.lay - b.lay) || (a.y - b.y) || ((a.z || 0) - (b.z || 0)); }
+function mapObjGrid(map) {
+  if (!map) return null;
+  if (map._og && map._ogKey === map.cacheKey) return map._og;
+  const cw = Math.ceil(map.w / OBJ_CELL), ch = Math.ceil(map.h / OBJ_CELL);
+  const cells = new Array(cw * ch);
+  for (let i = 0; i < cells.length; i++) cells[i] = null;
+  for (let i = 0; i < map.objects.length; i++) {
+    const o = map.objects[i];
+    const def = RPG_PROPS[o.k];
+    if (!def) continue;
+    const cx = Math.floor(o.x / OBJ_CELL), cy = Math.floor(o.y / OBJ_CELL);
+    if (cx < 0 || cy < 0 || cx >= cw || cy >= ch) continue;
+    const k = cy * cw + cx;
+    let cell = cells[k];
+    if (!cell) cell = cells[k] = [];
+    const sy = entSY(o);
+    cell.push({ type: 'prop', o: o, def: def, sx: entSX(o), sy: sy, y: sy, lay: propLayer(o), z: propZ(def) });
+  }
+  for (let i = 0; i < cells.length; i++) if (cells[i]) cells[i].sort(rpgObjCmp);
+  map._og = { cw: cw, ch: ch, cells: cells };
+  map._ogKey = map.cacheKey;
+  return map._og;
+}
+// Объекты, чьи опорные точки попадают в видимый прямоугольник вокруг центра вида (vx,vy);
+// padX/padUp/padDown — поля кадра (высокие деревья/стены видны и за пределами ромба кадра).
+// Возвращает число записанных в out[] элементов (ссылки на элементы индекса — без копий и мусора).
+function mapQueryObjs(map, vx, vy, padX, padUp, padDown, out) {
+  const g = mapObjGrid(map);
+  if (!g) return 0;
+  const hvw = RW / (2 * RPG_ZOOM), hvh = RH / (2 * RPG_ZOOM);
+  const x0 = vx - hvw - padX, x1 = vx + hvw + padX;
+  const y0 = vy - hvh - padUp, y1 = vy + hvh + padDown;
+  const a0 = x0 / (TW / 2), a1 = x1 / (TW / 2);
+  const b0 = (y0 - TH / 2) / (TH / 2), b1 = (y1 - TH / 2) / (TH / 2);
+  const cx0 = Math.max(0, Math.floor((a0 + b0) / 2 / OBJ_CELL)), cx1 = Math.min(g.cw - 1, Math.floor((a1 + b1) / 2 / OBJ_CELL));
+  const cy0 = Math.max(0, Math.floor((b0 - a1) / 2 / OBJ_CELL)), cy1 = Math.min(g.ch - 1, Math.floor((b1 - a0) / 2 / OBJ_CELL));
+  let n = 0;
+  for (let cy = cy0; cy <= cy1; cy++) {
+    const row = cy * g.cw;
+    for (let cx = cx0; cx <= cx1; cx++) {
+      const cell = g.cells[row + cx];
+      if (!cell) continue;
+      for (let i = 0; i < cell.length; i++) {
+        const it = cell[i];
+        if (it.o.dead) continue;
+        if (it.sx < x0 || it.sx > x1 || it.sy < y0 || it.sy > y1) continue;
+        out[n++] = it;
+      }
+    }
+  }
+  return n;
+}
 
 // ---- ПЕРЕХОДНЫЕ ТАЙЛЫ (как в HoMM3): граница разных ландшафтов не «рубится» по ромбу, а получает
 // естественную кайму — пятна/траву/песок/пену соседнего ландшафта, выползающие на стык. Для каждой пары
@@ -297,54 +356,127 @@ function tileBlends(g, map, tx, ty, sx, sy) {
 }
 
 // ---- Кэш ландшафта: земля рисуется один раз в offscreen-canvas ЧАНКАМИ (карта может быть большой) ----
-// Чанк MAP_CHUNK x MAP_CHUNK тайлов; рисуются только видимые чанки (ленивое кэширование).
+// Чанк MAP_CHUNK x MAP_CHUNK тайлов. Готовый чанк хранится в ПОЛОВИННОМ разрешении (RPG_ZOOM = 0.5 → на
+// экран он идёт 1:1, вид тот же), поэтому памяти и блитов вчетверо меньше (0.53 МБ вместо 2.13 МБ на чанк).
+// Память ограничена: держим CHUNK_KEEP последних чанков (LRU), давние освобождаются (canvas.width = 0).
+// Сборка чанка размазана по кадрам (бюджет CHUNK_BUDGET_MS на кадр) — нет рывков при беге по карте.
 const MAP_CHUNK = 16;
-function mapChunkCanvas(map, cx, cy) {
-  if (!map.chunks) map.chunks = {};
-  const key = cx * 1000 + cy;
-  if (map.chunks[key]) return map.chunks[key];
-  const N = MAP_CHUNK, x0 = cx * N, y0 = cy * N;
+const CHUNK_KEEP = 48;                     // сколько готовых чанков держим (не больше ~26 МБ)
+const CHUNK_BUDGET_MS = 6;                 // бюджет времени кадра на досборку земли
+const CHUNK_BUDGET_FAST_MS = 14;           // первая заливка кадра (карта только открылась) — собираем быстрее
+const chunkVis = [];                       // переиспользуемый список видимых чанков (без мусора каждый кадр)
+function mapNowMs() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0; }
+// Один ряд чанка (MAP_CHUNK тайлов) в полноразмерный canvas
+function mapChunkRow(map, rec) {
+  const N = MAP_CHUNK, g = rec.g;
+  const j = rec.j, x0 = rec.cx * N, y0 = rec.cy * N;
+  for (let i = 0; i < N; i++) {
+    const tx = x0 + i, ty = y0 + j;
+    const sx = (i - j + N) * (TW / 2), sy = (i + j) * (TH / 2) + TH / 2;
+    const id = mapIn(map, tx, ty) ? map.tiles[ty][tx] : 'void';
+    const t = RPG_TILES[id];
+    if (!t) { isoFill(g, sx, sy, '#0a0d11'); continue; }
+    t.draw(g, sx, sy, tx, ty);
+    tileBlends(g, map, tx, ty, sx, sy);              // переходные кромки к соседним ландшафтам
+  }
+  rec.j++;
+}
+function mapChunkStart(map, cx, cy) {
+  const N = MAP_CHUNK;
   const cw = 2 * N * (TW / 2), chh = 2 * N * (TH / 2) + TH;
   const c = document.createElement('canvas');
   c.width = cw; c.height = chh;
-  const g = c.getContext('2d');
-  for (let j = 0; j < N; j++) {
-    for (let i = 0; i < N; i++) {
-      const tx = x0 + i, ty = y0 + j;
-      const sx = (i - j + N) * (TW / 2), sy = (i + j) * (TH / 2) + TH / 2;
-      const id = mapIn(map, tx, ty) ? map.tiles[ty][tx] : 'void';
-      const t = RPG_TILES[id];
-      if (!t) { isoFill(g, sx, sy, '#0a0d11'); continue; }
-      t.draw(g, sx, sy, tx, ty);
-      tileBlends(g, map, tx, ty, sx, sy);              // переходные кромки к соседним ландшафтам
-    }
-  }
-  if (cx === -1 || cy === -1) { /* выравнивание координат */ }
-  map.chunks[key] = c;
-  return c;
+  return { key: cx * 1000 + cy, cx: cx, cy: cy, j: 0, fc: c, g: c.getContext('2d'),
+    cw: cw, chh: chh, ox: (cx * N - cy * N - N) * (TW / 2), oy: (cx * N + cy * N) * (TH / 2) };
 }
-// Отрисовка видимых чанков вокруг центра вида (vx,vy — мировые экранные координаты центра)
+// Сборка с бюджетом: дорисовываем ряды, пока не вышло время кадра; true — чанк готов
+function mapChunkStep(map, rec, deadline) {
+  while (rec.j < MAP_CHUNK) {
+    mapChunkRow(map, rec);
+    if (mapNowMs() >= deadline) break;
+  }
+  return rec.j >= MAP_CHUNK;
+}
+// Готовый чанк: уменьшаем вдвое и кладём в кэш, полноразмерный canvas сразу освобождаем
+function mapChunkDone(map, rec) {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(rec.cw / 2); c.height = Math.ceil(rec.chh / 2);
+  c.getContext('2d').drawImage(rec.fc, 0, 0, rec.cw, rec.chh, 0, 0, c.width, c.height);
+  rec.fc.width = 0; rec.fc.height = 0;
+  if (!map.chunks) map.chunks = {};
+  map._chunkTick = (map._chunkTick || 0) + 1;
+  map.chunks[rec.key] = { c: c, w: rec.cw, h: rec.chh, ox: rec.ox, oy: rec.oy, use: map._chunkTick };
+  map._chunkN = (map._chunkN || 0) + 1;
+  return map.chunks[rec.key];
+}
+// Синхронный готовый canvas чанка (для тестов/утилит; бой и редакторы рисуют через drawTerrainChunks)
+function mapChunkCanvas(map, cx, cy) {
+  if (!map.chunks) map.chunks = {};
+  const key = cx * 1000 + cy;
+  if (map.chunks[key]) return map.chunks[key].c;
+  const rec = mapChunkStart(map, cx, cy);
+  while (rec.j < MAP_CHUNK) mapChunkRow(map, rec);
+  return mapChunkDone(map, rec).c;
+}
+// Отрисовка видимых чанков вокруг центра вида (vx,vy — мировые экранные координаты центра).
+// Чанки вне кадра не строятся и не рисуются; недостающие собираются по одному с бюджетом времени.
 function drawTerrainChunks(map, vx, vy) {
   const N = MAP_CHUNK;
+  const cw = 2 * N * (TW / 2), chh = 2 * N * (TH / 2) + TH;
   const hw = RW / (2 * RPG_ZOOM), hh = RH / (2 * RPG_ZOOM);   // мир отдалён (RPG_ZOOM)
-  const cxs = [vx - hw - 180, vx + hw + 180], cys = [vy - hh - 240, vy + hh + 280];
+  const vx0 = vx - hw - 180, vx1 = vx + hw + 180, vy0 = vy - hh - 240, vy1 = vy + hh + 280;
   let tx0 = 999, tx1 = -999, ty0 = 999, ty1 = -999;
   for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
-    const t = isoToTile(cxs[i], cys[j]);
+    const t = isoToTile(i ? vx1 : vx0, j ? vy1 : vy0);
     tx0 = Math.min(tx0, Math.floor(t.x)); tx1 = Math.max(tx1, Math.ceil(t.x));
     ty0 = Math.min(ty0, Math.floor(t.y)); ty1 = Math.max(ty1, Math.ceil(t.y));
   }
   tx0 -= 1; ty0 -= 1; tx1 += 1; ty1 += 1;
   const ax0 = Math.max(-1, Math.floor(tx0 / N)), ax1 = Math.min(Math.ceil(map.w / N), Math.floor(tx1 / N));
   const ay0 = Math.max(-1, Math.floor(ty0 / N)), ay1 = Math.min(Math.ceil(map.h / N), Math.floor(ty1 / N));
+  if (!map.chunks) map.chunks = {};
+  if (!map._chunkTick) map._chunkTick = 0;
+  chunkVis.length = 0;
+  let bestKey = 0, bestD = 1e18, bestCx = 0, bestCy = 0, hasBest = false, readyN = 0;
   for (let cy = ay0; cy <= ay1; cy++) {
     for (let cx = ax0; cx <= ax1; cx++) {
-      const c = mapChunkCanvas(map, cx, cy);
       const x0 = cx * N, y0 = cy * N;
-      // мировая экранная точка (i=j=0, локальные (N*32, 16)) соответствует тайлу (x0,y0):
       const ox = (x0 - y0 - N) * (TW / 2), oy = (x0 + y0) * (TH / 2);
-      ctx.drawImage(c, ox, oy);
+      if (ox + cw < vx0 || ox > vx1 || oy + chh < vy0 || oy > vy1) continue;   // чанк вне кадра
+      const key = cx * 1000 + cy;
+      chunkVis.push((cx + 2) * 1024 + (cy + 2));
+      const ch = map.chunks[key];
+      if (ch) { ch.use = ++map._chunkTick; ctx.drawImage(ch.c, ch.ox, ch.oy, ch.w, ch.h); readyN++; continue; }
+      const d = Math.abs(ox + cw / 2 - vx) + Math.abs(oy + chh / 2 - vy);
+      if (d < bestD) { bestD = d; bestKey = key; bestCx = cx; bestCy = cy; hasBest = true; }
     }
+  }
+  // досборка: один недостающий чанк за кадр, рядами в пределах бюджета времени
+  let rec = map._cb;
+  if (rec && !map.chunks[rec.key]) {
+    let vis = false;
+    const enc = (rec.cx + 2) * 1024 + (rec.cy + 2);
+    for (let i = 0; i < chunkVis.length; i++) if (chunkVis[i] === enc) { vis = true; break; }
+    if (!vis) { if (rec.fc) { rec.fc.width = 0; rec.fc.height = 0; } rec = map._cb = null; }   // ушёл из кадра — бросаем
+  }
+  if (!rec && hasBest) rec = map._cb = mapChunkStart(map, bestCx, bestCy);
+  if (rec) {
+    const budget = readyN < 6 ? CHUNK_BUDGET_FAST_MS : CHUNK_BUDGET_MS;
+    const done = map.chunks[rec.key] || (mapChunkStep(map, rec, mapNowMs() + budget) ? mapChunkDone(map, rec) : null);
+    if (done) { map._cb = null; ctx.drawImage(done.c, done.ox, done.oy, done.w, done.h); }
+    else if (rec.fc) ctx.drawImage(rec.fc, rec.ox, rec.oy, rec.cw, rec.chh);
+  }
+  // LRU: давно не видимые чанки освобождаем — память не растёт при беге по большой карте
+  if ((map._chunkN || 0) > CHUNK_KEEP) {
+    const keys = Object.keys(map.chunks);
+    keys.sort(function (a, b) { return map.chunks[a].use - map.chunks[b].use; });
+    const drop = keys.length - CHUNK_KEEP;
+    for (let i = 0; i < drop; i++) {
+      const ch = map.chunks[keys[i]];
+      if (ch && ch.c) { ch.c.width = 0; ch.c.height = 0; }
+      delete map.chunks[keys[i]];
+    }
+    map._chunkN = keys.length - drop;
   }
 }
 // Полный кэш карты (для миниатюр/тестов; на больших картах не используется)
@@ -597,8 +729,8 @@ function propModelId(map, o) {
   const needH = !!(def.hgtLvl && propLvl(o) > 1);
   const needEave = !!(def.roof && def.eave);              // край крыши (свес) — вариант с трапециевидной кромкой
   if (!needAuto && !needH && !needEave) return def.model;
-  const key = map.cacheKey + ':' + propLvl(o);
-  if (o._mk === key && o._mid) return o._mid;
+  const key = map.cacheKey, lvl = propLvl(o);
+  if (o._mk === key && o._mkl === lvl && o._mid) return o._mid;
   let mid = def.model;
   if (needEave) {                                         // впереди по экрану (слой +y) крыши нет → это свес
     const fx = Math.round(o.x), fy = Math.round(o.y) + 1;
@@ -643,7 +775,7 @@ function propModelId(map, o) {
     if (!RPG_MODELS[hid]) rpgArtModel(hid, mid, propLvl(o));
     if (RPG_MODELS[hid]) mid = hid;
   }
-  o._mk = key; o._mid = mid;
+  o._mk = key; o._mkl = lvl; o._mid = mid;
   return mid;
 }
 // Слой отрисовки внутри тика глубины: стена → декор на ней → крыша (по Y сортируются одинаково)

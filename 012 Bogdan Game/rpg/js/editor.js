@@ -224,7 +224,7 @@ function drawEditor() {
   ctx.scale(RPG_ZOOM, RPG_ZOOM);                 // тот же масштаб, что в бою: карта и объекты как в игре
   ctx.translate(-ed.camX, -ed.camY);
   drawTerrain(map, ed.camX, ed.camY);
-  drawMapObjects(map, rg.t);                      // объекты — как в бою (слои 1/2/3, стена→декор→крыша)
+  drawMapObjects(map, rg.t, ed.camX, ed.camY);    // объекты — как в бою (слои 1/2/3, стена→декор→крыша), только видимые
   // сетка тайлов
   if (ed.showGrid) {
     const v = editorViewTiles();

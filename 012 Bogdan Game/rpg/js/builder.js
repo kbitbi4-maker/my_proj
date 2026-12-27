@@ -337,7 +337,7 @@ function drawBuild() {
   ctx.scale(RPG_ZOOM, RPG_ZOOM);
   ctx.translate(-bd.camX, -bd.camY);
   drawTerrain(map, bd.camX, bd.camY);
-  drawMapObjects(map, rg.t);                      // объекты — как в бою (стена → декор → крыша, подъём по высоте)
+  drawMapObjects(map, rg.t, bd.camX, bd.camY);    // объекты — как в бою (стена → декор → крыша, подъём по высоте), только видимые
   const v = bdViewTiles();                              // сетка тайлов
   ctx.strokeStyle = 'rgba(200,220,255,0.10)';
   ctx.lineWidth = 2;

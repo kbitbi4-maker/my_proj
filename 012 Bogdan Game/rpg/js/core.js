@@ -2,7 +2,7 @@
 // Вид и управление — как в Diablo 3: изометрия 2:1 (ромб тайла 64x32), камера под фиксированным
 // углом (не вращается), глубина — сортировка по экранной Y. Мир = сетка тайлов + объекты + спавны.
 // Модели (спрайты) лежат отдельными файлами в rpg/models/: каждый файл зовёт RPGModel / RPGTile / RPGProp.
-const RPG_VERSION = '1.6.1';
+const RPG_VERSION = '1.6.2';
 const TW = 64, TH = 32;                        // проекция тайла 2:1 (ширина/высота ромба)
 const RPG_PIX = 2;                             // масштаб ASCII-моделей по умолчанию
 const RPG_ZOOM = 0.5;                          // отдаление камеры: мир рисуется в половину пикселя
@@ -65,7 +65,7 @@ function rpgBuildModel(id) {
   const def = RPG_MODELS[id];
   if (!def) throw new Error('Ролевая: нет модели "' + id + '"');
   if (def.spr) return def.spr;
-  const spr = { anim: {}, w: 0, h: 0 };
+  const spr = { anim: {}, w: 0, h: 0, first: '' };
   for (const a in def.frames) {
     const list = [];
     const sc = (def.scale || RPG_PIX) * rpgKindMul(def);
@@ -76,14 +76,15 @@ function rpgBuildModel(id) {
       list.push(s);
     }
     spr.anim[a] = list;
+    if (!spr.first) spr.first = a;
   }
   def.spr = spr;
   return spr;
 }
 // Текущий кадр анимации сущности (anim: 'idle'|'walk'|'attack'..., t — время)
 function rpgFrame(def, anim, t) {
-  const spr = rpgBuildModel(def.id);
-  const list = spr.anim[anim] || spr.anim.idle || spr.anim[Object.keys(spr.anim)[0]];
+  const spr = def.spr || rpgBuildModel(def.id);
+  const list = spr.anim[anim] || spr.anim.idle || spr.anim[spr.first];
   const fps = (def.fps && def.fps[anim]) || 6;
   const n = list.length;
   return list[((Math.floor(t * fps) % n) + n) % n];
