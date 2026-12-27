@@ -157,8 +157,7 @@ const sandbox = {
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
-  .match(/<script>([\s\S]*?)<\/script>/)[1], sandbox, { filename: 'game.js' });
+require('./lib/load-dino').runDino(vm, sandbox);
 
 const D = sandbox.window.DINO_DEBUG;
 const { game, player } = D;

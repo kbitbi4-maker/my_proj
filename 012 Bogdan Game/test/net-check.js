@@ -10,10 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const m = html.match(/<script>([\s\S]*?)<\/script>/);
-if (!m) throw new Error('Не найден <script> в index.html');
-const code = m[1];
+const { runDino } = require('./lib/load-dino');
 
 const noop = function () {};
 function makeCtx() {
@@ -54,7 +51,7 @@ function makeSandbox() {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(code, sandbox, { filename: 'game.js' });
+  runDino(vm, sandbox);
   const D = sandbox.window.DINO_DEBUG;
   if (!D) throw new Error('DINO_DEBUG не создан');
   return D;

@@ -1,0 +1,534 @@
+/* ===================== «РОЛЕВАЯ»: ОТРИСОВКА МИРА И HUD ===================== */
+// Изометрия как в Diablo 3: камера под фиксированным углом (не вращается), плавно едет за ведомым
+// героем; глубина — сортировка по экранной Y (дальние рисуются раньше). Земля — кэш карты
+// (offscreen-canvas), поверх — объекты, герои, монстры, снаряды, эффекты, телеграфы, цифры урона.
+// Интерфейс — в экранных 800x450 (после ctx.restore()).
+const RW = 800, RH = 450;
+
+// Мир рисуется с отдалением RPG_ZOOM (герои/монстры в 2 раза крупнее — стены выглядят тоньше).
+// Экранные координаты интерфейса (800x450) <-> мировые пиксели (с учётом камеры):
+function rpgScreenToWorld(mx, my, camX, camY) {
+  return { x: (mx - RW / 2) / RPG_ZOOM + camX, y: (my - RH / 2) / RPG_ZOOM + camY };
+}
+function rpgWorldToScreen(wx, wy, camX, camY) {
+  return { x: (wx - camX) * RPG_ZOOM + RW / 2, y: (wy - camY) * RPG_ZOOM + RH / 2 };
+}
+
+function isoRx(r) { return r * Math.SQRT2 * (TW / 2); }    // радиус круга r тайлов по экрану X
+function isoRy(r) { return r * Math.SQRT2 * (TH / 2); }    // ... и по экрану Y (эллипс 2:1)
+
+// ---- Спрайт сущности с тенью: кадр анимации, отражение, «вспышка» при попадании ----
+function drawSpriteEnt(def, anim, t, sx, sy, flip, flash) {
+  const f = rpgFrame(def, anim, t);
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy + 2, Math.max(9, f.w * 0.3), Math.max(4, f.w * 0.13), 0, 0, Math.PI * 2);
+  ctx.fill();
+  const img = flash ? f.flash : (flip ? f.flipped : f.normal);
+  const off = 6 * rpgKindMul(def);                 // низ спрайта чуть ниже опорной точки (крупные — пропорционально)
+  ctx.drawImage(img, Math.round(sx - f.w / 2), Math.round(sy - f.h + off));
+}
+
+// ---- Земля: кэш карты ЧАНКАМИ (рисуются только видимые куски; карта может быть большой) ----
+function drawTerrain(map, vx, vy) {
+  if (typeof vx !== 'number') {           // совместимость: без центра вида рисуем чанками вокруг (0,0)
+    vx = 0; vy = 0;
+  }
+  drawTerrainChunks(map, vx, vy);
+}
+
+// ---- Объекты: геометрия и отрисовка (общая для боя, редактора уровней и редактора зданий) ----
+// Стена/колонна стоит на ромбе тайла (низ спрайта — нижний угол ромба, artOx/artOy — сдвиг в px арта);
+// КРЫША — шатровая/двускатная (как у хижины): поднята на высоту стен по o.h (1..4 → 44/88/132/176 px),
+// а ряд, отстоящий от конька на d клеток, опускается на d*ROOF_SLOPE (mapRoofSlope) — крыша-трапеция;
+// ДЕКОР — на передней грани стены: плоский спрайт наклоняется по изометрии грани (shear 2:1).
+// Ковёр/кувшинки (def.oy) — привязка низа спрайта к нижнему углу ромба тайла.
+const ROOF_SLOPE = 13;                         // px на ряд спуска от конька (крыша-скат)
+function propGeom(o, def, md, f, sx, sy, map) {
+  const sc = (md.scale || RPG_PIX) * rpgKindMul(md);
+  const ax = (def.artOx || 0) * sc, ay = (def.artOy || 0) * sc;
+  if (def.decor) {
+    // декор висит на стене: чем выше стена в этой клетке (o.h стены 1..4), тем выше поднят (уровень 1 → up)
+    let lvl = propLvl(o);
+    const mp = map || (typeof rg !== 'undefined' && rg ? rg.map : null);
+    if (mp && mp.ocells) {
+      const cell = mp.ocells[Math.round(o.y) * mp.w + Math.round(o.x)] || [];
+      for (let i = 0; i < cell.length; i++) {
+        const q = cell[i], qd = RPG_PROPS[q.k];
+        if (q !== o && qd && qd.wall) { lvl = Math.max(lvl, propLvl(q)); break; }
+      }
+    }
+    const up = (def.up || 0) + (lvl - 1) * 26;
+    const by = sy + TH / 2 - up - f.h, face = (def.face === 1 || o.f === 1) ? 1 : -1;
+    return { x: sx, y: by, shear: face, f: f,
+      rect: { l: sx - f.w, t: by - f.w * 0.5, r: sx + f.w, b: sy + TH / 2 - up } };
+  }
+  if (def.wall || def.roof) {
+    let lift = def.roof ? (propWallH(o) - (def.roofThk || 0)) * 2 : 0;
+    if (def.roof) {                              // скаты крыши: чем дальше ряд от конька, тем ниже (крыша-трапеция)
+      const mp = map || (typeof rg !== 'undefined' && rg ? rg.map : null);
+      const sl = mp ? mapRoofSlope(mp) : null;
+      const tj = Math.round(o.y), ti = Math.round(o.x);
+      if (sl && ti >= 0 && tj >= 0 && ti < mp.w && tj < mp.h) {
+        const dd = sl[tj * mp.w + ti];
+        if (dd > 0) lift -= dd * ROOF_SLOPE;
+      }
+    }
+    const x = Math.round(sx - f.w / 2 + ax), y = Math.round(sy + TH / 2 - f.h + ay - lift);
+    return { x: x, y: y, f: f, rect: { l: x, t: y, r: x + f.w, b: y + f.h } };
+  }
+  const off = def.oy != null ? def.oy : 6 * rpgKindMul(def);
+  const x = Math.round(sx - f.w / 2 + ax), y = Math.round(sy - f.h + off + ay);
+  return { x: x, y: y, f: f, rect: { l: x, t: y, r: x + f.w, b: y + f.h } };
+}
+function drawPropGeom(g) {
+  if (!g.shear) { ctx.drawImage(g.f.normal, g.x, g.y); return; }
+  ctx.save();
+  ctx.transform(g.shear === 1 ? -1 : 1, -0.5, 0, 1, g.x, g.y);      // наклон по грани стены (изометрия 2:1)
+  ctx.drawImage(g.shear === 1 ? g.f.flipped : g.f.normal, 0, 0);
+  ctx.restore();
+}
+// Тень под блоком-стеной (мягкое пятно на ромбе тайла)
+function drawPropShadow(g) {
+  ctx.fillStyle = 'rgba(0,0,0,0.26)';
+  ctx.beginPath();
+  ctx.ellipse(g.x + g.f.w / 2, g.y + g.f.h - TH / 2 + 2, g.f.w * 0.42, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+// Область вокруг героя: высокие объекты ВПЕРЕДИ (стены, дома, деревья) становятся полупрозрачными,
+// чтобы герой не терялся за ними (как в Diablo/CRPG: «cutout» вокруг персонажа).
+// Радиус расширен в 1.5 раза (было 164 → 246): в здании видно больше помещения.
+const OCCL_R = 246;
+const OCCL_R_IN = 150;                         // «внутри здания»: стены рядом становятся ещё прозрачнее (видно, что внутри)
+function occAlphaRect(rc, hx, hy) {
+  const cx = clamp(hx, rc.l, rc.r), cy = clamp(hy, rc.t, rc.b);
+  const d = Math.hypot(hx - cx, hy - cy);
+  if (d >= OCCL_R) return 1;
+  return 0.22 + 0.78 * (d / OCCL_R);
+}
+// Все объекты карты в мировых координатах (редакторы уровней и зданий рисуют так же, как бой)
+function drawMapObjects(map, t) {
+  const elist = [];
+  for (let i = 0; i < map.objects.length; i++) {
+    const o = map.objects[i];
+    if (o.dead) continue;
+    const def = RPG_PROPS[o.k];
+    if (def) elist.push({ o: o, def: def, y: entSY(o), lay: propLayer(o), z: propZ(def) });
+  }
+  elist.sort(function (a, b) { return (a.lay - b.lay) || (a.y - b.y) || (a.z - b.z); });
+  for (let i = 0; i < elist.length; i++) {
+    const o = elist[i].o, def = elist[i].def;
+    const md = RPG_MODELS[propModelId(map, o) || def.model];
+    if (!md) continue;
+    const f = rpgFrame(md, def.anim || 'idle', t);
+    const g = propGeom(o, def, md, f, entSX(o), entSY(o), map);
+    if (def.wall) drawPropShadow(g);
+    drawPropGeom(g);
+  }
+}
+
+// ---- Светящаяся точка/след снаряда ----
+function drawProjectiles() {
+  for (let i = 0; i < rg.proj.length; i++) {
+    const p = rg.proj[i];
+    const def = PROJ_DEF[p.kind] || PROJ_DEF.arrow;
+    const sx = entSX(p), sy = entSY(p) - 26;
+    const sz = def.size * 2;                         // снаряды крупнее вместе с героями
+    if (def.len > 0) {
+      const l = Math.hypot(p.vx, p.vy) || 1;
+      const ex = entSX({ x: p.x - p.vx / l * def.len, y: p.y - p.vy / l * def.len });
+      const ey = entSY({ x: p.x - p.vx / l * def.len, y: p.y - p.vy / l * def.len }) - 26;
+      ctx.strokeStyle = def.trail;
+      ctx.lineWidth = sz + 2;
+      ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(sx, sy); ctx.stroke();
+      ctx.strokeStyle = def.col;
+      ctx.lineWidth = sz - 1;
+      ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(sx, sy); ctx.stroke();
+    } else {
+      ctx.fillStyle = def.trail;
+      ctx.globalAlpha = 0.5;
+      ctx.beginPath(); ctx.arc(sx, sy, sz * 0.9, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = def.col;
+      ctx.beginPath(); ctx.arc(sx, sy, sz * 0.55, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
+// ---- Эффекты: телеграфы, круги, взрывы, дуги, лечение ----
+function drawFx() {
+  for (let i = 0; i < rg.fx.length; i++) {
+    const f = rg.fx[i];
+    const k = Math.min(1, f.t / f.dur);
+    const sx = entSX(f), sy = entSY(f);
+    if (f.kind === 'tele') {
+      ctx.globalAlpha = 0.25 + 0.25 * k;
+      ctx.fillStyle = f.col;
+      ctx.beginPath(); ctx.ellipse(sx, sy, isoRx(f.r), isoRy(f.r), 0, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = f.col; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.ellipse(sx, sy, isoRx(f.r) * (0.4 + 0.6 * k), isoRy(f.r) * (0.4 + 0.6 * k), 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (f.kind === 'ring' || f.kind === 'heal') {
+      ctx.globalAlpha = 1 - k;
+      ctx.strokeStyle = f.col; ctx.lineWidth = 8;
+      ctx.beginPath(); ctx.ellipse(sx, sy, isoRx(f.r) * (0.35 + 0.65 * k), isoRy(f.r) * (0.35 + 0.65 * k), 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (f.kind === 'boom') {
+      ctx.globalAlpha = (1 - k) * 0.8;
+      ctx.fillStyle = f.col;
+      ctx.beginPath(); ctx.ellipse(sx, sy, isoRx(f.r) * (0.35 + 0.75 * k), isoRy(f.r) * (0.35 + 0.75 * k), 0, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    } else if (f.kind === 'arc') {
+      // дуга удара в направлении взгляда героя (ang — угол в осях тайлов, span — ширина сектора)
+      ctx.globalAlpha = (1 - k) * 0.85;
+      ctx.strokeStyle = f.col; ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      if (typeof f.ang === 'number') {
+        const span = f.span || 1.15;
+        ctx.beginPath();
+        for (let i = 0; i <= 12; i++) {
+          const a = f.ang - span / 2 + span * i / 12;
+          const tx = f.x + Math.cos(a) * f.r, ty = f.y + Math.sin(a) * f.r;
+          const px = (tx - ty) * (TW / 2), py = (tx + ty) * (TH / 2) + TH / 2;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      } else {
+        ctx.beginPath(); ctx.ellipse(sx, sy, isoRx(f.r), isoRy(f.r), 0, -0.9, 0.9); ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+
+// ---- Всплывающие числа (урон, золото, лечение) ----
+function drawFloats() {
+  for (let i = 0; i < rg.floats.length; i++) {
+    const f = rg.floats[i];
+    const sx = entSX(f) + f.ox * 2, sy = entSY(f) - 52 - f.t * 68;
+    ctx.globalAlpha = Math.max(0, 1 - (f.t / f.dur) * (f.t / f.dur));
+    text(f.txt, sx, sy, 24, f.col, 'center');
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ---- Полосы HP над монстрами/героями ----
+function drawHpBar(m) {
+  if (m.hp >= m.maxHp && !m.aggro) return;
+  const sx = entSX(m), sy = entSY(m), w = m.boss ? 152 : Math.min(92, 40 + m.maxHp * 0.24), h = m.boss ? 12 : 8;
+  const y = sy - (m.boss ? 184 : 88);
+  const k = Math.max(0, Math.min(1, m.hp / m.maxHp));
+  ctx.fillStyle = 'rgba(6,10,14,0.85)';
+  ctx.fillRect(sx - w / 2 - 2, y - 2, w + 4, h + 4);
+  ctx.fillStyle = '#3a2530';
+  ctx.fillRect(sx - w / 2, y, w, h);
+  ctx.fillStyle = m.boss ? '#e0483a' : (k > 0.5 ? '#c8483a' : '#e8a03a');
+  ctx.fillRect(sx - w / 2, y, w * k, h);
+}
+
+// ---- Тень/кольцо под ведомым героем ----
+function drawLeadRing(h) {
+  const sx = entSX(h), sy = entSY(h);
+  ctx.strokeStyle = h.dead ? '#7a3030' : '#ffd24a';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(sx, sy + 3, 40, 18, 0, 0, Math.PI * 2); ctx.stroke();
+}
+
+// ---- Виньетка (тёмные края — настроение Diablo) ----
+let rpgVig = null;
+function drawVignette() {
+  if (!rpgVig) {
+    rpgVig = ctx.createRadialGradient(RW / 2, RH / 2, RH * 0.36, RW / 2, RH / 2, RH * 0.98);
+    rpgVig.addColorStop(0, 'rgba(0,0,0,0)');
+    rpgVig.addColorStop(1, 'rgba(0,0,0,0.62)');
+  }
+  ctx.fillStyle = rpgVig;
+  ctx.fillRect(0, 0, RW, RH);
+}
+function rpgHpColor(r) { return r > 0.5 ? '#4fd457' : r > 0.25 ? '#e8c341' : '#e05252'; }
+
+// ---- Камера: плавно едет за ведомым героем (изометрия, без вращения) ----
+function camUpdate(dt) {
+  const lead = rg.heroes[rg.leader] || rg.heroes[0];
+  if (!lead) return;
+  const tx = entSX(lead), ty = entSY(lead) - 32;
+  if (!rg.cam.init) { rg.cam.x = tx; rg.cam.y = ty; rg.cam.init = true; return; }
+  const k = Math.min(1, dt * 6.5);
+  rg.cam.x += (tx - rg.cam.x) * k;
+  rg.cam.y += (ty - rg.cam.y) * k;
+}
+
+// ---- Индикатор прицела: куда смотрит ведомый герой (курсор мыши / джойстик прицела) ----
+function drawAimIndicator(lead) {
+  if (!lead || lead.dead || rg.menu) return;
+  if (typeof aimDir !== 'function') return;
+  const aim = aimDir(lead);
+  if (!aim) return;
+  const c = lead.def, basic = c.basic;
+  if (!basic) return;
+  const range = basic.range || c.range;
+  const ang = Math.atan2(aim.y, aim.x);
+  const toS = function (tx, ty) { return { x: (tx - ty) * (TW / 2), y: (tx + ty) * (TH / 2) + TH / 2 }; };
+  if (basic.kind === 'melee' || basic.kind === 'cleave') {
+    const span = basic.arc || 1.15;
+    ctx.beginPath();
+    const p0 = toS(lead.x, lead.y);
+    ctx.moveTo(p0.x, p0.y);
+    for (let i = 0; i <= 12; i++) {
+      const a = ang - span / 2 + span * i / 12;
+      const p = toS(lead.x + Math.cos(a) * range, lead.y + Math.sin(a) * range);
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,230,106,0.12)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,230,106,0.46)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  } else {
+    const p0 = toS(lead.x, lead.y), p1 = toS(lead.x + aim.x * range, lead.y + aim.y * range);
+    ctx.strokeStyle = 'rgba(255,230,106,0.40)';
+    ctx.lineWidth = 4;
+    if (ctx.setLineDash) ctx.setLineDash([14, 12]);
+    ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+    if (ctx.setLineDash) ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255,230,106,0.5)';
+    ctx.beginPath(); ctx.arc(p1.x, p1.y, 9, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// ---- Переход на следующую карту (лодка / скальный проход): пульсирующее кольцо-указатель и подсказка F ----
+function drawExitMarker(lead) {
+  const o = rg.exit;
+  if (!o) return;
+  const sx = entSX(o), sy = entSY(o);
+  const k = 0.5 + 0.5 * Math.sin(rg.t * 4);
+  ctx.strokeStyle = 'rgba(255,220,106,' + (0.3 + 0.45 * k) + ')';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.ellipse(sx, sy + 4, 58 + k * 12, 26 + k * 6, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  if (lead && Math.hypot(lead.x - o.x, lead.y - o.y) < 3.4) {
+    text('F — ПЕРЕЙТИ ДАЛЬШЕ', sx, sy - 118, 22, '#ffe66a', 'center');
+  }
+}
+
+// ---- Кадр боя: земля → объекты и сущности по глубине и слою → снаряды → эффекты → цифры → HUD ----
+// Мир рисуется с отдалением RPG_ZOOM (в половину пикселя): герои/монстры крупные, стены и тайлы «тоньше».
+function renderPlay(dt) {
+  const map = rg.map;
+  ctx.fillStyle = '#070a0d';
+  ctx.fillRect(0, 0, RW, RH);
+  if (!map) return;
+  camUpdate(dt);
+  let shx = 0, shy = 0;
+  if (rg.shake > 0) { shx = (Math.random() - 0.5) * 14 * rg.shake; shy = (Math.random() - 0.5) * 14 * rg.shake; }
+  const Z = RPG_ZOOM;
+  ctx.save();
+  ctx.translate(Math.round(RW / 2 + shx), Math.round(RH / 2 + shy));
+  ctx.scale(Z, Z);
+  ctx.translate(-rg.cam.x, -rg.cam.y);
+  drawTerrain(map, rg.cam.x, rg.cam.y);
+  const hvw = RW / (2 * Z), hvh = RH / (2 * Z);
+  const vx0 = rg.cam.x - hvw - 220, vx1 = rg.cam.x + hvw + 220;
+  const vy0 = rg.cam.y - hvh - 260, vy1 = rg.cam.y + hvh + 380;   // высокие деревья/стены видны и снизу
+  const list = [];
+  for (let i = 0; i < map.objects.length; i++) {
+    const o = map.objects[i];
+    if (o.dead) continue;
+    const def = RPG_PROPS[o.k];
+    if (!def) continue;
+    const sx = entSX(o), sy = entSY(o);
+    if (sx < vx0 || sx > vx1 || sy < vy0 || sy > vy1) continue;
+    list.push({ y: sy, lay: propLayer(o), z: propZ(def), type: 'prop', o: o, def: def, sx: sx, sy: sy });
+  }
+  for (let i = 0; i < rg.heroes.length; i++) {
+    const h = rg.heroes[i];
+    list.push({ y: entSY(h), lay: 2, type: 'hero', h: h, sx: entSX(h), sy: entSY(h) });
+  }
+  for (let i = 0; i < rg.monsters.length; i++) {
+    const m = rg.monsters[i];
+    if (!m.alive) continue;
+    const sx = entSX(m), sy = entSY(m);
+    if (sx < vx0 - 140 || sx > vx1 + 140 || sy < vy0 - 140 || sy > vy1 + 140) continue;
+    list.push({ y: sy, lay: 2, type: 'mon', m: m, sx: sx, sy: sy });
+  }
+  // слой объекта (1 — задний план, 2 — обычный, 3 — передний) + глубина по Y, затем стена/декор/крыша
+  list.sort(function (a, b) { return (a.lay - b.lay) || (a.y - b.y) || ((a.z || 0) - (b.z || 0)); });
+  const lead = rg.heroes[rg.leader] || rg.heroes[0];
+  let leadSX = 0, leadSY = 0, hidRoofG = 0;
+  if (lead) { leadSX = entSX(lead); leadSY = entSY(lead); }
+  if (lead) {
+    // герой ВНУТРИ здания (стоит на клетке под крышей) → крыша всего этого здания исчезает, видно помещение
+    const rgm = mapRoofGroups(map);
+    const ltx = Math.round(lead.x), lty = Math.round(lead.y);
+    if (rgm && mapIn(map, ltx, lty)) hidRoofG = rgm[lty * map.w + ltx] || 0;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    if (it.type === 'prop') {
+      const mid = propModelId(map, it.o) || it.def.model;
+      const md = RPG_MODELS[mid];
+      if (!md) continue;
+      if (it.def.roof && hidRoofG) {                              // крыша здания, внутри которого герой, не рисуется
+        const txi = Math.round(it.o.x), tyi = Math.round(it.o.y);
+        if (mapIn(map, txi, tyi) && map.roofG && map.roofG[tyi * map.w + txi] === hidRoofG) continue;
+      }
+      const f = rpgFrame(md, it.def.anim || 'idle', rg.t);
+      const g = propGeom(it.o, it.def, md, f, it.sx, it.sy, map);
+      let alpha = 1;
+      if (lead && it.def.tall && it.sy > leadSY - 6) {
+        alpha = occAlphaRect(g.rect, leadSX, leadSY - 36);
+        if (hidRoofG && alpha > 0.1) {                            // внутри здания стены-перекрытия почти прозрачны
+          const hx = clamp(leadSX, g.rect.l, g.rect.r), hy = clamp(leadSY - 36, g.rect.t, g.rect.b);
+          if (Math.hypot(leadSX - hx, leadSY - 36 - hy) < OCCL_R_IN) alpha = Math.min(alpha, 0.12);
+        }
+      }
+      if (alpha < 1) ctx.globalAlpha = alpha;
+      if (it.def.wall) drawPropShadow(g);
+      drawPropGeom(g);
+      if (alpha < 1) ctx.globalAlpha = 1;
+    } else if (it.type === 'hero') {
+      const h = it.h;
+      if (h === lead) drawLeadRing(h);
+      if (h.dead) {
+        ctx.globalAlpha = 0.45;
+        drawSpriteEnt(h.def, 'idle', 0, it.sx, it.sy, h.flip, true);
+        ctx.globalAlpha = 1;
+      } else {
+        drawSpriteEnt(h.def, h.anim || 'idle', h.animT, it.sx, it.sy, h.flip, h.hitFlash > 0);
+      }
+    } else {
+      const m = it.m;
+      const md = RPG_MODELS[m.def.model];
+      if (md) drawSpriteEnt(md, m.anim || 'idle', m.animT, it.sx, it.sy, m.flip, m.hitFlash > 0);
+      if (m.boss && m.phase === 2) {
+        ctx.strokeStyle = 'rgba(255,64,48,0.7)';
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.ellipse(it.sx, it.sy + 3, 60, 26, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      drawHpBar(m);
+    }
+  }
+  drawAimIndicator(lead);
+  drawProjectiles();
+  drawFx();
+  drawFloats();
+  drawExitMarker(lead);
+  ctx.restore();
+  drawVignette();
+  drawHud();
+}
+
+
+// ---- HUD: отряд, полоса босса, квест, умения, ресурсы, подсказки, миникарта ----
+function drawHud() {
+  const lead = rg.heroes[rg.leader] || rg.heroes[0];
+  if (!lead) return;
+  for (let i = 0; i < rg.heroes.length; i++) {         // отряд (слева сверху)
+    const h = rg.heroes[i];
+    const x = 12, y = 10 + i * 54, sel = i === rg.leader;
+    ctx.fillStyle = sel ? 'rgba(35,48,63,0.92)' : 'rgba(13,20,30,0.86)';
+    ctx.fillRect(x, y, 236, 48);
+    ctx.strokeStyle = sel ? '#ffd24a' : '#22303f';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 1, y + 1, 234, 46);
+    const f = rpgFrame(h.def, 'idle', rg.t);
+    ctx.drawImage(f.normal, x + 6, y + 5, 26, 36);
+    text(h.name.slice(0, 7) + ' ' + h.level, x + 38, y + 4, 10, sel ? '#ffe66a' : '#c8d4e2');
+    drawBar(x + 44, y + 22, 128, 8, h.hp / h.maxHp, rpgHpColor(h.hp / h.maxHp));
+    drawBar(x + 44, y + 38, 128, 5, h.mp / h.maxMp, '#5a9ae0');
+    if (h.points > 0) text('+' + h.points + ' ОЧК', x + 176, y + 6, 9, '#8fe6a0');
+    if (h.dead) text('ПАЛ ' + Math.ceil(h.downT) + 'с', x + 176, y + 6, 9, '#ff6a5a');
+  }
+  const b = rg.boss;                                   // полоса босса (сверху по центру)
+  if (b && b.alive) {
+    text(b.def.name, RW / 2, 10, 13, '#ffd8c8', 'center');
+    drawBar(RW / 2 - 160, 30, 320, 12, b.hp / b.maxHp, b.phase === 2 ? '#ff5030' : '#c8483a');
+    ctx.fillStyle = '#ffe66a';
+    ctx.fillRect(RW / 2 - 1, 30, 2, 12);               // засечка фазы (50%)
+  }
+  ctx.fillStyle = 'rgba(13,20,30,0.86)';               // квест (справа сверху)
+  ctx.fillRect(RW - 236, 10, 226, 52);
+  const qp = questProgress();
+  if (qp) {
+    text('КВЕСТ: ' + qp.q.title, RW - 230, 15, 9, '#ffe66a');
+    text(qp.q.desc.slice(0, 36), RW - 230, 29, 9, '#c8d4e2');
+    text(qp.cur + ' / ' + qp.need, RW - 230, 43, 10, '#8fe6a0');
+  } else {
+    text('ВСЕ КВЕСТЫ ВЫПОЛНЕНЫ', RW - 230, 26, 10, '#8fe6a0');
+  }
+  if (rg.msgT > 0 && rg.msg) text(rg.msg, RW / 2, 62, 14, '#ffe66a', 'center');
+  if (typeof net !== 'undefined' && net.on) {          // сетевая игра: транспорт и пинг
+    const nt = 'СЕТЬ: ' + (net.relay ? 'РЕЛЕЙ' : 'P2P') + ' · PING ' + net.rtt + ' МС · ' +
+      (net.role === 'host' ? 'ХОСТ (' + net.roster.length + ' ИГР.)' : 'КЛИЕНТ');
+    text(nt, RW - 230, 66, 8, '#7fd4ff');
+  }
+  // умения (снизу по центру): ИЗУЧЕННЫЕ абилки героя (Q/E/R) с рангами и перезарядкой
+  const slots = [];
+  for (let i = 0; i < ABIL_SLOTS.length; i++) {
+    const sk = heroSkill(lead, ABIL_SLOTS[i]);
+    if (sk) slots.push({ k: ABIL_SLOTS[i], sk: sk, key: ABIL_KEYS[ABIL_SLOTS[i]], rank: (lead.skills[i] || {}).rank || 1 });
+  }
+  const sw = 114, gap = 8, totalW = slots.length * sw + Math.max(0, slots.length - 1) * gap;
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i], sk = s.sk;
+    const bx = RW / 2 - totalW / 2 + i * (sw + gap), by = RH - 52;
+    ctx.fillStyle = 'rgba(13,20,30,0.88)';
+    ctx.fillRect(bx, by, sw, 42);
+    ctx.strokeStyle = lead.cd[s.k] > 0 ? '#3a4a5c' : (lead.mp < (sk.mp || 0) ? '#6a3a3a' : '#7fa8d8');
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx + 1, by + 1, sw - 2, 40);
+    text('[' + s.key + '] ' + sk.name.slice(0, 11) + (s.rank > 1 ? ' ' + s.rank : ''), bx + 6, by + 5, 9, '#e6eef8');
+    text(sk.mp ? ('МАНА ' + sk.mp) : 'ГОТОВО', bx + 6, by + 26, 9, sk.mp ? '#7fb0e0' : '#8fe6a0');
+    if (lead.cd[s.k] > 0) {
+      const ratio = Math.max(0, Math.min(1, lead.cd[s.k] / (sk.cd || 1)));
+      ctx.fillStyle = 'rgba(6,10,14,0.7)';
+      ctx.fillRect(bx + 2, by + 2, sw - 4, Math.round(38 * ratio));
+      text(lead.cd[s.k].toFixed(1), bx + sw - 28, by + 14, 11, '#ffe66a');
+    }
+  }
+  if (lead.abilPts > 0) {                              // есть неиспользованный выбор умения (каждые 3 уровня)
+    uiBtn(RW / 2 - 118, RH - 78, 236, 22, 'ВЫБРАТЬ УМЕНИЕ (+' + lead.abilPts + ') [T]', 'openAbil', null, { size: 9 });
+  }
+  text('ЗОЛОТО ' + rg.loot.gold, 14, RH - 22, 11, '#ffd24a');
+  let mx = 112;
+  for (const k in MATERIALS) {
+    const n = rg.loot.mats[k] || 0;
+    if (!n) continue;
+    text(MATERIALS[k].name.slice(0, 5) + ' ' + n, mx, RH - 22, 10, MATERIALS[k].col);
+    mx += 74;
+  }
+  if (rg.touch.on) {
+    text('ЛЕВЫЙ ДЖОЙСТИК — БЕГ · ПРАВЫЙ ДЖОЙСТИК — ПРИЦЕЛ И АТАКА · Q/E — УМЕНИЯ · F — ДЕЙСТВИЕ · II — ПАУЗА',
+      14, RH - 38, 8, '#7f95ae');
+  } else {
+    text('WASD/ЛКМ — идти · ПРОБЕЛ — атака В СТОРОНУ КУРСОРА · Q/E — умения · F — действие · C — герой · V — кузница · J — квесты · Tab — сменить · Esc — пауза',
+      14, RH - 38, 8, '#7f95ae');
+  }
+  if (rg.map) {                                        // миникарта (снизу справа; на сенсоре — выше, чтобы не мешать джойстику)
+    const mm = mapMiniCanvas(rg.map);
+    const bx = RW - 104, by = rg.touch.on ? 70 : RH - 104;
+    ctx.fillStyle = 'rgba(6,10,14,0.9)';
+    ctx.fillRect(bx - 4, by - 4, 96, 96);
+    ctx.drawImage(mm, bx, by, 88, 88);
+    ctx.strokeStyle = '#22303f'; ctx.lineWidth = 2; ctx.strokeRect(bx - 4, by - 4, 96, 96);
+    const sxk = 88 / rg.map.w, syk = 88 / rg.map.h;
+    for (let i = 0; i < rg.monsters.length; i++) {
+      const m = rg.monsters[i];
+      if (!m.alive) continue;
+      ctx.fillStyle = m.boss ? '#ff4030' : '#e06050';
+      const s = m.boss ? 4 : 2;
+      ctx.fillRect(bx + m.x * sxk - s / 2, by + m.y * syk - s / 2, s, s);
+    }
+    for (let i = 0; i < rg.heroes.length; i++) {
+      const h = rg.heroes[i];
+      if (h.dead) continue;
+      ctx.fillStyle = i === rg.leader ? '#ffd24a' : '#8fe6a0';
+      ctx.fillRect(bx + h.x * sxk - 1.5, by + h.y * syk - 1.5, 3, 3);
+    }
+  }
+}
+

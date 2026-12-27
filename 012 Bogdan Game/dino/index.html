@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#070a10">
+<title>ДИНО: Три Мира</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #070a10; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none; overscroll-behavior: none;
+  }
+  #stage {
+    position: fixed; inset: 0;
+    display: grid; place-items: center;
+    /* вырез/чёлка телефона: канвас не залезает под safe-area */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    box-sizing: border-box;
+  }
+  #game {
+    /* vh — фолбэк, dvh — чтобы адресная строка/панели браузера не обрезали канвас */
+    width: min(100vw, calc(100vh * 16 / 9));
+    width: min(100vw, calc(100dvh * 16 / 9));
+    height: min(100vh, calc(100vw * 9 / 16));
+    height: min(100dvh, calc(100vw * 9 / 16));
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    -ms-interpolation-mode: nearest-neighbor;
+    display: block;
+    background: #000;
+    box-shadow: 0 0 0 3px #16202c, 0 0 60px rgba(0, 0, 0, 0.9);
+    touch-action: none;
+  }
+  /* подсказка в портретной ориентации (сама игра — горизонтальная 16:9) */
+  #rot {
+    display: none; position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 0;
+    text-align: center; font: 14px/18px "Lucida Console", monospace; color: #ffe66a;
+    background: rgba(7, 10, 16, 0.85); z-index: 5; pointer-events: none;
+  }
+  @media (orientation: portrait) and (max-width: 900px) { #rot { display: block; } }
+  /* фиксация ориентации из настроек: поворот канваса на 90° */
+  body.lock #rot { display: none; }
+  #stage.rot90 #game {
+    width: min(100vh, calc(100vw * 16 / 9));
+    width: min(100dvh, calc(100vw * 16 / 9));
+    height: min(100vw, calc(100vh * 9 / 16));
+    height: min(100vw, calc(100dvh * 9 / 16));
+    transform: rotate(90deg);
+  }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" width="800" height="450"></canvas></div>
+<div id="rot">↻ ПОВЕРНИ УСТРОЙСТВО ГОРИЗОНТАЛЬНО - ИГРА 16:9</div>
+<script src="../common/util.js"></script>
+<script src="../common/sprite.js"></script>
+<script src="../common/ui.js"></script>
+<script src="../common/audio.js"></script>
+<script src="../common/net-transport.js"></script>
+<script src="js/const.js"></script>
+<script src="js/sprite-art.js"></script>
+<script src="js/world.js"></script>
+<script src="js/data.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/state.js"></script>
+<script src="js/logic.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/net.js"></script>
+<script src="js/input.js"></script>
+</body>
+</html>
