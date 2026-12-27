@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#070a10">
+<title>ВЫБОР РЕЖИМА</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: radial-gradient(circle at 50% 30%, #101a26 0%, #070a10 70%);
+    overflow: hidden; -webkit-user-select: none; user-select: none;
+    font-family: "Lucida Console", "Courier New", monospace;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #wrap {
+    height: 100%; box-sizing: border-box;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  }
+  h1 { color: #ffe66a; font-size: 20px; letter-spacing: 2px; margin: 0; text-shadow: 2px 2px 0 #08101a; }
+  .hint { color: #7f95ae; font-size: 11px; text-align: center; line-height: 16px; }
+  #cards { display: flex; flex-wrap: wrap; gap: 18px; justify-content: center; padding: 0 12px; }
+  .card {
+    width: 300px; box-sizing: border-box; padding: 16px;
+    background: #0d141e; color: #dfe9f2; text-decoration: none;
+    border: 4px solid #22303f; box-shadow: 0 0 0 4px #070a10, 0 10px 30px rgba(0,0,0,.6);
+    transition: border-color .12s, transform .12s, background .12s;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .card:hover, .card.sel { border-color: #ffe66a; background: #131d2a; transform: translateY(-2px); }
+  .card .title { font-size: 16px; font-weight: bold; color: #ffe66a; letter-spacing: 1px; }
+  .card .sub { font-size: 11px; color: #9fb3c8; line-height: 16px; }
+  .card .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .card .tag { font-size: 10px; color: #08101a; background: #7fa8d8; padding: 2px 6px; }
+  .card.rpg .tag { background: #d8a07f; }
+  .card .art { height: 64px; display: flex; align-items: center; justify-content: center; font-size: 28px; letter-spacing: 6px; }
+  .card .go { font-size: 12px; color: #8fe6a0; }
+  #ver { position: fixed; right: 10px; bottom: 8px; color: #46586c; font-size: 10px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>ВО ЧТО ИГРАЕМ?</h1>
+  <div id="cards">
+    <a class="card dino" href="dino/index.html" data-i="0">
+      <div class="art">🦖</div>
+      <div class="title">ДИНО: ТРИ МИРА</div>
+      <div class="sub">Пиксельный раннер-аркада: дино или фиолетовая жаба идут по 10 биомам,
+        бьют монстров, каждые 10 убийств — босс с супер-атаками, за победу — перк. Кооп на двоих по сети.</div>
+      <div class="tags"><span class="tag">АРКАДА</span><span class="tag">10 БИОМОВ</span><span class="tag">БОССЫ</span><span class="tag">КООП 2 ИГРОКА</span></div>
+      <div class="go">▶ ИГРАТЬ</div>
+    </a>
+    <a class="card rpg" href="rpg/index.html" data-i="1">
+      <div class="art">⚔</div>
+      <div class="title">РОЛЕВАЯ: ПРОКЛЯТИЕ БЕЗУМНОГО КОРОЛЯ</div>
+      <div class="sub">Изометрия как в Diablo 3: отряд из 1–3 героев (воин, лучник, маг, целитель) против
+        10 видов монстров и босса — Безумного Короля. Большая карта 88×88 из 20 частей, кооп 2–3 игрока по сети,
+        разрушаемые объекты и простреливаемые укрытия, 3 тира крафта, редактор уровней и персонажей.</div>
+      <div class="tags"><span class="tag">ACTION-RPG</span><span class="tag">КООП 2–3</span><span class="tag">КВЕСТЫ</span><span class="tag">КРАФТ 3 ТИРА</span><span class="tag">РЕДАКТОРЫ</span></div>
+      <div class="go">▶ ИГРАТЬ</div>
+    </a>
+  </div>
+  <div class="hint">← → выбор · Enter — открыть · мышь/тап по карточке</div>
+</div>
+<div id="ver">v2.9.3</div>
+<script>
+(function () {
+  'use strict';
+  const cards = Array.prototype.slice.call(document.querySelectorAll('.card'));
+  let sel = 0;
+  function draw() {
+    cards.forEach(function (c, i) { c.classList.toggle('sel', i === sel); });
+  }
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'KeyA' || e.code === 'KeyD') {
+      sel = (sel + (e.code === 'ArrowLeft' || e.code === 'KeyA' ? cards.length - 1 : 1)) % cards.length;
+      draw();
+      if (e.preventDefault) e.preventDefault();
+    } else if (e.code === 'Enter' || e.code === 'Space') {
+      if (e.preventDefault) e.preventDefault();
+      window.location.href = cards[sel].getAttribute('href');
+    }
+  });
+  cards.forEach(function (c, i) {
+    c.addEventListener('mouseenter', function () { sel = i; draw(); });
+  });
+  draw();
+})();
+</script>
+</body>
+</html>
+
