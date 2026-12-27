@@ -7,8 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const code = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
-  .match(/<script>([\s\S]*?)<\/script>/)[1];
+const { runDino } = require('./lib/load-dino');
 const noop = function () {};
 
 function makeCtx() {
@@ -47,7 +46,7 @@ function boot(seed) {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(code, sandbox, { filename: 'game.js' });
+  runDino(vm, sandbox);
   return sandbox.window.DINO_DEBUG;
 }
 

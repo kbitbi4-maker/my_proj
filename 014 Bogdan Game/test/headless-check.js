@@ -8,11 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const htmlPath = path.join(__dirname, '..', 'index.html');
-const html = fs.readFileSync(htmlPath, 'utf8');
-const m = html.match(/<script>([\s\S]*?)<\/script>/);
-if (!m) throw new Error('Не найден <script> в index.html');
-const code = m[1];
+const { runDino } = require('./lib/load-dino');
 
 /* ---------- заглушки ---------- */
 const noop = function () {};
@@ -75,7 +71,7 @@ const sandbox = {
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(code, sandbox, { filename: 'game.js' });
+runDino(vm, sandbox);
 
 const D = sandbox.window.DINO_DEBUG;
 if (!D) throw new Error('DINO_DEBUG не создан');
@@ -491,7 +487,7 @@ console.log('\n=== 14. Тач-управление (экранные кнопк�
 D.start();
 game.enemies = []; game.projectiles = [];
 const btns = D.touchButtons();
-eq(btns.length, 6, 'шесть экранных кнопок (◀ ▶ дэш ▼ ▲ зубы)');
+eq(btns.length, 7, 'семь экранных кнопок у дино (◀ ▶ ▼ ⬆ дэш ▲ зубы)');
 ok(btns.every((b) => b.x >= 0 && b.x + b.w <= 800 && b.y >= 264 && b.y + b.h <= 450), 'кнопки в зоне больших пальцев, внутри экрана 800x450');
 ok(btns.filter((b) => b.id !== 'dash').every((b) => b.y >= 352), 'кнопки ходьбы/прыжка/атаки ниже линии земли');
 ok(btns.filter((b) => b.id === 'dash').every((b) => b.x > 600), 'кнопка дэша в правом кластере (под правый большой палец)');

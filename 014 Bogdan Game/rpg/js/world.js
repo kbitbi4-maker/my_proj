@@ -1,0 +1,677 @@
+/* ===================== «РОЛЕВАЯ»: МИР КАРТЫ И ЧАСТИ ===================== */
+// Карта (как уровни в Diablo 3): не «шум», а набор ГАНДМЕЙД-ЧАСТЕЙ (префабов) — лоскутов рельефа,
+// объектов и спавнов, собранных вручную и соединяемых в уровень. Любую часть можно переставить,
+// подправить кистью или пересобрать в редакторе уровней (rpg/js/editor.js).
+// Данные: tiles[y][x] — id тайла (RPG_TILES), objects [{k,x,y}] — объекты (RPG_PROPS),
+// spawns [{t,x,y,n}] — группы монстров, boss {t,x,y}, start {x,y}.
+const TILE_LEGEND = { '.': 'void', 'g': 'grass', 'G': 'darkgrass', 'd': 'dirt', 'c': 'cobble', 's': 'stone', 'w': 'water', '~': 'shallow', 'a': 'sand', 'r': 'rock' };
+const RPG_PARTS = {};                             // реестр частей карты (rpg/maps/parts.js)
+function RPGPart(id, def) { def.id = id; RPG_PARTS[id] = def; }
+
+function mapNew(w, h) {
+  const m = { name: 'КАРТА', w: w, h: h, tiles: [], objects: [], spawns: [], boss: null,
+              start: { x: 2, y: 2 }, solid: [], canvas: null, mini: null, cacheKey: 0 };
+  for (let y = 0; y < h; y++) {
+    const row = [];
+    for (let x = 0; x < w; x++) row.push('void');
+    m.tiles.push(row);
+  }
+  mapRebuild(m);
+  return m;
+}
+function mapIn(m, x, y) { return x >= 0 && y >= 0 && x < m.w && y < m.h; }
+function mapGet(m, x, y) { x = Math.round(x); y = Math.round(y); return mapIn(m, x, y) ? m.tiles[y][x] : 'void'; }
+function mapSet(m, x, y, id) {
+  x = Math.round(x); y = Math.round(y);
+  if (!mapIn(m, x, y)) return;
+  m.tiles[y][x] = id;
+  m.dirty = true;
+}
+// Пересчёт «твёрдых» клеток под объектами (дом, дерево, стена...) и сброс кэшей отрисовки.
+// map.ocells — быстрый поиск объекта по тайлу (снаряды/разрушаемые объекты): клетки хранят ссылки на объекты.
+function mapRebuild(map) {
+  map.solid = [];
+  for (let y = 0; y < map.h; y++) {
+    const row = [];
+    for (let x = 0; x < map.w; x++) row.push(false);
+    map.solid.push(row);
+  }
+  map.ocells = new Array(map.w * map.h);
+  map.roofCells = new Array(map.w * map.h);          // клетки под крышами зданий (для «крыша исчезает, когда герой внутри»)
+  map.roofRidgeCells = new Array(map.w * map.h);     // клетки конька крыш (от них считаются скаты — трапециевидная крыша)
+  for (let i = 0; i < map.roofCells.length; i++) { map.roofCells[i] = 0; map.roofRidgeCells[i] = 0; }
+  (map.objects || []).forEach(function (o) {
+    const def = RPG_PROPS[o.k];
+    if (!def) return;
+    if (o.dead) return;
+    const ti = Math.round(o.x), tj = Math.round(o.y);
+    if (mapIn(map, ti, tj)) {
+      const ci = tj * map.w + ti;
+      if (!map.ocells[ci]) map.ocells[ci] = [];
+      map.ocells[ci].push(o);
+      if (def.roof) { map.roofCells[ci] = 1; if (def.ridge) map.roofRidgeCells[ci] = 1; }
+    }
+    if (!def.block) return;
+    const hw = def.block.w / 2, hh = def.block.h / 2;
+    for (let ty = Math.round(o.y - hh) - 1; ty <= Math.round(o.y + hh) + 1; ty++) {
+      for (let tx = Math.round(o.x - hw) - 1; tx <= Math.round(o.x + hw) + 1; tx++) {
+        if (mapIn(map, tx, ty) && Math.abs(tx - o.x) < hw - 0.01 && Math.abs(ty - o.y) < hh - 0.01) {
+          map.solid[ty][tx] = true;
+          if (tx !== ti || ty !== tj) {                     // большой объект (дом/стена) — в каждую занятую клетку
+            const cj = ty * map.w + tx;
+            if (!map.ocells[cj]) map.ocells[cj] = [];
+            if (map.ocells[cj].indexOf(o) < 0) map.ocells[cj].push(o);
+          }
+        }
+      }
+    }
+  });
+  map.canvas = null; map.chunks = null; map.mini = null;
+  map.cacheKey = (map.cacheKey || 0) + 1;
+  map.dirty = false;
+}
+// Сброс состояния объектов перед новым забегом (разрушенные — снова целы, сундуки закрыты)
+function mapResetProps(map) {
+  (map.objects || []).forEach(function (o) { delete o.dead; delete o.hp; });
+  mapRebuild(map);
+}
+// Объект в клетке (живой, из списка ocells)
+function propInCell(map, x, y) {
+  const tx = Math.round(x), ty = Math.round(y);
+  if (!mapIn(map, tx, ty) || !map.ocells) return null;
+  const cell = map.ocells[ty * map.w + tx];
+  if (cell) for (let i = 0; i < cell.length; i++) if (!cell[i].dead) return cell[i];
+  return null;
+}
+// Простреливаемость: возвращает препятствие для снаряда или null (путь свободен).
+// Вода и низкие кусты пропускают снаряды (tile.shot / prop.shot); разрушаемые объекты можно пробить.
+function shotBlocked(map, x, y) {
+  const tx = Math.round(x), ty = Math.round(y);
+  if (!mapIn(map, tx, ty)) return { prop: null, tile: true };
+  const tid = map.tiles[ty][tx], td = RPG_TILES[tid];
+  if (!td) return { prop: null, tile: true };
+  if (td.walk === false && !td.shot) return { prop: null, tile: true };
+  const cell = map.ocells ? map.ocells[ty * map.w + tx] : null;
+  if (cell) {
+    for (let i = 0; i < cell.length; i++) {
+      const o = cell[i];
+      if (o.dead) continue;
+      const def = RPG_PROPS[o.k];
+      if (!def || !def.block || def.shot) continue;
+      return { prop: o, def: def };
+    }
+  }
+  return null;
+}
+// Урон разрушаемому объекту (надгробие, колонна, кувшин, бочка): ломается — даёт добычу и перестаёт мешать
+function damageProp(o, dmg) {
+  if (typeof net !== 'undefined' && net.on && net.role === 'client') return false;   // разрушения подтверждает хост
+  const def = RPG_PROPS[o.k];
+  if (!def || !def.hp || o.dead) return false;
+  if (o.hp == null) o.hp = def.hp;
+  o.hp -= Math.max(1, Math.round(dmg || 1));
+  if (o.hp > 0) return false;
+  o.dead = true; o.hp = 0;
+  if (typeof addFx === 'function') {
+    addFx({ kind: 'boom', x: o.x, y: o.y, r: 0.55, dur: 0.28, col: def.fxCol || '#b8b0a0' });
+  }
+  if (typeof lootAdd === 'function' && def.loot) {
+    const m = {};
+    for (const k in def.loot) { if (k !== 'gold' && def.loot[k]) m[k] = def.loot[k]; }
+    lootAdd(def.loot.gold || 0, m);
+    if (typeof addFloat === 'function') addFloat(o.x, o.y - 0.4, '+' + (def.loot.gold || 0) + ' ЗОЛ.', '#ffd24a');
+  }
+  if (typeof rsfx !== 'undefined') rsfx.bash ? rsfx.bash() : rsfx.hit();
+  mapRebuild(rg.map);
+  return true;
+}
+
+// ---- Проходимость: тайл (RPG_TILES[id].walk) + объекты (map.solid) ----
+function tileWalk(id) { const t = RPG_TILES[id]; return !t || t.walk !== false; }
+function cellBlocked(map, x, y) {
+  const tx = Math.round(x), ty = Math.round(y);
+  if (!mapIn(map, tx, ty)) return true;
+  if (!tileWalk(map.tiles[ty][tx])) return true;
+  return !!(map.solid[ty] && map.solid[ty][tx]);
+}
+function posFree(map, x, y, r) {
+  r = r || 0.3;
+  return !cellBlocked(map, x + r, y) && !cellBlocked(map, x - r, y) && !cellBlocked(map, x, y + r) && !cellBlocked(map, x, y - r);
+}
+// Движение с «скольжением» по осям (если по диагонали занято — пробуем по одной оси)
+function moveEnt(map, e, dx, dy, r) {
+  if (!dx && !dy) return false;
+  if (posFree(map, e.x + dx, e.y + dy, r)) { e.x += dx; e.y += dy; return true; }
+  if (dx && posFree(map, e.x + dx, e.y, r)) { e.x += dx; return true; }
+  if (dy && posFree(map, e.x, e.y + dy, r)) { e.y += dy; return true; }
+  return false;
+}
+// Ближайший свободный тайл (для спавна/редактора)
+function nearestFree(map, x, y, maxR) {
+  if (posFree(map, x, y)) return { x: x, y: y };
+  for (let r = 1; r <= (maxR || 6); r++) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+      if (posFree(map, x + dx, y + dy)) return { x: x + dx, y: y + dy };
+    }
+  }
+  return { x: x, y: y };
+}
+
+// ---- Экранные координаты сущности (изометрия 2:1) ----
+function entSX(e) { return (e.x - e.y) * (TW / 2); }
+function entSY(e) { return (e.x + e.y) * (TH / 2) + TH / 2; }
+
+// ---- ПЕРЕХОДНЫЕ ТАЙЛЫ (как в HoMM3): граница разных ландшафтов не «рубится» по ромбу, а получает
+// естественную кайму — пятна/траву/песок/пену соседнего ландшафта, выползающие на стык. Для каждой пары
+// тайлов и каждого из 4 направлений кромка своя (форма/глубина/цвет зависят от пары и хэша тайла).
+const TILE_EDGE_STYLE = {
+  water:     { col: '#1c4560', col2: '#5c9cc4', foam: '#a8d8f0', depth: 1.3 },
+  shallow:   { col: '#2f6f8a', col2: '#6fb0c0', depth: 0.9 },
+  sand:      { col: '#766646', col2: '#8f8a72', depth: 1.25 },
+  grass:     { col: '#2f4d2b', col2: '#4c7d3f', depth: 0.9 },
+  darkgrass: { col: '#232f25', col2: '#3b5a34', depth: 0.85 },
+  dirt:      { col: '#463726', col2: '#6a6250', depth: 0.95 },
+  cobble:    { col: '#26262e', col2: '#5a5a67', depth: 0.55 },
+  stone:     { col: '#343a42', col2: '#465c3a', depth: 0.6 },
+  rock:      { col: '#2c333b', col2: '#4a5560', depth: 1.2 }
+};
+// маленький ромбик-пятно (кайма перехода)
+function blendBlob(g, x, y, rw, rh, col) {
+  g.fillStyle = col;
+  g.beginPath();
+  g.moveTo(x, y - rh); g.lineTo(x + rw, y); g.lineTo(x, y + rh); g.lineTo(x - rw, y);
+  g.closePath(); g.fill();
+}
+// ---- БЕРЕГ (вода / мелководье / песок): вместо «пятен» — полоса влажного песка, просвечивающий песок
+// под отмелью и пенная линия по урезу. Кромка идёт зигзагом (хэш тайла), поэтому берег живой, а не рубленый.
+const SHORE_TILES = { water: 1, shallow: 1, sand: 1 };
+function shoreBand(g, A, B, nx, ny, d, col, tx, ty, seed, wob) {
+  const N = 10;
+  g.fillStyle = col;
+  g.beginPath();
+  g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]);
+  for (let i = N; i >= 0; i--) {
+    const t = i / N;
+    const w = d + (wob || 0) * (rpgHash(tx + i, ty, seed + 41) - 0.5) * 2;
+    g.lineTo(A[0] + (B[0] - A[0]) * t + nx * w, A[1] + (B[1] - A[1]) * t + ny * w);
+  }
+  g.closePath(); g.fill();
+}
+function shoreFoam(g, A, B, nx, ny, off, col, lw, tx, ty, seed) {
+  g.strokeStyle = col; g.lineWidth = lw || 2.5; g.lineCap = 'round';
+  g.beginPath();
+  const N = 9;
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    const w = off + (rpgHash(tx + i, ty, seed + 7) - 0.5) * 3.4;
+    const x = A[0] + (B[0] - A[0]) * t + nx * w, y = A[1] + (B[1] - A[1]) * t + ny * w;
+    if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+  }
+  g.stroke(); g.lineCap = 'butt';
+}
+function drawShoreEdge(g, tx, ty, dir, id, nb, A, B, nx, ny) {
+  const seed = (tx * 7 + ty * 13 + dir * 31) | 0;
+  if (id === 'sand') {                             // песок у воды: мокрая тёмная кайма, блеск, камешки
+    shoreBand(g, A, B, nx, ny, 15, '#5c4d34', tx, ty, seed, 2.5);
+    shoreBand(g, A, B, nx, ny, 8, '#4e422d', tx, ty, seed, 2);
+    shoreFoam(g, A, B, nx, ny, 1.4, '#93a89f', 2, tx, ty, seed);
+    for (let i = 0; i < 3; i++) {
+      const t = (i + 0.5) / 3, hh = rpgHash(tx + i, ty + dir, seed + 21);
+      if (hh < 0.45) continue;
+      const d = 5 + hh * 7;
+      blendBlob(g, A[0] + (B[0] - A[0]) * t + nx * d, A[1] + (B[1] - A[1]) * t + ny * d, 2.6, 1.4,
+        hh > 0.72 ? '#8b8b7a' : '#6a5f48');
+    }
+    return;
+  }
+  if (id === 'shallow') {
+    if (nb === 'sand') {                           // отмель у берега: сквозь воду видно песок
+      shoreBand(g, A, B, nx, ny, 11, 'rgba(112,98,68,0.62)', tx, ty, seed, 2.6);
+      shoreBand(g, A, B, nx, ny, 5, 'rgba(96,84,58,0.55)', tx, ty, seed, 2);
+      shoreFoam(g, A, B, nx, ny, 2.2, '#d2ecf4', 2.2, tx, ty, seed);
+    } else {                                       // отмель к глубине: тёмная кайма и пена
+      shoreBand(g, A, B, nx, ny, 10, 'rgba(20,48,70,0.5)', tx, ty, seed, 2.4);
+      shoreFoam(g, A, B, nx, ny, 2, '#c2e6f2', 2, tx, ty, seed);
+    }
+    return;
+  }
+  if (nb === 'shallow') {                          // глубина у отмели: светлая кайма и пена
+    shoreBand(g, A, B, nx, ny, 7, 'rgba(74,150,176,0.42)', tx, ty, seed, 2.2);
+    shoreFoam(g, A, B, nx, ny, 1.6, '#d8f0f8', 2, tx, ty, seed);
+  } else {                                         // глубина у песка: тёмная кайма и пена
+    shoreBand(g, A, B, nx, ny, 9, 'rgba(22,54,78,0.55)', tx, ty, seed, 2.4);
+    shoreFoam(g, A, B, nx, ny, 1.8, '#d8f0f8', 2.2, tx, ty, seed);
+  }
+}
+// Кромка перехода для одного тайла и одного соседа (dir: 0 +x, 1 +y, 2 -x, 3 -y)
+function drawTileEdge(g, cx, cy, tx, ty, dir, id, nb) {
+  const st = TILE_EDGE_STYLE[nb];
+  if (!st) return;
+  const hw = TW / 2, hh = TH / 2;
+  const V = [[0, -hh], [hw, 0], [0, hh], [-hw, 0]];   // вершины ромба: верх, право, низ, лево
+  const A = [V[[1, 2, 3, 0][dir]][0] + cx, V[[1, 2, 3, 0][dir]][1] + cy];
+  const B = [V[(([1, 2, 3, 0][dir]) + 1) % 4][0] + cx, V[(([1, 2, 3, 0][dir]) + 1) % 4][1] + cy];
+  const mx = cx, my = cy;                          // центр тайла — вглубь от ребра
+  const emx = (A[0] + B[0]) / 2, emy = (A[1] + B[1]) / 2;
+  let nx = mx - emx, ny = my - emy;
+  const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
+  if (SHORE_TILES[id] && SHORE_TILES[nb] && id !== nb) {   // берег рисуется по-своему (песок/пена/отмель)
+    drawShoreEdge(g, tx, ty, dir, id, nb, A, B, nx, ny);
+    return;
+  }
+  const N = 9;
+  const seed = (tx * 7 + ty * 13 + dir * 31 + (nb.length * 3)) | 0;
+  for (let i = 0; i < N; i++) {
+    const t = (i + 0.5) / N + (rpgHash(tx, ty, seed + i) - 0.5) * 0.08;
+    if (t <= 0 || t >= 1) continue;
+    const px = A[0] + (B[0] - A[0]) * t, py = A[1] + (B[1] - A[1]) * t;
+    const h1 = rpgHash(tx + i, ty + dir * 5, seed + 7);
+    const dep = (3.5 + h1 * 7) * (st.depth || 1);
+    const bx = px + nx * (dep * 0.55), by = py + ny * (dep * 0.55);
+    const rw = 4.5 + rpgHash(tx + i, ty, seed + 11) * 4.5;
+    blendBlob(g, bx, by, rw, rw * 0.5, st.col);
+    if (h1 > 0.45) blendBlob(g, bx + nx * 4, by + ny * 2 + 0.5, rw * 0.5, rw * 0.25, st.col2);
+  }
+  if (st.foam) {                                   // вода: пенная линия по урезу
+    g.strokeStyle = st.foam; g.lineWidth = 2;
+    g.beginPath();
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6, jj = (rpgHash(tx + i, ty + dir, seed + 5) - 0.5) * 3;
+      const px = A[0] + (B[0] - A[0]) * t + nx * (2 + jj), py = A[1] + (B[1] - A[1]) * t + ny * (2 + jj);
+      if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+    }
+    g.stroke();
+  }
+}
+// Все кромки-переходы тайла (вызывается после отрисовки базового тайла в кэше ландшафта)
+function tileBlends(g, map, tx, ty, sx, sy) {
+  const id = mapIn(map, tx, ty) ? map.tiles[ty][tx] : 'void';
+  if (!id || id === 'void' || !RPG_TILES[id]) return;
+  for (let d = 0; d < 4; d++) {
+    const nx = tx + (d === 0 ? 1 : d === 2 ? -1 : 0), ny = ty + (d === 1 ? 1 : d === 3 ? -1 : 0);
+    const nb = mapIn(map, nx, ny) ? map.tiles[ny][nx] : 'void';
+    if (!nb || nb === 'void' || nb === id) continue;
+    drawTileEdge(g, sx, sy, tx, ty, d, id, nb);
+  }
+}
+
+// ---- Кэш ландшафта: земля рисуется один раз в offscreen-canvas ЧАНКАМИ (карта может быть большой) ----
+// Чанк MAP_CHUNK x MAP_CHUNK тайлов; рисуются только видимые чанки (ленивое кэширование).
+const MAP_CHUNK = 16;
+function mapChunkCanvas(map, cx, cy) {
+  if (!map.chunks) map.chunks = {};
+  const key = cx * 1000 + cy;
+  if (map.chunks[key]) return map.chunks[key];
+  const N = MAP_CHUNK, x0 = cx * N, y0 = cy * N;
+  const cw = 2 * N * (TW / 2), chh = 2 * N * (TH / 2) + TH;
+  const c = document.createElement('canvas');
+  c.width = cw; c.height = chh;
+  const g = c.getContext('2d');
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const tx = x0 + i, ty = y0 + j;
+      const sx = (i - j + N) * (TW / 2), sy = (i + j) * (TH / 2) + TH / 2;
+      const id = mapIn(map, tx, ty) ? map.tiles[ty][tx] : 'void';
+      const t = RPG_TILES[id];
+      if (!t) { isoFill(g, sx, sy, '#0a0d11'); continue; }
+      t.draw(g, sx, sy, tx, ty);
+      tileBlends(g, map, tx, ty, sx, sy);              // переходные кромки к соседним ландшафтам
+    }
+  }
+  if (cx === -1 || cy === -1) { /* выравнивание координат */ }
+  map.chunks[key] = c;
+  return c;
+}
+// Отрисовка видимых чанков вокруг центра вида (vx,vy — мировые экранные координаты центра)
+function drawTerrainChunks(map, vx, vy) {
+  const N = MAP_CHUNK;
+  const hw = RW / (2 * RPG_ZOOM), hh = RH / (2 * RPG_ZOOM);   // мир отдалён (RPG_ZOOM)
+  const cxs = [vx - hw - 180, vx + hw + 180], cys = [vy - hh - 240, vy + hh + 280];
+  let tx0 = 999, tx1 = -999, ty0 = 999, ty1 = -999;
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+    const t = isoToTile(cxs[i], cys[j]);
+    tx0 = Math.min(tx0, Math.floor(t.x)); tx1 = Math.max(tx1, Math.ceil(t.x));
+    ty0 = Math.min(ty0, Math.floor(t.y)); ty1 = Math.max(ty1, Math.ceil(t.y));
+  }
+  tx0 -= 1; ty0 -= 1; tx1 += 1; ty1 += 1;
+  const ax0 = Math.max(-1, Math.floor(tx0 / N)), ax1 = Math.min(Math.ceil(map.w / N), Math.floor(tx1 / N));
+  const ay0 = Math.max(-1, Math.floor(ty0 / N)), ay1 = Math.min(Math.ceil(map.h / N), Math.floor(ty1 / N));
+  for (let cy = ay0; cy <= ay1; cy++) {
+    for (let cx = ax0; cx <= ax1; cx++) {
+      const c = mapChunkCanvas(map, cx, cy);
+      const x0 = cx * N, y0 = cy * N;
+      // мировая экранная точка (i=j=0, локальные (N*32, 16)) соответствует тайлу (x0,y0):
+      const ox = (x0 - y0 - N) * (TW / 2), oy = (x0 + y0) * (TH / 2);
+      ctx.drawImage(c, ox, oy);
+    }
+  }
+}
+// Полный кэш карты (для миниатюр/тестов; на больших картах не используется)
+function mapTerrainCanvas(map) {
+  if (map.canvas) return map.canvas;
+  const cw = Math.max(8, (map.w + map.h) * (TW / 2));
+  const ch = Math.max(8, (map.w + map.h) * (TH / 2) + TH);
+  const c = document.createElement('canvas');
+  c.width = cw; c.height = ch;
+  const g = c.getContext('2d');
+  g.fillStyle = '#070a0d';
+  g.fillRect(0, 0, cw, ch);
+  for (let ty = 0; ty < map.h; ty++) {
+    for (let tx = 0; tx < map.w; tx++) {
+      const t = RPG_TILES[map.tiles[ty][tx]];
+      const cx = (tx - ty + map.h) * (TW / 2);
+      const cy = (tx + ty) * (TH / 2) + TH / 2;
+      if (!t) { isoFill(g, cx, cy, '#0a0d11'); continue; }
+      t.draw(g, cx, cy, tx, ty);
+      tileBlends(g, map, tx, ty, cx, cy);              // переходные кромки к соседним ландшафтам
+    }
+  }
+  map.canvas = c;
+  return c;
+}
+// Миникарта (2 px на тайл) — тоже кэшируется
+function mapMiniCanvas(map) {
+  if (map.mini) return map.mini;
+  const c = document.createElement('canvas');
+  c.width = map.w * 2; c.height = map.h * 2;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0a0d11'; g.fillRect(0, 0, c.width, c.height);
+  for (let ty = 0; ty < map.h; ty++) {
+    for (let tx = 0; tx < map.w; tx++) {
+      const t = RPG_TILES[map.tiles[ty][tx]];
+      if (!t || map.tiles[ty][tx] === 'void') continue;
+      g.fillStyle = t.col || '#333';
+      g.fillRect(tx * 2, ty * 2, 2, 2);
+    }
+  }
+  map.mini = c;
+  return c;
+}
+
+// ---- Части карты: «штамп» префаба в точку (ox,oy) — используется сборкой уровня и редактором ----
+function mapStamp(map, partId, ox, oy) {
+  const p = RPG_PARTS[partId];
+  if (!p) return false;
+  const rows = p.rows || [];
+  for (let y = 0; y < rows.length; y++) {
+    for (let x = 0; x < rows[y].length; x++) {
+      const ch = rows[y][x];
+      const tid = TILE_LEGEND[ch] || (p.legend && p.legend[ch]) || 'void';
+      mapSet(map, ox + x, oy + y, tid);
+    }
+  }
+  (p.objects || []).forEach(function (o) {
+    const ob = { k: o.k, x: ox + o.x, y: oy + o.y };
+    if (o.lay) ob.lay = o.lay;
+    if (o.h && o.h !== 1) ob.h = clamp(o.h | 0, 1, 4);      // уровень высоты (стены/крыши/колонны)
+    if (o.f) ob.f = 1;                                      // сторона стены для декора (0 — SE, 1 — SW)
+    map.objects.push(ob);
+  });
+  (p.spawns || []).forEach(function (s) { map.spawns.push({ t: s.t, x: ox + s.x, y: oy + s.y, n: s.n || 1 }); });
+  if (p.boss) map.boss = { t: p.boss.t, x: ox + p.boss.x, y: oy + p.boss.y };
+  if (p.start) map.start = { x: ox + p.start.x, y: oy + p.start.y };
+  mapRebuild(map);
+  return true;
+}
+
+// ---- Сохранение/загрузка: JSON (файл) и localStorage ----
+function mapToJSON(map) {
+  const rows = map.tiles.map(function (row) {
+    let s = '';
+    for (let i = 0; i < row.length; i++) {
+      let ch = '.';
+      for (const k in TILE_LEGEND) { if (TILE_LEGEND[k] === row[i]) { ch = k; break; } }
+      s += ch;
+    }
+    return s;
+  });
+  return {
+    v: 2, name: map.name, w: map.w, h: map.h, tiles: rows,
+    // объекты — компактными массивами [k, x, y, h?, lay?, f?]: карта с сотнями стен/крыш/деревьев
+    // занимает вдвое меньше (файл карты и сетевая посылка 'go'); старый формат {k,x,y} тоже читается
+    objects: map.objects.filter(function (o) { return !o.dead; }).map(function (o) {
+      const r = [o.k, o.x, o.y];
+      const hh = (o.h && o.h !== 1) ? clamp(o.h | 0, 1, 4) : 0;     // уровень высоты стен/крыш/колонн (1..4)
+      const ll = (o.lay && o.lay !== 2) ? clamp(o.lay | 0, 1, 3) : 0;   // слой (1 задний / 2 обычный / 3 передний)
+      if (hh || ll || o.f) {
+        r.push(hh, ll);
+        if (o.f) r.push(1);                                        // декор на левой (SW) грани стены
+      }
+      return r;
+    }),
+    spawns: map.spawns.map(function (s) { return { t: s.t, x: s.x, y: s.y, n: s.n || 1 }; }),
+    boss: map.boss ? { t: map.boss.t, x: map.boss.x, y: map.boss.y } : null,
+    start: { x: map.start.x, y: map.start.y }
+  };
+}
+function mapFromJSON(data) {
+  if (!data || !data.tiles || !data.w || !data.h) return null;
+  const m = mapNew(data.w, data.h);
+  m.name = String(data.name || 'КАРТА');
+  for (let y = 0; y < m.h; y++) {
+    const row = data.tiles[y] || '';
+    for (let x = 0; x < m.w; x++) {
+      const ch = row[x] || '.';
+      m.tiles[y][x] = TILE_LEGEND[ch] || 'void';
+    }
+  }
+  (data.objects || []).forEach(function (o) {
+    const arr = Array.isArray(o);
+    const k = arr ? o[0] : o.k;
+    if (!RPG_PROPS[k]) return;
+    const ob = { k: k, x: num(arr ? o[1] : o.x, 0), y: num(arr ? o[2] : o.y, 0) };
+    const hh = arr ? o[3] : o.h, ll = arr ? o[4] : o.lay, ff = arr ? o[5] : o.f;
+    if (ll && ll !== 2) ob.lay = clamp(ll | 0, 1, 3);
+    if (hh && hh !== 1) ob.h = clamp(hh | 0, 1, 4);
+    if (ff) ob.f = 1;
+    m.objects.push(ob);
+  });
+  (data.spawns || []).forEach(function (s) { if (MONSTERS[s.t] || BOSSES[s.t]) m.spawns.push({ t: s.t, x: num(s.x, 0), y: num(s.y, 0), n: Math.max(1, s.n | 0) || 1 }); });
+  if (data.boss && BOSSES[data.boss.t]) m.boss = { t: data.boss.t, x: num(data.boss.x, 0), y: num(data.boss.y, 0) };
+  if (data.start) m.start = { x: num(data.start.x, 2), y: num(data.start.y, 2) };
+  mapRebuild(m);
+  return m;
+}
+function num(v, def) { const n = +v; return isFinite(n) ? n : def; }
+const RPG_MAP_KEY = 'rpg3_map';
+function mapSave(map) {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(RPG_MAP_KEY, JSON.stringify(mapToJSON(map))); return true; } catch (e) { return false; }
+}
+function mapLoadSaved() {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const s = localStorage.getItem(RPG_MAP_KEY);
+    if (s) return mapFromJSON(JSON.parse(s));
+  } catch (e) { /* битое сохранение — берём встроенную карту */ }
+  return null;
+}
+function mapClearSaved() {
+  try { if (typeof localStorage !== 'undefined') localStorage.removeItem(RPG_MAP_KEY); } catch (e) { /* нет хранилища */ }
+}
+// Разрушаемые объекты рядом с точкой (для урона по площади/конусу)
+function propsNear(map, x, y, r) {
+  const out = [];
+  if (!map || !map.ocells) return out;
+  const tx0 = Math.round(x - r), tx1 = Math.round(x + r), ty0 = Math.round(y - r), ty1 = Math.round(y + r);
+  for (let ty = ty0; ty <= ty1; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      if (!mapIn(map, tx, ty)) continue;
+      const cell = map.ocells[ty * map.w + tx];
+      if (!cell) continue;
+      for (let i = 0; i < cell.length; i++) {
+        const o = cell[i];
+        if (o.dead || out.indexOf(o) >= 0) continue;
+        const def = RPG_PROPS[o.k];
+        if (!def || !def.hp) continue;
+        const pad = def.block ? Math.max(def.block.w, def.block.h) / 2 : 0;
+        if (Math.hypot(o.x - x, o.y - y) <= r + pad) out.push(o);
+      }
+    }
+  }
+  return out;
+}
+
+// Слой объекта (псевдо-глубина): 1 — задний план (под всеми), 2 — обычный (сортировка по Y),
+// 3 — передний (поверх героев и монстров). По умолчанию — из описания объекта (RPG_PROPS[k].layer), иначе 2.
+function propLayer(o) {
+  if (!o) return 2;
+  const def = RPG_PROPS[o.k];
+  return clamp((o.lay | 0) || (def && def.layer) || 2, 1, 3);
+}
+
+// ---- Группы крыш (связные области крыш одного здания): карта клетка → номер группы (0 — не под крышей).
+// Нужно, чтобы при заходе героя ВНУТРЬ здания крыша этого здания исчезала и было видно помещение.
+// Считается один раз на версию карты (map.cacheKey) и кэшируется в map.roofG.
+function mapRoofGroups(map) {
+  if (!map || !map.roofCells) return null;
+  if (map._roofKey === map.cacheKey && map.roofG) return map.roofG;
+  const g = new Array(map.w * map.h);
+  for (let i = 0; i < g.length; i++) g[i] = 0;
+  let id = 0;
+  const stack = [];
+  const push = function (i) { if (!g[i] && map.roofCells[i]) { g[i] = id; stack.push(i); } };
+  for (let ty = 0; ty < map.h; ty++) {
+    for (let tx = 0; tx < map.w; tx++) {
+      const i0 = ty * map.w + tx;
+      if (g[i0] || !map.roofCells[i0]) continue;
+      id++;
+      g[i0] = id; stack.push(i0);
+      while (stack.length) {
+        const c = stack.pop(), cx = c % map.w, cy = (c - cx) / map.w;
+        if (cx > 0) push(c - 1);
+        if (cx < map.w - 1) push(c + 1);
+        if (cy > 0) push(c - map.w);
+        if (cy < map.h - 1) push(c + map.w);
+      }
+    }
+  }
+  map.roofG = g; map._roofKey = map.cacheKey;
+  return g;
+}
+// ---- Скаты крыши: для каждой клетки крыши — расстояние в рядах до конька (0 — конёк, 1.. — ниже ряд).
+// Крыши без конька (сараи/пристройки) — плоские (0). Высота ряда учитывается в propGeom (render.js):
+// дальние от конька ряды опускаются → крыша становится шатровой/трапециевидной, как у хижины.
+function mapRoofSlope(map) {
+  if (!map || !map.roofCells) return null;
+  if (map._slopeKey === map.cacheKey && map.roofSlope) return map.roofSlope;
+  const N = map.w * map.h, d = new Int8Array(N), q = [];
+  const rc = map.roofCells, rr = map.roofRidgeCells || rc;
+  for (let i = 0; i < N; i++) {
+    if (!rc[i]) { d[i] = -1; continue; }
+    if (rr[i]) { d[i] = 0; q.push(i); } else d[i] = 99;
+  }
+  for (let qi = 0; qi < q.length; qi++) {
+    const c = q[qi], cx = c % map.w, cy = (c - cx) / map.w, cd = d[c];
+    if (cd >= 12) continue;
+    const nb = [cx > 0 ? c - 1 : -1, cx < map.w - 1 ? c + 1 : -1, cy > 0 ? c - map.w : -1, cy < map.h - 1 ? c + map.w : -1];
+    for (let k = 0; k < 4; k++) {
+      const ni = nb[k];
+      if (ni < 0 || !rc[ni] || d[ni] <= cd + 1) continue;
+      d[ni] = cd + 1; q.push(ni);
+    }
+  }
+  for (let i = 0; i < N; i++) if (d[i] === 99) d[i] = 0;   // крыши без конька — ровные
+  map.roofSlope = d; map._slopeKey = map.cacheKey;
+  return d;
+}
+
+// Модель объекта с учётом авто-вариантов стены и УРОВНЯ ВЫСОТЫ: на углах/Т-стыках/концах — пилон (wallPost),
+// в пролётах — вариант по месту (плющ/трещины/мох/бойница/факел); для стен/колонн с hgtLvl по o.h (1..4)
+// строится модель той же стены нужной высоты (rpgArtModel). Результат кэшируется.
+// ПРАВИЛО СТРОЙКИ: hgtLvl-объекты (стены, крыши, колонны) не ниже RPG_WALL_MIN (×3 = 144 px = 2 роста героя)
+const propLvl = function (o) { return clamp(Math.max((o && (o.h | 0)) || 1, RPG_WALL_MIN), 1, 4); };
+const propWallH = function (o) { return RPG_WALL_H[propLvl(o) - 1]; };
+function rpgArtModel(id, mid, lvl) {
+  const a = RPG_ART[mid];
+  if (!a || RPG_MODELS[id]) return;
+  const o = {};
+  for (const k in a.art) o[k] = a.art[k];
+  o.hgt = RPG_WALL_H[clamp(lvl | 0, 1, 4) - 1];
+  RPGModel(id, { name: a.name, kind: 'prop', scale: 2, pal: a.pal, frames: { idle: [a.paint(o)] } });
+}
+function propModelId(map, o) {
+  const def = RPG_PROPS[o.k];
+  if (!def) return null;
+  const needAuto = !!(def.auto || def.autoCorner);
+  const needH = !!(def.hgtLvl && propLvl(o) > 1);
+  const needEave = !!(def.roof && def.eave);              // край крыши (свес) — вариант с трапециевидной кромкой
+  if (!needAuto && !needH && !needEave) return def.model;
+  const key = map.cacheKey + ':' + propLvl(o);
+  if (o._mk === key && o._mid) return o._mid;
+  let mid = def.model;
+  if (needEave) {                                         // впереди по экрану (слой +y) крыши нет → это свес
+    const fx = Math.round(o.x), fy = Math.round(o.y) + 1;
+    let has = false;
+    if (mapIn(map, fx, fy) && map.ocells) {
+      const cell = map.ocells[fy * map.w + fx];
+      if (cell) for (let i = 0; i < cell.length; i++) {
+        const q = cell[i];
+        if (q === o || q.dead) continue;
+        const qd = RPG_PROPS[q.k];
+        if (qd && qd.roof) { has = true; break; }
+      }
+    }
+    if (!has && RPG_MODELS[def.eave]) mid = def.eave;
+  }
+  if (needAuto) {
+    const tx = Math.round(o.x), ty = Math.round(o.y);
+    const wallAt = function (dx, dy) {
+      const x = tx + dx, y = ty + dy;
+      if (!mapIn(map, x, y) || !map.ocells) return false;
+      const cell = map.ocells[y * map.w + x];
+      if (!cell) return false;
+      for (let i = 0; i < cell.length; i++) {
+        const q = cell[i];
+        if (q === o || q.dead) continue;
+        const qd = RPG_PROPS[q.k];
+        if (qd && qd.wall) return true;
+      }
+      return false;
+    };
+    const wpx = wallAt(1, 0), wnx = wallAt(-1, 0), wpy = wallAt(0, 1), wny = wallAt(0, -1);
+    const cnt = (wpx ? 1 : 0) + (wnx ? 1 : 0) + (wpy ? 1 : 0) + (wny ? 1 : 0);
+    if (def.autoCorner && ((wpx || wnx) && (wpy || wny)) || def.autoCorner && cnt === 1) {
+      if (RPG_MODELS[def.autoCorner]) mid = def.autoCorner;
+    } else if (def.auto && def.auto.length > 1) {
+      const k = Math.floor(rpgHash(tx, ty, 7) * def.auto.length) % def.auto.length;
+      if (RPG_MODELS[def.auto[k]]) mid = def.auto[k];
+    }
+  }
+  if (def.hgtLvl && propLvl(o) > 1 && RPG_ART[mid]) {
+    const hid = mid + ':h' + propLvl(o);
+    if (!RPG_MODELS[hid]) rpgArtModel(hid, mid, propLvl(o));
+    if (RPG_MODELS[hid]) mid = hid;
+  }
+  o._mk = key; o._mid = mid;
+  return mid;
+}
+// Слой отрисовки внутри тика глубины: стена → декор на ней → крыша (по Y сортируются одинаково)
+function propZ(def) {
+  if (!def) return 0;
+  return def.decor ? 1 : (def.roof ? 2 : 0);
+}
+
+// Текущая карта игры: сохранённая из редактора или встроенная большая карта (rpg/maps/level2.js),
+// а если её нет — первый уровень (rpg/maps/level1.js)
+function defaultMap() {
+  const saved = mapLoadSaved();
+  if (saved) return saved;
+  if (typeof buildLevel2 === 'function') return buildLevel2();
+  return buildLevel1();
+}
+// ---- Список встроенных уровней (выбор карты в меню отряда): у каждого свой босс ----
+// 0 — главная карта (КОРОЛЕВСТВО, Безумный Король), 1 — первый уровень, 2..4 — дуги с новыми боссами.
+const RPG_LEVELS = [
+  { name: 'КОРОЛЕВСТВО (ДУГА)', build: function () { return defaultMap(); } },
+  { name: 'ПРОКЛЯТЫЕ ЗЕМЛИ',    build: function () { return typeof buildLevel1 === 'function' ? buildLevel1() : defaultMap(); } },
+  { name: 'ДУГА МОГИЛ',         build: function () { return typeof buildLevel3 === 'function' ? buildLevel3() : defaultMap(); } },
+  { name: 'ЛЕСНОЕ КОЛЬЦО',      build: function () { return typeof buildLevel4 === 'function' ? buildLevel4() : defaultMap(); } },
+  { name: 'ПЕПЕЛЬНАЯ ДУГА',     build: function () { return typeof buildLevel5 === 'function' ? buildLevel5() : defaultMap(); } }
+];
+function levelMap(i) {
+  const L = RPG_LEVELS[clamp(i | 0, 0, RPG_LEVELS.length - 1)];
+  if (!L) return defaultMap();
+  try { return L.build(); } catch (e) { return defaultMap(); }
+}
+

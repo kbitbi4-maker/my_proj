@@ -10,10 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const m = html.match(/<script>([\s\S]*?)<\/script>/);
-if (!m) throw new Error('Не найден <script> в index.html');
-const code = m[1];
+const { runDino } = require('./lib/load-dino');
 
 const noop = function () {};
 function makeCtx() {
@@ -54,7 +51,7 @@ function makeSandbox() {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(code, sandbox, { filename: 'game.js' });
+  runDino(vm, sandbox);
   const D = sandbox.window.DINO_DEBUG;
   if (!D) throw new Error('DINO_DEBUG не создан');
   return D;
@@ -140,11 +137,20 @@ A.net.p2.iframes = 0;
 A.net.p2.hp = 60;
 pump(6);
 ok(Math.abs(B.player.hp - 60) <= 1, 'HP клиента пришёл со снапшота (' + B.player.hp + ')');
-A.netDown(A.net.p2);
-pump(6);
+// падение второго героя в опасность (реальный путь: netStepP2 -> updatePlayer -> pitDeath -> netDown)
+const hx0 = A.net.p2.x - 160;               // разрыв земли с опасностью ровно под вторым героем
+A.game.grounds = [{ x0: 0, x1: hx0, tier: 0 }, { x0: hx0 + 320, x1: 9000, tier: 0 }];
+A.game.hazards = [{ x: hx0, w: 320, kind: 'liquid', y: 352 }];
+A.net.p2.y = 352 - 64 - 40; A.net.p2.onGround = false; A.net.p2.vy = 120; A.net.p2.surf = null;
+pump(40);
+ok(A.net.p2.down === true, 'второй герой упал в опасность и пал');
 ok(B.player.down === true, 'клиент видит, что его герой пал');
-pump(220);
-ok(A.net.p2.down === false && B.player.down === false, 'герой встал у напарника через RESPAWN_T');
+ok(A.game.state === 'play', 'падение одного героя не обрывает забег (напарник жив)');
+const keepAlive = () => { A.player.hp = A.player.maxHp; A.player.iframes = 5; A.game.kills = 0; };   // напарник «держится»
+pump(1000, keepAlive);         // ~17 с — раньше 30 с (RESPAWN_T) герой ещё лежит
+ok(A.net.p2.down === true && B.player.down === true, 'до 30 с павший герой ещё не встал');
+pump(900, keepAlive);          // ещё 15 с — напарник продержался, герой возрождается
+ok(A.net.p2.down === false && B.player.down === false, 'герой встал у напарника, когда напарник продержался RESPAWN_T');
 ok(B.player.hp > 30, 'после возрождения HP восстановлено (' + Math.round(B.player.hp) + ')');
 
 console.log('=== 5. Перк: выбор у хоста, применение обоим, смена уровня ===');
