@@ -14,9 +14,10 @@ const PROJ_DEF = {
 
 // ---- Эффекты и всплывающие числа ----
 function addFx(o) { o.t = 0; rg.fx.push(o); return o; }
-function addFloat(x, y, txt, col) {
+// head — высота подъёма над опорной точкой в px (rpgHeadPx(def): у крупных цифры выше, 52 по умолчанию)
+function addFloat(x, y, txt, col, head) {
   if (rg.floats.length > 60) rg.floats.shift();
-  rg.floats.push({ x: x, y: y, txt: String(txt), col: col || '#ffffff', t: 0, dur: 0.95, ox: (Math.random() - 0.5) * 14 });
+  rg.floats.push({ x: x, y: y, txt: String(txt), col: col || '#ffffff', head: head || 0, t: 0, dur: 0.95, ox: (Math.random() - 0.5) * 14 });
 }
 function updateFx(dt) {
   for (let i = rg.fx.length - 1; i >= 0; i--) {
@@ -48,7 +49,8 @@ function nearestMonster(x, y, r) {
   for (let i = 0; i < rg.monsters.length; i++) {
     const m = rg.monsters[i];
     if (!m.alive) continue;
-    const d = Math.hypot(m.x - x, m.y - y);
+    // эффективная дистанция: у крупных цель «ближе» — по ним проще попасть наводкой
+    const d = Math.hypot(m.x - x, m.y - y) - Math.max(0, rpgHitR(m.def) - RPG_HIT_REF);
     if (d < bd) { bd = d; best = m; }
   }
   return best;
@@ -241,7 +243,7 @@ function updateProjectiles(dt) {
       for (let j = 0; j < rg.monsters.length; j++) {
         const m = rg.monsters[j];
         if (!m.alive || p.hit.indexOf(m) >= 0) continue;
-        if (Math.hypot(m.x - p.x, m.y - p.y) > (m.boss ? 0.95 : 0.55)) continue;
+        if (Math.hypot(m.x - p.x, m.y - p.y) > 0.2 + rpgHitR(m.def)) continue;   // хитбокс снаряда — от размера монстра
         p.hit.push(m);
         if (p.blast) { projBlast(p, p.x, p.y); removed = true; break; }
         damageMonster(m, p.dmg, { crit: p.crit, blest: p.blest, slow: p.slow, by: p.owner });
@@ -270,7 +272,7 @@ function projBlast(p, x, y) {
   for (let j = 0; j < rg.monsters.length; j++) {
     const m = rg.monsters[j];
     if (!m.alive) continue;
-    if (Math.hypot(m.x - x, m.y - y) <= p.blast + (m.boss ? 0.7 : 0)) {
+    if (Math.hypot(m.x - x, m.y - y) <= p.blast + Math.max(0, rpgHitR(m.def) - RPG_HIT_REF)) {
       damageMonster(m, p.dmg * 0.85, { crit: p.crit, blest: p.blest, slow: p.slow, by: p.owner });
     }
   }
@@ -288,7 +290,7 @@ function damageMonster(m, dmg, opts) {
   m.hp -= real;
   m.hitFlash = 0.12;
   addFloat(m.x, m.y + (m.boss ? -1.2 : -0.5), (opts.crit ? '!' : '') + real,
-    opts.crit ? '#ffe066' : (m.boss ? '#ffd0c0' : '#ffffff'));
+    opts.crit ? '#ffe066' : (m.boss ? '#ffd0c0' : '#ffffff'), rpgHeadPx(m.def));
   if (opts.slow) { m.slow = Math.max(m.slow || 0, opts.slow); if (m.boss) m.slow = Math.max(m.slow, opts.slow * 0.4); }
   if (opts.stun) {                                     // оглушение: боссы не станятся — только замедляются
     if (m.boss) m.slow = Math.max(m.slow || 0, opts.stun * 0.6);
@@ -305,7 +307,7 @@ function killMonster(m) {
   addFx({ kind: 'boom', x: m.x, y: m.y, r: m.boss ? 2.6 : 0.8, dur: m.boss ? 0.9 : 0.35, col: m.boss ? '#ff5030' : '#c0c8d8' });
   rsfx.die();
   lootAdd(def.gold || 0, def.loot || null);
-  addFloat(m.x, m.y - 0.8, '+' + (def.gold || 0) + ' ЗОЛ.', '#ffd24a');
+  addFloat(m.x, m.y - 0.8, '+' + (def.gold || 0) + ' ЗОЛ.', '#ffd24a', rpgHeadPx(def));
   if (m.boss) {
     m.target = null;
     rg.bossDead = true;
@@ -341,7 +343,7 @@ function hurtHero(h, dmg) {
     if (h.shield <= 0) { h.shield = 0; h.shieldT = 0; }
     if (left <= 0) {
       h.hitFlash = 0.1; h.iframes = 0.32;
-      addFloat(h.x, h.y - 0.6, 'ЩИТ ' + abs, '#8fd0ff');
+      addFloat(h.x, h.y - 0.6, 'ЩИТ ' + abs, '#8fd0ff', rpgHeadPx(h.def));
       rsfx.hit();
       return;
     }
@@ -349,7 +351,7 @@ function hurtHero(h, dmg) {
   h.hp -= left;
   h.hitFlash = 0.16;
   h.iframes = 0.32;
-  addFloat(h.x, h.y - 0.6, '-' + left, '#ff6a5a');
+  addFloat(h.x, h.y - 0.6, '-' + left, '#ff6a5a', rpgHeadPx(h.def));
   rsfx.hurt();
   if (h.hp <= 0) { h.hp = 0; heroDown(h); }
 }
@@ -422,7 +424,7 @@ function heroSelfHeal(h, sk, hits) {
   if (!sk.selfHeal || !hits) return;
   const add = h.maxHp * sk.selfHeal;
   h.hp = Math.min(h.maxHp, h.hp + add);
-  addFloat(h.x, h.y - 0.7, '+' + Math.round(add), '#8fe6a0');
+  addFloat(h.x, h.y - 0.7, '+' + Math.round(add), '#8fe6a0', rpgHeadPx(h.def));
 }
 // Ближний бой/рассекающий: конус перед героем (h.faceX, h.faceY), урон всем в секторе
 function heroMeleeHit(h, sk) {
@@ -434,7 +436,7 @@ function heroMeleeHit(h, sk) {
     const m = rg.monsters[i];
     if (!m.alive) continue;
     const dx = m.x - h.x, dy = m.y - h.y, d = Math.hypot(dx, dy) || 0.001;
-    if (d > range + (m.boss ? 0.8 : 0.35)) continue;
+    if (d > range + rpgHitR(m.def)) continue;              // хитбокс цели — от размера её спрайта
     const dot = (dx * h.faceX + dy * h.faceY) / d;
     if (d > 0.7 && dot < arcDot) continue;       // вплотную бьём в любую сторону
     heroDealDamage(h, m, sk);
@@ -488,7 +490,7 @@ function heroNova(h, sk) {
   for (let i = 0; i < rg.monsters.length; i++) {
     const m = rg.monsters[i];
     if (!m.alive) continue;
-    if (Math.hypot(m.x - h.x, m.y - h.y) <= sk.radius + (m.boss ? 0.6 : 0)) { heroDealDamage(h, m, sk); hits++; }
+    if (Math.hypot(m.x - h.x, m.y - h.y) <= sk.radius + Math.max(0, rpgHitR(m.def) - RPG_HIT_REF)) { heroDealDamage(h, m, sk); hits++; }
   }
   const pr = propsNear(rg.map, h.x, h.y, sk.radius);
   const baseP = (sk.mag ? h.stats.mag : h.stats.phys) * (sk.mult || 1);
@@ -502,7 +504,7 @@ function heroBuff(h, sk) {
     const o = rg.heroes[i];
     if (o.dead) continue;
     heroBuffAdd(o, b, b.dur || 6);
-    addFloat(o.x, o.y - 0.8, 'БАФФ', '#ffd24a');
+    addFloat(o.x, o.y - 0.8, 'БАФФ', '#ffd24a', rpgHeadPx(o.def));
   }
   addFx({ kind: 'heal', x: h.x, y: h.y, r: 2.6, dur: 0.6, col: '#ffd24a' });
   rsfx.levelup();
@@ -516,7 +518,7 @@ function heroShield(h, sk) {
     o.shield = Math.max(o.shield || 0, Math.round(o.maxHp * (sk.shield || 0.3)));
     o.shieldT = Math.max(o.shieldT || 0, sk.dur || 8);
     addFx({ kind: 'ring', x: o.x, y: o.y, r: 1.1, dur: 0.45, col: '#8fd0ff' });
-    addFloat(o.x, o.y - 0.7, 'ЩИТ', '#8fd0ff');
+    addFloat(o.x, o.y - 0.7, 'ЩИТ', '#8fd0ff', rpgHeadPx(o.def));
   }
   rsfx.magic();
 }
@@ -526,7 +528,7 @@ function heroHeal(h, sk) {
     if (o.dead) return;
     const add = o.maxHp * (sk.amount || 0.4);
     o.hp = Math.min(o.maxHp, o.hp + add);
-    addFloat(o.x, o.y - 0.7, '+' + Math.round(add), '#8fe6a0');
+    addFloat(o.x, o.y - 0.7, '+' + Math.round(add), '#8fe6a0', rpgHeadPx(o.def));
   });
   addFx({ kind: 'heal', x: h.x, y: h.y, r: 2.4, dur: 0.6, col: '#8fe6a0' });
   rsfx.heal();
@@ -545,12 +547,12 @@ function heroDash(h, sk, target) {
   let left = dist;
   while (left > 0.001) {
     const s = Math.min(step, left);
-    if (!moveEnt(rg.map, h, ux * s, uy * s, 0.3)) break;
+    if (!moveEnt(rg.map, h, ux * s, uy * s, rpgBodyR(h.def, 0.3))) break;
     left -= s;
     for (let i = 0; i < rg.monsters.length; i++) {
       const m = rg.monsters[i];
       if (!m.alive || hitSet.indexOf(m) >= 0) continue;
-      if (Math.hypot(m.x - h.x, m.y - h.y) < 0.95 + (m.boss ? 0.4 : 0)) { hitSet.push(m); heroDealDamage(h, m, sk); }
+      if (Math.hypot(m.x - h.x, m.y - h.y) < 0.6 + rpgHitR(m.def)) { hitSet.push(m); heroDealDamage(h, m, sk); }
     }
     const pr = propsNear(rg.map, h.x, h.y, 0.85);
     const baseP = (sk.mag ? h.stats.mag : h.stats.phys) * (sk.mult || 1);
@@ -688,7 +690,8 @@ function playerUpdate(h, dt, lead) {
   const aim = aimDir(h);
   if (mv) {
     h.moveTo = null;
-    if (moveEnt(map, h, mv.x * sp * dt, mv.y * sp * dt, 0.3)) {
+    const bodyR = rpgBodyR(h.def, 0.3);
+    if (moveEnt(map, h, mv.x * sp * dt, mv.y * sp * dt, bodyR)) {
       if (h.anim !== 'attack') h.anim = 'walk';
       h.flip = mv.sx < 0;
       h.faceX = mv.x; h.faceY = mv.y;
@@ -698,7 +701,7 @@ function playerUpdate(h, dt, lead) {
     const dx = h.moveTo.x - h.x, dy = h.moveTo.y - h.y, d = Math.hypot(dx, dy);
     if (d < 0.18) { h.moveTo = null; if (h.anim !== 'attack') h.anim = 'idle'; }
     else {
-      const res = stepToward(map, h, h.moveTo.x, h.moveTo.y, sp, dt, 0.3, 'pm' + rg.heroes.indexOf(h));
+      const res = stepToward(map, h, h.moveTo.x, h.moveTo.y, sp, dt, rpgBodyR(h.def, 0.3), 'pm' + rg.heroes.indexOf(h));
       if (res.moved) {
         if (h.anim !== 'attack') h.anim = 'walk';
         h.flip = (res.ux - res.uy) < 0; h.faceX = res.ux; h.faceY = res.uy;
@@ -724,10 +727,10 @@ function playerUpdate(h, dt, lead) {
       let tc = tgt;
       if (!tc && !aim) tc = nearestMonster(h.x, h.y, range + 0.4);     // без прицела — ближайший враг
       if (tc) {
-        if (Math.hypot(tc.x - h.x, tc.y - h.y) > range + (tc.boss ? 0.8 : 0.35)) {
+        if (Math.hypot(tc.x - h.x, tc.y - h.y) > range + rpgHitR(tc.def)) {
           // цель далеко: подходим к ней
           const dx = tc.x - h.x, dy = tc.y - h.y, d = Math.hypot(dx, dy) || 1;
-          if (moveEnt(map, h, dx / d * sp * dt, dy / d * sp * dt, 0.3)) {
+          if (moveEnt(map, h, dx / d * sp * dt, dy / d * sp * dt, rpgBodyR(h.def, 0.3))) {
             if (h.anim !== 'attack') h.anim = 'walk';
             h.flip = (dx - dy) < 0; h.faceX = dx / d; h.faceY = dy / d;
           }
@@ -786,7 +789,7 @@ function heroAI(h, dt, lead) {
     if (lead && lead !== h && !lead.dead) {          // без цели — держимся рядом с ведомым (в обход стен)
       const dx = lead.x - h.x, dy = lead.y - h.y, d = Math.hypot(dx, dy);
       if (d > 2.2) {
-        const res = stepToward(rg.map, h, lead.x, lead.y, sp, dt, 0.3, 'hl' + rg.heroes.indexOf(h));
+        const res = stepToward(rg.map, h, lead.x, lead.y, sp, dt, rpgBodyR(h.def, 0.3), 'hl' + rg.heroes.indexOf(h));
         if (res.moved) {
           if (h.anim !== 'attack') h.anim = 'walk';
           h.flip = (res.ux - res.uy) < 0; h.faceX = res.ux; h.faceY = res.uy;
@@ -800,10 +803,10 @@ function heroAI(h, dt, lead) {
   faceToward(h, tgt.x, tgt.y);
   const want = ranged ? Math.max(1.6, range * 0.75) : range * 0.8;
   if (d > want + 0.15) {
-    const res = stepToward(rg.map, h, tgt.x, tgt.y, sp, dt, 0.3, 'c' + rg.heroes.indexOf(h));
+    const res = stepToward(rg.map, h, tgt.x, tgt.y, sp, dt, rpgBodyR(h.def, 0.3), 'c' + rg.heroes.indexOf(h));
     if (res.moved && h.anim !== 'attack') h.anim = 'walk';
   } else if (ranged && d < want * 0.55) {
-    if (moveEnt(rg.map, h, -ux * sp * dt, -uy * sp * dt, 0.3) && h.anim !== 'attack') h.anim = 'walk';
+    if (moveEnt(rg.map, h, -ux * sp * dt, -uy * sp * dt, rpgBodyR(h.def, 0.3)) && h.anim !== 'attack') h.anim = 'walk';
   } else if (h.anim !== 'attack') h.anim = 'idle';
   if (h.atkSlot) return;
   // боевые умения по слотам Q/E/R: площадь (nova) — когда врагов рядом много, остальные — по дистанции
@@ -821,7 +824,7 @@ function heroAI(h, dt, lead) {
     }
     if (d <= (sk.range || range) + 0.2 && (sk.kind !== 'dash' || d > 1.2)) { if (heroTryCast(h, slot, tgt)) return; }
   }
-  if (d <= range + (tgt.boss ? 0.8 : 0.35)) heroTryCast(h, 'basic', tgt);
+  if (d <= range + rpgHitR(tgt.def)) heroTryCast(h, 'basic', tgt);
 }
 
 // ===================== МОНСТРЫ =====================
@@ -836,7 +839,7 @@ function monsterStrike(m, t) {
     rsfx.arrow();
     return;
   }
-  if (Math.hypot(t.x - m.x, t.y - m.y) <= def.range + 0.55) hurtHero(t, m.dmg);
+  if (Math.hypot(t.x - m.x, t.y - m.y) <= def.range + 0.2 + rpgHitR(t.def)) hurtHero(t, m.dmg);
   if (def.kind === 'brute') {
     addFx({ kind: 'ring', x: m.x, y: m.y, r: def.range + 0.3, dur: 0.28, col: '#d8c070' });
     rg.shake = Math.max(rg.shake, 0.12);
@@ -894,6 +897,7 @@ function updateMonsters(dt) {
     const ux = dx / d, uy = dy / d;
     m.flip = (dx - dy) < 0;
     const sp = def.speed * (m.slow > 0 ? 0.45 : 1);
+    const bodyR = rpgBodyR(def);                 // радиус тела от размера спрайта (не больше 0.5 — проходит двери)
     // расталкивание с другими монстрами (не слипаются в одну точку)
     let px = 0, py = 0;
     for (let j = 0; j < rg.monsters.length; j++) {
@@ -911,31 +915,31 @@ function updateMonsters(dt) {
       const keep = def.keep || 4;
       const straight = losClear(map, m.x, m.y, t.x, t.y);
       if (d > def.range || (!straight && d > 1.6)) {
-        const r1 = stepToward(map, m, t.x, t.y, sp, dt, 0.32, flowKey);
+        const r1 = stepToward(map, m, t.x, t.y, sp, dt, bodyR, flowKey);
         mx = r1.ux; my = r1.uy; moving = !!r1.moved;
         if (m.anim !== 'attack') m.anim = 'walk';
       } else if (d < keep * 0.65) {
-        moving = moveEnt(map, m, -ux * sp * dt, -uy * sp * dt, 0.32);
-        if (!moving) moving = moveEnt(map, m, -uy * sp * dt * (m.side || 1), ux * sp * dt * (m.side || 1), 0.32);
+        moving = moveEnt(map, m, -ux * sp * dt, -uy * sp * dt, bodyR);
+        if (!moving) moving = moveEnt(map, m, -uy * sp * dt * (m.side || 1), ux * sp * dt * (m.side || 1), bodyR);
         mx = -ux; my = -uy;
         if (m.anim !== 'attack') m.anim = 'walk';
       } else if (m.cd <= 0 && straight) {
         m.wind = def.windup; m.anim = 'attack'; m.animT = 0; m.cd = def.atkCd;
       } else if (!straight) {
-        const r1 = stepToward(map, m, t.x, t.y, sp, dt, 0.32, flowKey);
+        const r1 = stepToward(map, m, t.x, t.y, sp, dt, bodyR, flowKey);
         mx = r1.ux; my = r1.uy; moving = !!r1.moved;
         if (m.anim !== 'attack') m.anim = 'walk';
       } else if (m.anim !== 'attack') m.anim = 'idle';
     } else {
       if (d > def.range * 0.85) {
-        const r1 = stepToward(map, m, t.x, t.y, sp, dt, 0.32, flowKey);
+        const r1 = stepToward(map, m, t.x, t.y, sp, dt, bodyR, flowKey);
         mx = r1.ux; my = r1.uy; moving = !!r1.moved;
         if (m.anim !== 'attack') m.anim = 'walk';
       } else if (m.cd <= 0) {
         m.wind = def.windup; m.anim = 'attack'; m.animT = 0; m.cd = def.atkCd;
       } else if (m.anim !== 'attack') m.anim = 'idle';
     }
-    if (m.strafeT > 0) { if (strafeStep(m, map, mx, my, sp, dt, 0.32)) moving = true; }
+    if (m.strafeT > 0) { if (strafeStep(m, map, mx, my, sp, dt, bodyR)) moving = true; }
     stuckCheck(m, ox0, oy0, sp, dt, moving);
     if (px || py) moveEnt(map, m, px * dt * 2, py * dt * 2, 0.3);
   }
@@ -995,7 +999,7 @@ function bossAI(b, dt) {
     }
     if (d <= def.range && b.cd <= 0) { b.state = 'cleave'; b.wind = def.windup; b.anim = 'attack'; b.animT = 0; return; }
     if (d > def.range * 0.8) {
-      if (moveEnt(map, b, ux * spd * dt, uy * spd * dt, 0.5)) b.anim = 'walk';
+      if (moveEnt(map, b, ux * spd * dt, uy * spd * dt, rpgBodyR(b.def))) b.anim = 'walk';
       else b.anim = 'idle';
     } else b.anim = 'idle';
     return;
@@ -1004,7 +1008,7 @@ function bossAI(b, dt) {
   b.wind -= dt;
   if (b.state === 'cleave') {
     if (b.wind <= 0) {
-      if (d <= def.range + 0.9) hurtHero(t, b.dmg);
+      if (d <= def.range + 0.55 + rpgHitR(t.def)) hurtHero(t, b.dmg);
       addFx({ kind: 'arc', x: b.x + ux * 0.8, y: b.y + uy * 0.8, r: def.range + 0.7, dur: 0.24, col: '#ff6040' });
       rsfx.swing();
       b.state = 'rec'; b.rec = rage ? 0.35 : 0.5; b.cd = def.atkCd * (rage ? 0.75 : 1);
@@ -1039,13 +1043,13 @@ function bossAI(b, dt) {
   if (b.state === 'charge') {
     if (b.wind > 0) return;
     const step = 9.5 * dt;
-    const moved = moveEnt(map, b, b.cdx * step, b.cdy * step, 0.5);
+    const moved = moveEnt(map, b, b.cdx * step, b.cdy * step, rpgBodyR(b.def));
     if (!moved) b.chargeLeft = 0; else b.chargeLeft -= step;
     if (!b.hitDone) {
       for (let i = 0; i < rg.heroes.length; i++) {
         const h = rg.heroes[i];
         if (h.dead) continue;
-        if (Math.hypot(h.x - b.x, h.y - b.y) < 1.15) { hurtHero(h, b.dmg * 1.4); b.hitDone = true; break; }
+        if (Math.hypot(h.x - b.x, h.y - b.y) < 0.8 + rpgHitR(h.def)) { hurtHero(h, b.dmg * 1.4); b.hitDone = true; break; }
       }
     }
     if (b.chargeLeft <= 0) { b.state = 'rec'; b.rec = 0.55; b.chargeT = def.chargeCd * (rage ? 0.75 : 1); }

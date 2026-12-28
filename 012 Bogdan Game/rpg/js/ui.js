@@ -85,11 +85,15 @@ function drawPartySel() {
     ctx.strokeStyle = on ? '#ffe66a' : '#2a3a4a';
     ctx.lineWidth = 3;
     ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
-    const md = RPG_MODELS[c.model];
+    const md = rpgModelOf(c);
     const anims = ['idle', 'walk', 'attack'];
     const anim = anims[Math.floor((rg.t * 1.1 + i * 0.37) % 3)];
-    const f = rpgFrame(md, anim, rg.t + i);
-    ctx.drawImage(f.normal, Math.round(x + w / 2 - f.w / 2), y + 10, f.w, f.h);
+    if (md) {
+      const f = rpgFrame(md, anim, rg.t + i);
+      const k = md.size || 1, fw = f.w * k, fh = f.h * k;
+      const sc = Math.min(1, (w - 20) / fw, 72 / fh);       // вписываем в рамку карточки (модель любой сетки)
+      ctx.drawImage(f.normal, Math.round(x + w / 2 - fw * sc / 2), Math.round(y + 10 + (72 - fh * sc)), Math.round(fw * sc), Math.round(fh * sc));
+    }
     text(c.name, x + w / 2, y + 86, 13, on ? '#ffe66a' : '#c8d4e2', 'center');
     text(c.role, x + w / 2, y + 102, 8, '#8fa2b6', 'center');
     wrapText(c.desc, x + w / 2, y + 116, w - 18, 11, 8, '#9fb3c8');
@@ -136,11 +140,15 @@ function drawPanelChar() {
   const h = rg.heroes[hi];
   if (!h) return;
   const st = h.stats;
-  const md = RPG_MODELS[h.def.model];
-  const f = rpgFrame(md, 'idle', rg.t);
+  const md = rpgModelOf(h.def);
   ctx.fillStyle = 'rgba(13,20,30,0.9)';
   ctx.fillRect(x + 18, y + 62, 130, 132);
-  ctx.drawImage(f.normal, Math.round(x + 18 + 65 - f.w / 2), y + 66, f.w, f.h);
+  if (md) {
+    const f = rpgFrame(md, 'idle', rg.t);
+    const k = md.size || 1, fw = f.w * k, fh = f.h * k;
+    const sc = Math.min(1, 118 / fw, 122 / fh);            // портрет вписан в рамку (любой размер модели)
+    ctx.drawImage(f.normal, Math.round(x + 18 + 65 - fw * sc / 2), Math.round(y + 66 + (122 - fh * sc)), Math.round(fw * sc), Math.round(fh * sc));
+  }
   text(h.def.name, x + 83, y + 198, 12, '#ffe66a', 'center');
   text('УРОВЕНЬ ' + h.level, x + 83, y + 214, 10, '#dfe9f2', 'center');
   text('ОПЫТ ' + Math.floor(h.xp) + ' / ' + h.xpNext, x + 83, y + 230, 8, '#9fb3c8', 'center');

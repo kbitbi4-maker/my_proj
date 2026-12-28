@@ -898,7 +898,7 @@ function netApplyMonsters(list) {
     if (!m) { m = netMonMirror(a[1]); m.nid = id; m.x = m.tx = a[2]; m.y = m.ty = a[3]; net.emap[id] = m; rg.monsters.push(m); }
     if (a[4] < m.hp) {
       const d = Math.max(1, Math.round(m.hp - a[4]));
-      addFloat(m.x, m.y - 0.5, String(d), '#ffffff');
+      addFloat(m.x, m.y - 0.5, String(d), '#ffffff', rpgHeadPx(m.def));
       m.hitFlash = 0.12;
       rsfx.hit();
     }
@@ -959,7 +959,7 @@ function netApplyHero(h, a, own) {
     h.hitFlash = a[24] ? 0.12 : 0;
   }
   if (own) {
-    if (a[5] < oldHp - 0.5) addFloat(h.x, h.y - 0.6, '-' + Math.round(oldHp - a[5]), '#ff6a5a');
+    if (a[5] < oldHp - 0.5) addFloat(h.x, h.y - 0.6, '-' + Math.round(oldHp - a[5]), '#ff6a5a', rpgHeadPx(h.def));
     if (h.dead) { net.errX = 0; net.errY = 0; return; }
     const ex = a[0] - h.x, ey = a[1] - h.y, d = Math.hypot(ex, ey);
     if (d > NET_SNAP_ERR) { h.x = a[0]; h.y = a[1]; net.errX = 0; net.errY = 0; net.hist.length = 0; }
@@ -1200,9 +1200,13 @@ function drawNet() {
       ctx.strokeStyle = sel ? '#ffe66a' : (taken ? '#3a2a2a' : '#2f4761');
       ctx.lineWidth = 3;
       ctx.strokeRect(x + 1.5, y0 + 1.5, w - 3, h - 3);
-      const md = RPG_MODELS[c.model];
-      const f = rpgFrame(md, 'idle', rg.t + i);
-      ctx.drawImage(f.normal, Math.round(x + w / 2 - f.w), y0 + 8, f.w * 2, f.h * 2);
+      const md = rpgModelOf(c);
+      if (md) {
+        const f = rpgFrame(md, 'idle', rg.t + i);
+        const k = md.size || 1, fw = f.w * k, fh = f.h * k;
+        const sc = Math.min(1, (w - 16) / fw, 60 / fh);      // вписываем модель в карточку класса
+        ctx.drawImage(f.normal, Math.round(x + w / 2 - fw * sc / 2), Math.round(y0 + 8 + (60 - fh * sc)), Math.round(fw * sc), Math.round(fh * sc));
+      }
       text(c.name, x + w / 2, y0 + 72, 11, sel ? '#ffe66a' : '#c8d4e2', 'center');
       text(c.role, x + w / 2, y0 + 88, 8, '#8fa2b6', 'center');
       text(sel ? '✓ ВЫБРАН' : (taken ? 'ЗАНЯТ' : 'СВОБОДЕН'), x + w / 2, y0 + 106, 9, sel ? '#8fe6a0' : (taken ? '#a05050' : '#9fb3c8'), 'center');

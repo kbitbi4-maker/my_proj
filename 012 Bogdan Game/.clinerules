@@ -39,6 +39,7 @@ rpg/                  режим «РОЛЕВАЯ» (Diablo-подобная act
   index.html          HTML/CSS + скрытый <input id="rpgImport"> + подключение скриптов (порядок важен!)
   js/core.js          реестры RPGModel/RPGTile/RPGProp, изометрия (TW=64 TH=32), rpgBuildModel/rpgFrame, rsfx, правила стройки
   js/data.js          HERO_CLASSES, MONSTERS, BOSSES, ITEMS, RECIPES, QUESTS, MATERIALS, RPG_PROGRESS, тюнинг (tune*)
+  js/preset.js        ПРЕСЕТ РЕДАКТОРА ПЕРСОНАЖЕЙ: tuneApply({...}) — файл проекта, перезаписывается редактором
   js/party.js         герои, формулы характеристик (heroStats/heroRecalc), опыт и уровни, крафт (doCraft), квесты (questCheck)
   js/world.js         карта: tiles/objects/spawns/boss/start, префабы (mapStamp), чанки земли, коллизии, save/load, RPG_LEVELS
   js/ai.js            бой и ИИ: снаряды, урон, смерть, умения героев (heroTryCast/heroResolve), монстры, боссы (bossAI)
@@ -47,7 +48,7 @@ rpg/                  режим «РОЛЕВАЯ» (Diablo-подобная act
   js/editor.js        РЕДАКТОР УРОВНЕЙ (кисть тайлов/объектов/спавнов/босса/старта, штампы частей, слой 1/2/3, файлы карты)
   js/builder.js       РЕДАКТОР ЗДАНИЙ (комнаты/дома/залы, стены ×1..×4, окна, двери 2 тайла, арки, крыши, колонны, пол, мебель, декор)
   js/touch.js         СЕНСОРНОЕ УПРАВЛЕНИЕ (джойстик бега, джойстик прицела/атаки, кнопки Q/E/F/II)
-  js/char-editor.js   РЕДАКТОР ПЕРСОНАЖЕЙ (статы героев/монстров/боссов, превью анимации, сохранение/сброс)
+  js/char-editor.js   РЕДАКТОР ПЕРСОНАЖЕЙ (статы, выбор модели-варианта, РАЗМЕР/ТЕЛО, сравнение ростов, пресет-файл)
   js/net.js           сеть (кооп 2–3 игрока): MQTT-лобби, WebRTC/релей, снапшоты, предсказание
   js/game.js          состояние rg, runStart, step/render, ввод, rpgLoop, rpgInit, window.RPG_DEBUG
   maps/parts.js       ЧАСТИ КАРТЫ (35 префабов) + хелперы зданий (PRoofInside/PWallsRect/PBuild/PCottage/PAnnex/PWallLine…)
@@ -251,6 +252,20 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   месы `rpgMesaArt({w,h,top,ledge,ledgePad,plateau,seed})`: `cliffMesa` (auto), `cliffMesaTop` (auto, `plateau:true` — травяное плато).
 - Хозяйство (`prop_farm.js`): `fence`/`fenceB` (`shot:true`), `scarecrow`, `appleTree` (`rpgAppleArt`, 3 варианта), `chicken`/`chickenDead`, `pig`/`pigDead`, `peasantDead` (тела, слой 1).
 - Новый монстр: `models/mon_<id>.js` (RPGModel) → строка в `MONSTERS` (data.js) → id в `MON_ORDER` → в спавны карты/части. `node test/rpg-check.js` валидирует длины строк и палитру.
+- ВАРИАНТЫ МОДЕЛЕЙ: файл `models/hero_warrior2.js` зовёт `RPGModel('warrior2', {...})` — id = база + цифры/`_суффикс`, тот же `kind`;
+  строка `<script src="models/hero_warrior2.js">` в `rpg/index.html` рядом с базовой моделью. Семейство: `rpgModelBase(id)`,
+  `rpgModelVariants(base, kind)`; `rpgModelOf(def)` — строка таблицы (класс/монстр/босс) → модель (кадры, fps, scale, size),
+  `rpgModelInfo(id)` — сетка/размер/анимации для редактора. Класс/монстр/босс ссылается на модель полем `model`.
+- РАЗМЕРЫ: `size` на модели — множитель отрисовки (не пересобирает спрайт, масштаб в `drawImage`); `rpgSizeK/rpgSprBox/rpgHeadPx`
+  дают фактические габариты. Всё вокруг спрайта считается от них: полоса HP (`h+24`/`h+40`), кольцо ведомого (`0.55h×0.25h`),
+  кольцо 2-й фазы босса (`0.42h×0.18h`), цифры урона (`addFloat(..., head)`), камера (`0.44h`), окклюзия (`0.5h`), клик
+  (`monsterAtScreen`), низ спрайта (`6h/72`), превью в карточках (`ui.js`, `net.js`, редакторы — вписывание в рамку).
+  Эталон — герой 72 px (16×18, scale 2, `RPG_SPR_MUL` 2); стена ×3 = 144 px, дверь 152 px, плитка 32 px.
+- БОЕВАЯ ГЕОМЕТРИЯ ОТ РАЗМЕРА (`ai.js`, вместо пар `(boss ? X : Y)`): `rpgHitR(def) = 0.35 × body × √(w·h)/67.9` — радиус
+  попадания (ближний бой, снаряд `+0.2`, площадь/нова `hitR-RPG_HIT_REF`, рывок `0.6+hitR`, удар монстра `0.2+hitR(героя)`,
+  свип босса `0.55+hitR`/`0.8+hitR`); `nearestMonster` берёт эффективную дистанцию `d - (hitR-RPG_HIT_REF)` — по крупным
+  проще попасть наводкой. `rpgBodyR(def, base)` — радиус тела для движения (0.3 герой / 0.32 монстр / 0.5 босс, кап 0.5).
+  `body` — множитель «ТЕЛО (×)» в таблицах (у боссов 1.2), `TUNE_FIELDS` — поля `size` и `body`.
 
 ### Карта, уровни, части
 - Генератор тропы `buildArcMap(cfg)` (`maps/arc.js`): осевая тропа-туннель (`arcPathPts`: `sine`/`zigzag`/`snake`, `passes`, `amp`, `waves`, `zig`; `arcPathSampler` — отрезки по 4 тайла,
@@ -316,7 +331,12 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
 - `ed` + `editorEnter/editorStep/editorApply/editorClick/editorKey`: кисть тайлов/объектов/спавнов/босса/старта, штампы частей, слой (`ed.layer`), палитра листается
   (`ed.palPage`, `ED_PAL_N=11`), босс из всех `BOSSES` (`ed.boss`), сетка G, сохранение в localStorage. Файлы карты — только на ПК (`edIsPc()`, `ed.pc`):
   «ФАЙЛ ↓» (`editorExport`/`editorMapJS`), «КОПИР. ФАЙЛ» (`editorCopyFile`), «ЗАГРУЗИТЬ ФАЙЛ» (`editorImport`/`editorParseMapText` — читает .json и .js с `mapFromJSON({...})`).
-- `ce` + `charEditEnter/ceAct/charEditClick`: статы героев/монстров/боссов (`TUNE_FIELDS.hero/.mon`), превью анимации; `tuneSave/tuneLoad/tuneReset/tuneSnapshot/tuneApply`, ключ `rpg3_tuning`.
+- `ce` + `charEditEnter/ceAct/charEditClick`: статы героев/монстров/боссов (`TUNE_FIELDS.hero/.mon`, вкл. `size`/`body`),
+  пикер варианта модели (`ceModelPrev/ceModelNext`, `rpgModelVariants`), превью анимации; экран «СРАВНЕНИЕ РОСТОВ»
+  (`ce.cmp`, `drawCharCompare`: все персонажи в одном масштабе, линейка 32/72/144/152, клик — выбор);
+  файлы пресета (`cePresetJS/ceParsePresetText/ceExport/ceCopyFile/ceImport`, `#rpgImport`, только ПК) → `rpg/js/preset.js`
+  (`<script src="js/preset.js">` после data.js, применяется до `tuneLoad`, localStorage сверху);
+  `tuneSave/tuneLoad/tuneReset/tuneSnapshot/tuneApply` (снимок = числа + `model` + `size` + `body`), `RPG_DEFAULTS = tuneSnapshot()`, ключ `rpg3_tuning`.
 
 ### Сеть «Ролевой» (кооп 2–3 игрока)
 - `rpg/js/net.js` (перед game.js), `rg.state==='net'` (`drawNet`, кнопка на титуле или `N`). Транспорт общий (`common/net-transport.js`): MQTT-лобби `rpg3cm/lobby`/`rpg3cm/g/<id>`

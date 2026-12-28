@@ -2,7 +2,7 @@
 // Вид и управление — как в Diablo 3: изометрия 2:1 (ромб тайла 64x32), камера под фиксированным
 // углом (не вращается), глубина — сортировка по экранной Y. Мир = сетка тайлов + объекты + спавны.
 // Модели (спрайты) лежат отдельными файлами в rpg/models/: каждый файл зовёт RPGModel / RPGTile / RPGProp.
-const RPG_VERSION = '1.6.2';
+const RPG_VERSION = '1.7.0';
 const TW = 64, TH = 32;                        // проекция тайла 2:1 (ширина/высота ромба)
 const RPG_PIX = 2;                             // масштаб ASCII-моделей по умолчанию
 const RPG_ZOOM = 0.5;                          // отдаление камеры: мир рисуется в половину пикселя
@@ -30,6 +30,57 @@ const RPG_ART = {};
 function RPGModel(id, def) { def.id = id; RPG_MODELS[id] = def; }
 function RPGTile(id, def) { def.id = id; RPG_TILES[id] = def; }
 function RPGProp(id, def) { def.id = id; RPG_PROPS[id] = def; }
+
+// ---- Модель персонажа и её варианты ----
+// Класс/монстр/босс ссылается на модель полем model ('warrior', 'warrior2', ...). rpgModelOf — единственная
+// точка, где строка таблицы превращается в модель (с кадрами, fps, scale и множителем размера size).
+function rpgModelOf(def) {
+  if (!def) return null;
+  const m = def.model ? RPG_MODELS[def.model] : null;
+  if (m) return m;
+  return def.frames ? def : null;                    // сам объект модели (RPG_MODELS[id])
+}
+// База семейства моделей: 'warrior2' / 'warrior_hd' -> 'warrior' (если такая модель есть)
+function rpgModelBase(id) {
+  const m = /^(.+?)(\d+|_[A-Za-z0-9_]+)$/.exec(String(id || ''));
+  if (m && RPG_MODELS[m[1]]) return m[1];
+  return id;
+}
+// Варианты модели для персонажа: база + все модели того же kind с id «база + цифры/суффикс»
+// (hero_warrior.js -> 'warrior', hero_warrior2.js -> 'warrior2', 'warrior_hd') — выбор в редакторе персонажей.
+function rpgModelVariants(baseId, kind) {
+  const base = rpgModelBase(baseId);
+  const out = [];
+  if (base && RPG_MODELS[base]) out.push(base);
+  const esc = String(base || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = base ? new RegExp('^' + esc + '(\\d+|_[A-Za-z0-9_]+)$') : null;
+  for (const id in RPG_MODELS) {
+    const d = RPG_MODELS[id];
+    if (!re || id === base || !d) continue;
+    if (kind && d.kind !== kind) continue;
+    if (!re.test(id)) continue;
+    out.push(id);
+  }
+  out.sort();
+  if (base && out.indexOf(base) > 0) { out.splice(out.indexOf(base), 1); out.unshift(base); }
+  return out;
+}
+// Паспорт модели для редактора: сетка арта, размер в мир. px (с учётом size), список анимаций
+function rpgModelInfo(id) {
+  const m = RPG_MODELS[id];
+  if (!m) return null;
+  const s = m.spr || rpgBuildModel(id);
+  let gw = 0, gh = 0;
+  for (const a in m.frames) {
+    const fr = m.frames[a] && m.frames[a][0];
+    if (!fr) continue;
+    if (fr[0] && fr[0].length > gw) gw = fr[0].length;
+    if (fr.length > gh) gh = fr.length;
+  }
+  const k = m.size || 1;
+  return { id: id, name: m.name, kind: m.kind, gridW: gw, gridH: gh, w: s.w, h: s.h, k: k,
+           pw: Math.round(s.w * k), ph: Math.round(s.h * k), anims: Object.keys(s.anim) };
+}
 
 // ---- Изометрия: тайл (tx,ty) -> экранная точка его ЦЕНТРА (ромб) ----
 function isoX(tx, ty) { return (tx - ty) * (TW / 2); }
@@ -81,13 +132,47 @@ function rpgBuildModel(id) {
   def.spr = spr;
   return spr;
 }
-// Текущий кадр анимации сущности (anim: 'idle'|'walk'|'attack'..., t — время)
+// Текущий кадр анимации сущности (anim: 'idle'|'walk'|'attack'..., t — время).
+// def может быть и строкой таблицы (класс/монстр/босс), и самой моделью — берём модель через rpgModelOf.
 function rpgFrame(def, anim, t) {
-  const spr = def.spr || rpgBuildModel(def.id);
+  const m = rpgModelOf(def) || def;
+  const spr = m.spr || rpgBuildModel(m.id);
   const list = spr.anim[anim] || spr.anim.idle || spr.anim[spr.first];
-  const fps = (def.fps && def.fps[anim]) || 6;
+  const fps = (m.fps && m.fps[anim]) || 6;
   const n = list.length;
   return list[((Math.floor(t * fps) % n) + n) % n];
+}
+
+// ---- РАЗМЕРЫ: всё, что зависит от роста персонажа (полосы HP, кольца, клик, камера, окклюзия, хитбокс) ----
+// Единый источник правды — фактический спрайт модели × множитель «РАЗМЕР» (size) из редактора персонажей.
+const RPG_HIT_REF = 0.35;                      // радиус попадания эталонного героя (64x72 px), тайлы
+const RPG_HIT_GM = 67.9;                       // sqrt(64 * 72) — средний размер эталона, px
+function rpgSizeK(def) { const m = rpgModelOf(def); return (m && m.size) || 1; }
+// Габариты модели (самый большой кадр) в мир. px с учётом размера — рамки превью, хитбоксы, полосы HP
+function rpgSprBox(def) {
+  const m = rpgModelOf(def);
+  if (!m) return { w: 0, h: 0, k: 1 };
+  const s = m.spr || rpgBuildModel(m.id), k = m.size || 1;
+  return { w: s.w * k, h: s.h * k, k: k };
+}
+// Высота над опорной точкой для цифр урона/фонтанчиков (эталон: герой 72 px -> 52)
+function rpgHeadPx(def) { const b = rpgSprBox(def); return b.h ? Math.round(b.h * 0.72) : 52; }
+// Радиус ПОПАДАНИЯ (тайлы): от фактического размера спрайта. Крупный монстр/босс легче ловится
+// ударом, снарядом, площадью и наводкой; def.body — множитель «ТЕЛО (×)» из редактора персонажей.
+function rpgHitR(def) {
+  const m = rpgModelOf(def);
+  if (!m) return RPG_HIT_REF;
+  const b = rpgSprBox(m), gm = Math.sqrt(b.w * b.h) || RPG_HIT_GM;
+  return RPG_HIT_REF * ((def && def.body) || 1) * gm / RPG_HIT_GM;
+}
+// Радиус ТЕЛА для проходимости (движение): чуть больше у крупных, но не больше 0.5 тайла —
+// иначе монстр застревает в 1-тайловых щелях и дверях.
+function rpgBodyR(def, base) {
+  const m = rpgModelOf(def);
+  const b0 = base || ((m && m.kind === 'boss') ? 0.5 : (m && m.kind === 'hero' ? 0.3 : 0.32));
+  if (!m) return b0;
+  const b = rpgSprBox(m), gm = Math.sqrt(b.w * b.h) || RPG_HIT_GM;
+  return clamp(b0 * ((def && def.body) || 1) * gm / RPG_HIT_GM, 0.2, 0.5);
 }
 
 // ---- Звуки «Ролевой» поверх общего AudioCore (common/audio.js) ----

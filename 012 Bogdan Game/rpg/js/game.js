@@ -293,7 +293,7 @@ function onKeyDownRpg(code) {
   if (st === 'editor') { editorKey(code); return; }
   if (st === 'build') { builderKey(code); return; }
   if (st === 'charedit') {
-    if (code === 'Escape') { rg.state = 'title'; rsfx.ui(); }
+    if (code === 'Escape') { if (ce.cmp) { ce.cmp = false; rsfx.ui(); } else { rg.state = 'title'; rsfx.ui(); } }
     else if (code === 'ArrowUp') { ce.sel = Math.max(0, ce.sel - 1); rsfx.ui(); }
     else if (code === 'ArrowDown') { ce.sel = Math.min(CE_ITEMS.length - 1, ce.sel + 1); rsfx.ui(); }
     return;
@@ -371,16 +371,18 @@ function mouseTile() {
   const t = isoToTile(w.x, w.y);
   return { x: t.x, y: t.y };
 }
-// Монстр под курсором (клик по врагу = атака)
+// Монстр под курсором (клик по врагу = атака): зона наводки — по фактическому размеру спрайта
 function monsterAtScreen(mx, my) {
   let best = null, bd = 1e9;
   for (let i = 0; i < rg.monsters.length; i++) {
     const m = rg.monsters[i];
     if (!m.alive) continue;
+    const b = rpgSprBox(m.def);
+    const hw = Math.max(14, b.w * RPG_ZOOM * 0.62), hh = Math.max(18, b.h * RPG_ZOOM * 0.8);
     const sx = (entSX(m) - rg.cam.x) * RPG_ZOOM + RW / 2;
-    const sy = (entSY(m) - rg.cam.y) * RPG_ZOOM + RH / 2 - 16;
+    const sy = (entSY(m) - rg.cam.y) * RPG_ZOOM + RH / 2 - b.h * RPG_ZOOM * 0.45;
     const dx = Math.abs(mx - sx), dy = Math.abs(my - sy);
-    if (dx < (m.boss ? 36 : 18) && dy < (m.boss ? 46 : 26) && dx + dy < bd) { bd = dx + dy; best = m; }
+    if (dx < hw && dy < hh && dx + dy < bd) { bd = dx + dy; best = m; }
   }
   return best;
 }
@@ -548,7 +550,11 @@ function rpgInit() {
       editorMapJS: editorMapJS, editorParseMapText: editorParseMapText, edIsPc: edIsPc,
       charEditEnter: charEditEnter, ce: ce, ceAct: ceAct, charEditClick: charEditClick, CE_ITEMS: CE_ITEMS,
       tuneGetVal: tuneGetVal, tuneSetVal: tuneSetVal, tuneSave: tuneSave, tuneLoad: tuneLoad, tuneReset: tuneReset,
-      tuneSnapshot: tuneSnapshot, tuneApply: tuneApply, rsfx: rsfx
+      tuneSnapshot: tuneSnapshot, tuneApply: tuneApply, rsfx: rsfx,
+      // модели: варианты, размеры, хитбокс (общие помощники core.js) и файл-пресет редактора
+      rpgModelOf: rpgModelOf, rpgModelBase: rpgModelBase, rpgModelVariants: rpgModelVariants, rpgModelInfo: rpgModelInfo,
+      rpgSprBox: rpgSprBox, rpgSizeK: rpgSizeK, rpgHeadPx: rpgHeadPx, rpgHitR: rpgHitR, rpgBodyR: rpgBodyR,
+      cePresetJS: cePresetJS, ceParsePresetText: ceParsePresetText, drawCharCompare: drawCharCompare
     };
   }
   if (typeof window !== 'undefined' && window.requestAnimationFrame) window.requestAnimationFrame(rpgLoop);

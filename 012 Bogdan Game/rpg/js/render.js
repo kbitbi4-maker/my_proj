@@ -41,14 +41,19 @@ function rpgShadowImg(alpha) {
   }
   return c;
 }
-// ---- Спрайт сущности с тенью: кадр анимации, отражение, «вспышка» при попадании ----
+// ---- Спрайт сущности с тенью: кадр анимации, отражение, «вспышка» при попадании.
+// Размер кадра — спрайт модели × «РАЗМЕР» (size): модель любой сетки растёт/уменьшается целиком,
+// а тень, низ спрайта и все полосы/кольца вокруг считаются от фактической высоты.
 function drawSpriteEnt(def, anim, t, sx, sy, flip, flash) {
-  const f = rpgFrame(def, anim, t);
-  const sw = Math.max(9, f.w * 0.3), sh = Math.max(4, f.w * 0.13);
+  const m = rpgModelOf(def) || def;
+  const f = rpgFrame(m, anim, t);
+  const k = m.size || 1;
+  const w = f.w * k, h = f.h * k;
+  const sw = Math.max(9, w * 0.3), sh = Math.max(4, w * 0.13);
   ctx.drawImage(rpgShadowImg(0.38), Math.round(sx - sw), Math.round(sy + 2 - sh), Math.round(sw * 2), Math.round(sh * 2));
   const img = flash ? f.flash : (flip ? f.flipped : f.normal);
-  const off = 6 * rpgKindMul(def);                 // низ спрайта чуть ниже опорной точки (крупные — пропорционально)
-  ctx.drawImage(img, Math.round(sx - f.w / 2), Math.round(sy - f.h + off));
+  const off = Math.max(1, Math.round(6 * h / 72));   // низ спрайта чуть ниже опорной точки (эталон 72 px -> 6)
+  ctx.drawImage(img, Math.round(sx - w / 2), Math.round(sy - h + off), Math.round(w), Math.round(h));
 }
 
 // ---- Земля: кэш карты ЧАНКАМИ (рисуются только видимые куски; карта может быть большой) ----
@@ -238,7 +243,7 @@ function drawFx() {
 function drawFloats() {
   for (let i = 0; i < rg.floats.length; i++) {
     const f = rg.floats[i];
-    const sx = entSX(f) + f.ox * 2, sy = entSY(f) - 52 - f.t * 68;
+    const sx = entSX(f) + f.ox * 2, sy = entSY(f) - (f.head || 52) - f.t * 68;
     ctx.globalAlpha = Math.max(0, 1 - (f.t / f.dur) * (f.t / f.dur));
     text(f.txt, sx, sy, 24, f.col, 'center');
     ctx.globalAlpha = 1;
@@ -249,7 +254,8 @@ function drawFloats() {
 function drawHpBar(m) {
   if (m.hp >= m.maxHp && !m.aggro) return;
   const sx = entSX(m), sy = entSY(m), w = m.boss ? 152 : Math.min(92, 40 + m.maxHp * 0.24), h = m.boss ? 12 : 8;
-  const y = sy - (m.boss ? 184 : 88);
+  const b = rpgSprBox(m.def);                              // полоса — над фактической макушкой спрайта
+  const y = sy - (b.h + (m.boss ? 40 : 24));
   const k = Math.max(0, Math.min(1, m.hp / m.maxHp));
   ctx.fillStyle = 'rgba(6,10,14,0.85)';
   ctx.fillRect(sx - w / 2 - 2, y - 2, w + 4, h + 4);
@@ -262,9 +268,10 @@ function drawHpBar(m) {
 // ---- Тень/кольцо под ведомым героем ----
 function drawLeadRing(h) {
   const sx = entSX(h), sy = entSY(h);
+  const b = rpgSprBox(h.def);                              // кольцо — по фактическому росту героя
   ctx.strokeStyle = h.dead ? '#7a3030' : '#ffd24a';
   ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.ellipse(sx, sy + 3, 40, 18, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(sx, sy + 3, Math.max(14, b.h * 0.55), Math.max(7, b.h * 0.25), 0, 0, Math.PI * 2); ctx.stroke();
 }
 
 // ---- Виньетка (тёмные края — настроение Diablo): считается один раз в offscreen-canvas, в кадре один блит ----
@@ -289,7 +296,7 @@ function rpgHpColor(r) { return r > 0.5 ? '#4fd457' : r > 0.25 ? '#e8c341' : '#e
 function camUpdate(dt) {
   const lead = rg.heroes[rg.leader] || rg.heroes[0];
   if (!lead) return;
-  const tx = entSX(lead), ty = entSY(lead) - 32;
+  const tx = entSX(lead), ty = entSY(lead) - Math.round(rpgSprBox(lead.def).h * 0.44);   // центр роста героя
   if (!rg.cam.init) { rg.cam.x = tx; rg.cam.y = ty; rg.cam.init = true; return; }
   const k = Math.min(1, dt * 6.5);
   rg.cam.x += (tx - rg.cam.x) * k;
@@ -398,6 +405,7 @@ function renderPlay(dt) {
   list.sort(rpgObjCmp);
   const lead = rg.heroes[rg.leader] || rg.heroes[0];
   let leadSX = 0, leadSY = 0, hidRoofG = 0;
+  const leadMidY = lead ? Math.round(rpgSprBox(lead.def).h * 0.5) : 36;   // середина роста ведомого (окклюзия)
   if (lead) { leadSX = entSX(lead); leadSY = entSY(lead); }
   if (lead) {
     // герой ВНУТРИ здания (стоит на клетке под крышей) → крыша всего этого здания исчезает, видно помещение
@@ -421,10 +429,10 @@ function renderPlay(dt) {
       if (g.rect.r < vx0v || g.rect.l > vx1v || g.rect.b < vy0v || g.rect.t > vy1v) continue;
       let alpha = 1;
       if (lead && it.def.tall && it.sy > leadSY - 6) {
-        alpha = occAlphaRect(g.rect, leadSX, leadSY - 36);
+        alpha = occAlphaRect(g.rect, leadSX, leadSY - leadMidY);
         if (hidRoofG && alpha > 0.1) {                            // внутри здания стены-перекрытия почти прозрачны
-          const hx = clamp(leadSX, g.rect.l, g.rect.r), hy = clamp(leadSY - 36, g.rect.t, g.rect.b);
-          if (Math.hypot(leadSX - hx, leadSY - 36 - hy) < OCCL_R_IN) alpha = Math.min(alpha, 0.12);
+          const hx = clamp(leadSX, g.rect.l, g.rect.r), hy = clamp(leadSY - leadMidY, g.rect.t, g.rect.b);
+          if (Math.hypot(leadSX - hx, leadSY - leadMidY - hy) < OCCL_R_IN) alpha = Math.min(alpha, 0.12);
         }
       }
       if (alpha < 1) ctx.globalAlpha = alpha;
@@ -446,9 +454,10 @@ function renderPlay(dt) {
       const md = RPG_MODELS[m.def.model];
       if (md) drawSpriteEnt(md, m.anim || 'idle', m.animT, it.sx, it.sy, m.flip, m.hitFlash > 0);
       if (m.boss && m.phase === 2) {
+        const bb = rpgSprBox(m.def);
         ctx.strokeStyle = 'rgba(255,64,48,0.7)';
         ctx.lineWidth = 6;
-        ctx.beginPath(); ctx.ellipse(it.sx, it.sy + 3, 60, 26, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(it.sx, it.sy + 3, bb.h * 0.42, bb.h * 0.18, 0, 0, Math.PI * 2); ctx.stroke();
       }
       drawHpBar(m);
     }
@@ -477,7 +486,9 @@ function drawHud() {
     ctx.lineWidth = 2;
     ctx.strokeRect(x + 1, y + 1, 234, 46);
     const f = rpgFrame(h.def, 'idle', rg.t);
-    ctx.drawImage(f.normal, x + 6, y + 5, 26, 36);
+    const fk = rpgSizeK(h.def), fw = f.w * fk, fh = f.h * fk;
+    const fs = Math.min(26 / fw, 36 / fh);                  // портрет отряда: пропорции спрайта с учётом размера
+    ctx.drawImage(f.normal, Math.round(x + 6 + (26 - fw * fs) / 2), Math.round(y + 5 + (36 - fh * fs)), Math.round(fw * fs), Math.round(fh * fs));
     text(h.name.slice(0, 7) + ' ' + h.level, x + 38, y + 4, 10, sel ? '#ffe66a' : '#c8d4e2');
     drawBar(x + 44, y + 22, 128, 8, h.hp / h.maxHp, rpgHpColor(h.hp / h.maxHp));
     drawBar(x + 44, y + 38, 128, 5, h.mp / h.maxMp, '#5a9ae0');
