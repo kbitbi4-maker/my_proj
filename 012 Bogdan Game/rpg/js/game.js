@@ -290,7 +290,7 @@ function onKeyDownRpg(code) {
       if (rg.partySel.filter(Boolean).length) runStart();
       return;
     }
-    if (code === 'Escape') { rg.state = 'title'; rsfx.ui(); return; }
+    if (code === 'Escape') { rpgExitFullscreen(); rg.state = 'title'; rsfx.ui(); return; }
     if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3' || code === 'Digit4') {
       uiAct({ act: 'toggleHero', data: +code.slice(5) - 1 });
     }
@@ -302,7 +302,7 @@ function onKeyDownRpg(code) {
     if (code === 'Escape') {
       if (ce.fr) { ce.fr = false; rsfx.ui(); }                   // экран «КАДРЫ» -> карточка персонажа
       else if (ce.cmp) { ce.cmp = false; rsfx.ui(); }
-      else { rg.state = 'title'; rsfx.ui(); }
+      else { rpgExitFullscreen(); rg.state = 'title'; rsfx.ui(); }
     }
     else if (code === 'ArrowUp') { ce.sel = Math.max(0, ce.sel - 1); rsfx.ui(); }
     else if (code === 'ArrowDown') { ce.sel = Math.min(CE_ITEMS.length - 1, ce.sel + 1); rsfx.ui(); }
@@ -321,7 +321,7 @@ function onKeyDownRpg(code) {
     }
     if (code === 'Escape') {
       if (typeof net !== 'undefined' && net.on) { netLeave(); return; }
-      rg.state = 'title'; rsfx.ui(); return;
+      rpgExitFullscreen(); rg.state = 'title'; rsfx.ui(); return;
     }
     if (code === 'KeyM') AudioCore.toggle();
     return;
@@ -367,6 +367,7 @@ function rpgKeyDown(e) {
     if (e.preventDefault) e.preventDefault();
   }
   rg.keys[c] = true;
+  rpgFsReenter();                              // браузер вышел из полного экрана (Esc) — вернёмся по клавише
   if (e.repeat) return;
   onKeyDownRpg(c);
 }
@@ -434,29 +435,68 @@ function mouseBindLoad() {
 function mouseHeldClear() { rg.mouse.held = { lmb: '', rmb: '' }; }
 
 // ---- Полноэкранный режим (ПК и Android): кнопка в окне «НАСТРОЙКИ» (титул и пауза) ----
+// ПК: Esc в полном экране НЕ выводит из него (Keyboard Lock забирает Esc себе; Chrome подскажет
+// «удерживайте Esc»), а выход в главное меню (rpgExitFullscreen) — выводит.
 let rpgFsWarn = false;                        // API нет (например, iPhone Safari) — подскажем в окне настроек
+let rpgFsWant = false;                        // игрок хочет полный экран
+let rpgFsRe = false;                          // браузер вышел сам (Esc) — вернёмся при следующем вводе
 function rpgFullscreenEl() {
   return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
 }
-function rpgToggleFullscreen() {
-  let ok = false;
+function rpgFullscreenOn() { return !!rpgFullscreenEl() || rpgFsRe; }
+// Захват Esc в полном экране (Chrome/Edge, Keyboard Lock): keydown приходит игре, браузер не выходит
+function rpgFsLockEsc(on) {
   try {
-    if (rpgFullscreenEl()) {                  // выходим из полного экрана
-      const ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
-      if (ex) { const pr = ex.call(document); if (pr && pr.catch) pr.catch(function () {}); ok = true; }
-    } else {                                  // входим: корень документа (Android прячет панели браузера)
-      const root = document.documentElement || document.body;
-      const rq = root && (root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen);
-      if (rq) { const pr = rq.call(root); if (pr && pr.catch) pr.catch(function () {}); ok = true; }
-    }
-  } catch (err) { ok = false; }
+    const kb = navigator.keyboard;
+    if (!kb) return;
+    if (on) { if (kb.lock) { const pr = kb.lock(['Escape']); if (pr && pr.catch) pr.catch(function () {}); } }
+    else if (kb.unlock) kb.unlock();
+  } catch (err) { /* браузер без Keyboard Lock */ }
+}
+function rpgFsEnter() {                       // корень документа (Android прячет панели браузера)
+  const root = document.documentElement || document.body;
+  const rq = root && (root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen);
+  if (!rq) return false;
+  const pr = rq.call(root);
+  if (pr && pr.then) pr.then(function () { rpgFsLockEsc(true); }, function () {});
+  if (pr && pr.catch) pr.catch(function () {});
+  return true;
+}
+function rpgExitFullscreen() {                // явный выход: кнопка «ВЫКЛ» и возврат в главное меню
+  rpgFsWant = false; rpgFsRe = false;
+  rpgFsLockEsc(false);
+  if (!rpgFullscreenEl()) return;
+  try {
+    const ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+    if (ex) { const pr = ex.call(document); if (pr && pr.catch) pr.catch(function () {}); }
+  } catch (err) { /* не критично */ }
+}
+function rpgToggleFullscreen() {
+  if (rpgFullscreenOn()) { rpgExitFullscreen(); rpgFsWarn = false; rsfx.ui(); return; }
+  let ok = false;
+  try { ok = rpgFsEnter(); } catch (err) { ok = false; }
+  rpgFsWant = ok; rpgFsRe = false;
   rpgFsWarn = !ok;
   rsfx.ui();
+}
+// Браузер вышел из полного экрана сам (Esc без Keyboard Lock / жест браузера): захват снимаем,
+// но помним желание — по следующей клавише/клику (это жест пользователя) вернёмся в полный экран.
+function rpgFsChange() {
+  if (rpgFullscreenEl()) { rpgFsRe = false; rpgFsLockEsc(true); return; }
+  rpgFsLockEsc(false);
+  rpgFsRe = rpgFsWant;
+}
+function rpgFsReenter() {
+  if (!rpgFsRe) return;
+  rpgFsRe = false;
+  if (!rpgFsWant || rpgFullscreenEl()) return;
+  try { rpgFsEnter(); } catch (err) { /* не критично */ }
 }
 
 // ---- Мышь/тач: клик по врагу — атака, по земле — идти; кнопки панелей; сенсорные контролы (touch.js) ----
 function rpgPointerDown(e) {
   const pt = rpgCanvasPos(e);
+  rpgFsReenter();                              // браузер вышел из полного экрана (Esc) — вернёмся по клику
   const isTouch = e.pointerType && e.pointerType !== 'mouse';
   if (isTouch) rg.touch.on = true;
   else {
@@ -563,6 +603,10 @@ function rpgInit() {
       if (typeof mouseHeldClear === 'function') mouseHeldClear();
       if (typeof rpgTouchReset === 'function') rpgTouchReset();
     });
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('fullscreenchange', rpgFsChange);       // выход из полного экрана (Esc/жест браузера)
+    document.addEventListener('webkitfullscreenchange', rpgFsChange);
   }
   if (canvas && canvas.addEventListener) {
     canvas.addEventListener('pointerdown', rpgPointerDown);

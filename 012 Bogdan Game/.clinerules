@@ -127,7 +127,10 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
 - Настройки (`settings`) в паузе: `screen` (0 свободно/1 горизонт/2 вертикаль, `applyScreen()` + `rot90` в `canvasPos`), `dmgNumbers` (`addFloater`/`drawFloaters`),
   `touchMode` (0 авто/1 вкл/2 выкл, `TOUCH_MODES`, `touchUI()`). Музыка биомов — `MUSIC` + `sfx.musicTick(dt,id)` в `step`.
 - Пауза: ПРОДОЛЖИТЬ / БОССЫ (`pauseHelp`, `drawBossHelp`) / БИОМЫ / БАЛАНС (`helpRects`, `biomeOpenRects`, `balOpenRects`, `balRects`, `balBtnRects`; клавиша `B`),
-  ПОЛНЫЙ ЭКРАН (`fullscreenEl()`, `toggleFullscreen()`, `fullscreenchange` → `applyScreen`) и ВЫХОД В МЕНЮ (`exitToTitle()`, в коопе через `netAbort`).
+  ПОЛНЫЙ ЭКРАН (`fullscreenEl`/`fsActive`, `toggleFullscreen`, `fullscreenchange` → `fsScreenChange`) и ВЫХОД В МЕНЮ (`exitToTitle()`, в коопе через `netAbort`).
+  ПК и Esc: в полном экране Esc НЕ выводит из него (`fsLockEsc` — `navigator.keyboard.lock(['Escape'])`, Chrome подскажет «удерживайте Esc»);
+  если браузер всё же вышел сам — `fsChange` ставит `fsRe` и `fsReenter` (первая клавиша/тап) возвращает полный экран;
+  выводит только `exitFullscreenNow()` (кнопка «ОКОННЫЙ ВИД» и `exitToTitle`).
 ### Враги, бой, физика
 - Монстры: патруль своей поверхности (`freeRange` → `patrolL/R`), агр при `|dx|<AGGRO_R=460`, шаг `moveEnemy` (в опасность и в уступ не заходят — `hazardBlocked`/`enemyWall`,
   на краю разворот), с обрыва/настила сваливаются (`fallEnemy`, упал в разрыв — гибнет); спавн по `game.hints` (`spawnEnemy`); летуны — пике (`mode: hover/tele/dive/rise`, `atkKind`, `dvx/dvy`).
@@ -186,6 +189,8 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
 - `screenDirToTile(sx,sy)` (экран → оси тайлов), `aimDir(h)`: джойстик прицела (`rg.touch.aimActive`) → курсор мыши (`rg.mouseLive`, `mouseTile()`, если курсор дальше 0.5 тайла) → `null` (авто-цель).
 - `heroTryCast(h, slot, target, ax, ay)` (при цели `faceToward`, иначе лицом по `ax/ay` и `h.atkAim={x,y}`); `heroResolve` при `atkAim` бьёт по направлению (`heroShoot`/`heroDash`),
   `heroDash` без цели — на всю `sk.range`. `playerUpdate`: атака/`Q`/`E` — по захваченной кликом цели, иначе по прицелу, иначе по ближайшему; стоя герой поворачивается к прицелу.
+  `h.faceX/faceY` — всегда единичный вектор (при беге `playerUpdate` нормализует `mv`); `heroMeleeHit` нормализует лицо и бьёт выбранную цель (`h.atkTarget`)
+  без проверки конуса — догоняя убегающего стрелка на бегу, удар всё равно попадает.
 - Индикатор `drawAimIndicator(lead)`; дуга удара `addFx({kind:'arc', ang, span, x, y, r})`. В сети прицел уходит в `i` (`ax, ay`) → `rg.netAim`.
   Без движения мыши (`rg.mouseLive=false`) ПРОБЕЛ бьёт по ближайшему (на это опирается тест).
 
@@ -338,7 +343,9 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
 - Управление: WASD/стрелки или ЛКМ по земле; ПРОБЕЛ/ЛКМ по врагу; Q/E/R — умения; F — костёр/кузница/сундук; Tab — ведомый; C — герой; V — кузница; J — квесты; T — умения; Esc — пауза; M — звук.
   `rg.keys`, `rg.mouse`, `onKeyDownRpg`, `rpgPointerDown/Move/Up` (`rpgCanvasPos`), `step(dt)`/`render()`.
 - Настройки «Ролевой»: окно `rg.menu==='settings'` (`drawPanelSettings`, `openSettings`, `fsToggle`/`sndToggle`) — вход с титула и из паузы;
-  полный экран — `rpgFullscreenEl/rpgToggleFullscreen` (game.js), нет API → `rpgFsWarn` (подсказка в окне), звук — `AudioCore.toggle`.
+  полный экран — `rpgFullscreenEl/rpgFullscreenOn/rpgToggleFullscreen/rpgExitFullscreen` (game.js), нет API → `rpgFsWarn` (подсказка в окне), звук — `AudioCore.toggle`.
+  ПК и Esc: в полном экране Esc НЕ выводит из него (`rpgFsLockEsc` — `navigator.keyboard.lock(['Escape'])`); браузер вышел сам —
+  `rpgFsChange` ставит `rpgFsRe`, `rpgFsReenter` (клавиша/клик) возвращает; выводят `backTitle`/выход на титул (`rpgExitFullscreen`) и кнопка «ВЫКЛ».
 - Назначение ЛКМ/ПКМ (ПК): `MOUSE_BINDS` (`basic`/`q`/`e`/`r`), `rg.mouseBind {lmb:'basic', rmb:'q'}` (localStorage `rpg3_mousebind`,
   `mouseBindLoad/mouseBindOf/mouseBindName/mouseBindCycle`); зажатая кнопка пишется в `rg.mouse.held[btn]` (сброс в `rpgPointerUp` по `e.button`)
   и читается в `playerUpdate` (`mb.lmb/rmb`) и в `netClientInput`. Панель «МЫШЬ: ЛКМ / ПКМ» — `rg.menu==='mouse'`, `drawPanelMouse`, `uiAct bindCycle`.

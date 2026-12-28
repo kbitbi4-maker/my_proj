@@ -368,9 +368,9 @@ function drawPanelSettings() {
   drawBackdrop(0.72);
   const x = 180, y = 70, w = 440, h = 300;
   panelBox(x, y, w, h, 'НАСТРОЙКИ');
-  const fsOn = !!rpgFullscreenEl();
+  const fsOn = rpgFullscreenOn();
   uiBtn(x + 40, y + 42, w - 80, 36, 'ПОЛНЫЙ ЭКРАН: ' + (fsOn ? 'ВКЛ' : 'ВЫКЛ'), 'fsToggle', null, { size: 12, sel: fsOn });
-  text(fsOn ? 'Нажмите, чтобы выйти из полного экрана.'
+  text(fsOn ? 'Esc из полного экрана не выходит — нажмите кнопку, чтобы выйти.'
             : 'Нажмите, чтобы игра заняла весь экран (панели браузера скроются).',
     x + w / 2, y + 92, 8, '#9fb3c8', 'center');
   const muted = AudioCore.isMuted();
@@ -404,6 +404,7 @@ function uiAct(b) {
   if (a === 'goCharEdit') { charEditEnter(); return; }
   if (a === 'goRoot') { try { window.location.href = '../index.html'; } catch (e) { /* нет окна */ } return; }
   if (a === 'backTitle') {
+    rpgExitFullscreen();                             // выход в главное меню выводит из полного экрана
     if (typeof net !== 'undefined' && net.on) { netLeave(); return; }
     rg.state = 'title'; rg.menu = ''; rsfx.ui(); return;
   }

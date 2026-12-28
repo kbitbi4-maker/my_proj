@@ -430,6 +430,9 @@ function heroSelfHeal(h, sk, hits) {
 function heroMeleeHit(h, sk) {
   const range = sk.range || h.def.range;
   const arcDot = Math.cos((sk.arc || 1.15) / 2);
+  const fl = Math.hypot(h.faceX, h.faceY) || 1;            // лицо — единичный вектор (при беге его пишет шаг)
+  const fx = h.faceX / fl, fy = h.faceY / fl;
+  const aimM = h.atkTarget && h.atkTarget.alive && !h.atkTarget.dead ? h.atkTarget : null;   // выбранная цель — без проверки угла
   let hits = 0;
   const maxT = sk.targets || 1;
   for (let i = 0; i < rg.monsters.length && hits < maxT; i++) {
@@ -437,8 +440,8 @@ function heroMeleeHit(h, sk) {
     if (!m.alive) continue;
     const dx = m.x - h.x, dy = m.y - h.y, d = Math.hypot(dx, dy) || 0.001;
     if (d > range + rpgHitR(m.def)) continue;              // хитбокс цели — от размера её спрайта
-    const dot = (dx * h.faceX + dy * h.faceY) / d;
-    if (d > 0.7 && dot < arcDot) continue;       // вплотную бьём в любую сторону
+    const dot = (dx * fx + dy * fy) / d;
+    if (m !== aimM && d > 0.7 && dot < arcDot) continue;   // вплотную и по выбранной цели бьём в любую сторону
     heroDealDamage(h, m, sk);
     hits++;
   }
@@ -448,11 +451,11 @@ function heroMeleeHit(h, sk) {
   for (let i = 0; i < pr.length; i++) {
     const o = pr[i];
     const dx = o.x - h.x, dy = o.y - h.y, d = Math.hypot(dx, dy) || 0.001;
-    if (d > 0.75 && (dx * h.faceX + dy * h.faceY) / d < arcDot) continue;
+    if (d > 0.75 && (dx * fx + dy * fy) / d < arcDot) continue;
     if (damageProp(o, baseP)) hits++;
   }
   addFx({ kind: 'arc', x: h.x, y: h.y, r: range, dur: 0.18, col: '#e8eef8',
-          ang: Math.atan2(h.faceY, h.faceX), span: sk.arc || 1.15 });
+          ang: Math.atan2(fy, fx), span: sk.arc || 1.15 });
   if (hits) { rsfx.hit(); heroSelfHeal(h, sk, 1); }
   return hits;
 }
@@ -694,7 +697,8 @@ function playerUpdate(h, dt, lead) {
     if (moveEnt(map, h, mv.x * sp * dt, mv.y * sp * dt, bodyR)) {
       if (h.anim !== 'attack') h.anim = 'walk';
       h.flip = mv.sx < 0;
-      h.faceX = mv.x; h.faceY = mv.y;
+      const ml = Math.hypot(mv.x, mv.y) || 1;      // лицо — единичный вектор (от него конус удара)
+      h.faceX = mv.x / ml; h.faceY = mv.y / ml;
     } else if (h.anim !== 'attack') h.anim = 'idle';
   } else if (h.moveTo) {
     // клик по земле: идём к точке (напрямую, а если мешают стены — по полю потока)
