@@ -44,14 +44,16 @@ function rpgShadowImg(alpha) {
 // ---- Спрайт сущности с тенью: кадр анимации, отражение, «вспышка» при попадании.
 // Размер кадра — спрайт модели × «РАЗМЕР» (size): модель любой сетки растёт/уменьшается целиком,
 // а тень, низ спрайта и все полосы/кольца вокруг считаются от фактической высоты.
-function drawSpriteEnt(def, anim, t, sx, sy, flip, flash) {
+// dir — ракурс модели ('down'|'up'|'left'|'right'): у моделей с 4 ракурсами (warrior_hd) берётся кадр
+// этого направления и не отражается, если нужный бок у модели есть (см. rpgFrame/rpgDirFlip в core.js).
+function drawSpriteEnt(def, anim, t, sx, sy, flip, flash, dir) {
   const m = rpgModelOf(def) || def;
-  const f = rpgFrame(m, anim, t);
+  const f = rpgFrame(m, anim, t, dir);
   const k = m.size || 1;
   const w = f.w * k, h = f.h * k;
   const sw = Math.max(9, w * 0.3), sh = Math.max(4, w * 0.13);
   ctx.drawImage(rpgShadowImg(0.38), Math.round(sx - sw), Math.round(sy + 2 - sh), Math.round(sw * 2), Math.round(sh * 2));
-  const img = flash ? f.flash : (flip ? f.flipped : f.normal);
+  const img = flash ? f.flash : (rpgDirFlip(m, anim, dir, flip) ? f.flipped : f.normal);
   const off = Math.max(1, Math.round(6 * h / 72));   // низ спрайта чуть ниже опорной точки (эталон 72 px -> 6)
   ctx.drawImage(img, Math.round(sx - w / 2), Math.round(sy - h + off), Math.round(w), Math.round(h));
 }
@@ -441,18 +443,19 @@ function renderPlay(dt) {
       if (alpha < 1) ctx.globalAlpha = 1;
     } else if (it.type === 'hero') {
       const h = it.h;
+      const hd = rpgDirOfVec(h.faceX, h.faceY);               // ракурс: вниз — лицом к нам, вверх — спиной, вбок — профиль
       if (h === lead) drawLeadRing(h);
       if (h.dead) {
         ctx.globalAlpha = 0.45;
-        drawSpriteEnt(h.def, 'idle', 0, it.sx, it.sy, h.flip, true);
+        drawSpriteEnt(h.def, 'idle', 0, it.sx, it.sy, h.flip, true, hd);
         ctx.globalAlpha = 1;
       } else {
-        drawSpriteEnt(h.def, h.anim || 'idle', h.animT, it.sx, it.sy, h.flip, h.hitFlash > 0);
+        drawSpriteEnt(h.def, h.anim || 'idle', h.animT, it.sx, it.sy, h.flip, h.hitFlash > 0, hd);
       }
     } else {
       const m = it.m;
       const md = RPG_MODELS[m.def.model];
-      if (md) drawSpriteEnt(md, m.anim || 'idle', m.animT, it.sx, it.sy, m.flip, m.hitFlash > 0);
+      if (md) drawSpriteEnt(md, m.anim || 'idle', m.animT, it.sx, it.sy, m.flip, m.hitFlash > 0, rpgDirOfVec(m.faceX, m.faceY));
       if (m.boss && m.phase === 2) {
         const bb = rpgSprBox(m.def);
         ctx.strokeStyle = 'rgba(255,64,48,0.7)';

@@ -895,7 +895,7 @@ function updateMonsters(dt) {
     if (!t) { if (m.anim !== 'attack') m.anim = 'idle'; continue; }
     const dx = t.x - m.x, dy = t.y - m.y, d = Math.hypot(dx, dy) || 0.001;
     const ux = dx / d, uy = dy / d;
-    m.flip = (dx - dy) < 0;
+    m.flip = (dx - dy) < 0; m.faceX = ux; m.faceY = uy;      // взгляд на цель (ракурс спрайта)
     const sp = def.speed * (m.slow > 0 ? 0.45 : 1);
     const bodyR = rpgBodyR(def);                 // радиус тела от размера спрайта (не больше 0.5 — проходит двери)
     // расталкивание с другими монстрами (не слипаются в одну точку)
@@ -977,7 +977,7 @@ function bossAI(b, dt) {
   if (!t) { if (b.state === 'walk') b.anim = 'idle'; return; }
   const dx = t.x - b.x, dy = t.y - b.y, d = Math.hypot(dx, dy) || 0.001;
   const ux = dx / d, uy = dy / d;
-  b.flip = (dx - dy) < 0;
+  b.flip = (dx - dy) < 0; b.faceX = ux; b.faceY = uy;
   const spd = def.speed * (rage ? 1.3 : 1) * (b.slow > 0 ? 0.5 : 1);
   if (b.state === 'walk') {
     b.slamT -= dt; b.summonT -= dt; b.chargeT -= dt;

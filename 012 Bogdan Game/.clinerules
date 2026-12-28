@@ -253,9 +253,16 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
 - Хозяйство (`prop_farm.js`): `fence`/`fenceB` (`shot:true`), `scarecrow`, `appleTree` (`rpgAppleArt`, 3 варианта), `chicken`/`chickenDead`, `pig`/`pigDead`, `peasantDead` (тела, слой 1).
 - Новый монстр: `models/mon_<id>.js` (RPGModel) → строка в `MONSTERS` (data.js) → id в `MON_ORDER` → в спавны карты/части. `node test/rpg-check.js` валидирует длины строк и палитру.
 - ВАРИАНТЫ МОДЕЛЕЙ: файл `models/hero_warrior2.js` зовёт `RPGModel('warrior2', {...})` — id = база + цифры/`_суффикс`, тот же `kind`;
+  `hero_warrior3.js` — `warrior3`, детальный арт 56x64 (кадры в `W3_IDLE_A/W3_IDLE_B`, walk/attack идут по ним же с ускоренным fps), `scale: 1` + `size: 0.5625` → 63x72 px (рост героя);
   строка `<script src="models/hero_warrior2.js">` в `rpg/index.html` рядом с базовой моделью. Семейство: `rpgModelBase(id)`,
   `rpgModelVariants(base, kind)`; `rpgModelOf(def)` — строка таблицы (класс/монстр/босс) → модель (кадры, fps, scale, size),
   `rpgModelInfo(id)` — сетка/размер/анимации для редактора. Класс/монстр/босс ссылается на модель полем `model`.
+- РАКУРСЫ (4 направления): `models/hero_warrior_hd.js` — `warrior_hd` («ВОИН HD», 4-й вид воина), кадры `idle_down` (лицом к зрителю),
+  `idle_up` (спина), `idle_left`/`idle_right` (бок); арт 56x64 (`WHD_IDLE_DOWN/UP/LEFT/RIGHT`), `scale: 0.5` + `size: 1.125` → 63x72 px;
+  walk/attack идут по кадрам ракурса. `rpgDirOfVec(dx,dy)` — вектор в осях тайлов → ракурс по экрану изометрии 2:1; `rpgModelHasDirs(m)`;
+  `rpgFrame(def, anim, t, dir)` — кадр `<anim>_<dir>` → `idle_<dir>` → обычный фолбэк (без dir у модели с ракурсами — `down`);
+  `rpgDirFlip(m, anim, dir, flip)` — нужный ракурс есть → без зеркала, только противоположный бок → отражаем. `drawSpriteEnt(..., dir)`;
+  герои передают `rpgDirOfVec(h.faceX, h.faceY)`, монстры/босс — `m.faceX/faceY` (ставятся в бою, ai.js). Превью в редакторе персонажей крутит 4 направления.
 - РАЗМЕРЫ: `size` на модели — множитель отрисовки (не пересобирает спрайт, масштаб в `drawImage`); `rpgSizeK/rpgSprBox/rpgHeadPx`
   дают фактические габариты. Всё вокруг спрайта считается от них: полоса HP (`h+24`/`h+40`), кольцо ведомого (`0.55h×0.25h`),
   кольцо 2-й фазы босса (`0.42h×0.18h`), цифры урона (`addFloat(..., head)`), камера (`0.44h`), окклюзия (`0.5h`), клик

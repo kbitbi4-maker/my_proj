@@ -2,7 +2,7 @@
 // Вид и управление — как в Diablo 3: изометрия 2:1 (ромб тайла 64x32), камера под фиксированным
 // углом (не вращается), глубина — сортировка по экранной Y. Мир = сетка тайлов + объекты + спавны.
 // Модели (спрайты) лежат отдельными файлами в rpg/models/: каждый файл зовёт RPGModel / RPGTile / RPGProp.
-const RPG_VERSION = '1.7.1';
+const RPG_VERSION = '1.7.3';
 const TW = 64, TH = 32;                        // проекция тайла 2:1 (ширина/высота ромба)
 const RPG_PIX = 2;                             // масштаб ASCII-моделей по умолчанию
 const RPG_ZOOM = 0.5;                          // отдаление камеры: мир рисуется в половину пикселя
@@ -132,15 +132,42 @@ function rpgBuildModel(id) {
   def.spr = spr;
   return spr;
 }
-// Текущий кадр анимации сущности (anim: 'idle'|'walk'|'attack'..., t — время).
+// ---- РАКУРСЫ (4 направления): кадры вида 'idle_down' (к зрителю) / 'idle_up' (спина) / 'idle_left' / 'idle_right'.
+// Направление считается по вектору в осях тайлов и переводится в экран изометрии 2:1 (x = tx-ty, y = (tx+ty)/2):
+// вниз по экрану — лицом к нам, вверх — спиной, влево/вправо — боком.
+function rpgDirOfVec(dx, dy) {
+  const sx = (dx || 0) - (dy || 0), sy = ((dx || 0) + (dy || 0)) * 0.5;
+  if (Math.abs(sy) >= Math.abs(sx)) return sy >= 0 ? 'down' : 'up';
+  return sx < 0 ? 'left' : 'right';
+}
+// Есть ли у модели кадры ракурсов (hero_warrior_hd.js -> idle_down/up/left/right)
+function rpgModelHasDirs(m) {
+  if (!m || !m.frames) return false;
+  for (const a in m.frames) if (/_(down|up|left|right)$/.test(a)) return true;
+  return false;
+}
+// Текущий кадр анимации сущности (anim: 'idle'|'walk'|'attack'..., t — время, dir — ракурс 'down'|'up'|'left'|'right').
 // def может быть и строкой таблицы (класс/монстр/босс), и самой моделью — берём модель через rpgModelOf.
-function rpgFrame(def, anim, t) {
+// Кадр ракурса: '<anim>_<dir>' -> 'idle_<dir>' -> без ракурса; модель без ракурсов рисуется как раньше.
+function rpgFrame(def, anim, t, dir) {
   const m = rpgModelOf(def) || def;
   const spr = m.spr || rpgBuildModel(m.id);
-  const list = spr.anim[anim] || spr.anim.idle || spr.anim[spr.first];
+  const d = dir || (rpgModelHasDirs(m) ? 'down' : '');        // без ракурса — лицом к зрителю
+  const list = (d && (spr.anim[anim + '_' + d] || spr.anim['idle_' + d])) ||
+    spr.anim[anim] || spr.anim.idle || spr.anim[spr.first];
   const fps = (m.fps && m.fps[anim]) || 6;
   const n = list.length;
   return list[((Math.floor(t * fps) % n) + n) % n];
+}
+// Отражать ли кадр ракурса: нужный ракурс у модели есть — рисуем как есть (без зеркала);
+// есть только противоположный бок (например лишь _left) — отражаем; у моделей без ракурсов — прежний flip.
+function rpgDirFlip(m, anim, dir, flip) {
+  if (!dir || !m || !m.frames) return flip;
+  const has = function (k) { return !!(m.spr ? m.spr.anim[k] : m.frames[k]); };
+  if (has(anim + '_' + dir) || has('idle_' + dir)) return false;
+  const opp = dir === 'left' ? 'right' : dir === 'right' ? 'left' : '';
+  if (opp && (has(anim + '_' + opp) || has('idle_' + opp))) return true;
+  return flip;
 }
 
 // ---- РАЗМЕРЫ: всё, что зависит от роста персонажа (полосы HP, кольца, клик, камера, окклюзия, хитбокс) ----

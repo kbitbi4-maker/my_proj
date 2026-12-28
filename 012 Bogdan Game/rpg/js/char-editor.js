@@ -103,11 +103,15 @@ function drawCharEdit(dt) {
   if (md) {
     const anims = ['idle', 'walk', 'attack'];
     const anim = anims[Math.floor((rg.t * 0.9) % 3)];
-    const f = rpgFrame(md, anim, rg.t);
+    // модель с ракурсами (warrior_hd): вместе с анимацией крутим 4 направления
+    const dirs = ['down', 'right', 'up', 'left'];
+    const dir = rpgModelHasDirs(md) ? dirs[Math.floor(rg.t * 0.6) % 4] : null;
+    const f = rpgFrame(md, anim, rg.t, dir);
     const k = md.size || 1, w = f.w * k, h = f.h * k;          // спрайт × «РАЗМЕР»
     const sc = Math.min(1, 196 / w, 130 / h);                  // вписываем в рамку (модель любой сетки)
     ctx.drawImage(f.normal, Math.round(px + 122 - w * sc / 2), Math.round(py + 176 - h * sc), Math.round(w * sc), Math.round(h * sc));
-    text('АНИМАЦИЯ: ' + anim.toUpperCase(), px + 122, py + 178, 8, '#8fa2b6', 'center');
+    text('АНИМАЦИЯ: ' + anim.toUpperCase() + (dir ? ' · ' + { down: 'К ЗРИТЕЛЮ', up: 'СПИНА', left: 'ЛЕВЫЙ БОК', right: 'ПРАВЫЙ БОК' }[dir] : ''),
+      px + 122, py + 178, 8, '#8fa2b6', 'center');
   }
   text(def.name, px + 122, py + 198, 13, '#ffe66a', 'center');
   const kindTxt = it.kind === 'hero' ? (def.role || 'ГЕРОЙ') : (it.kind === 'boss' ? 'БОСС' : 'МОНСТР');
