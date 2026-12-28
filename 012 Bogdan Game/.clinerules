@@ -15,7 +15,7 @@
 ## Структура
 ```
 index.html            экран выбора режима (лаунчер): «ДИНО» → dino/index.html, «РОЛЕВАЯ» → rpg/index.html;
-                      кнопка «◀ ВСЕ ПРОЕКТЫ» в левом верхнем углу (#home) → my_proj/index.html на GitHub
+                      кнопка «◀ ВСЕ ПРОЕКТЫ» в левом верхнем углу (#home) → https://kbitbi4-maker.github.io/my_proj/index.html (GitHub Pages)
 common/               ОБЩЕЕ для обоих режимов (имена глобальные — не дублировать в режимах!)
   util.js             clamp rnd rndInt pick wrap aabb copyText
   sprite.js           buildSprite (ASCII-строки+палитра → canvas normal/flipped/flash), hexToHsl hslToHex varyPal
