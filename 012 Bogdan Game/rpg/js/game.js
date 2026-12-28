@@ -293,9 +293,16 @@ function onKeyDownRpg(code) {
   if (st === 'editor') { editorKey(code); return; }
   if (st === 'build') { builderKey(code); return; }
   if (st === 'charedit') {
-    if (code === 'Escape') { if (ce.cmp) { ce.cmp = false; rsfx.ui(); } else { rg.state = 'title'; rsfx.ui(); } }
+    if (code === 'Escape') {
+      if (ce.fr) { ce.fr = false; rsfx.ui(); }                   // экран «КАДРЫ» -> карточка персонажа
+      else if (ce.cmp) { ce.cmp = false; rsfx.ui(); }
+      else { rg.state = 'title'; rsfx.ui(); }
+    }
     else if (code === 'ArrowUp') { ce.sel = Math.max(0, ce.sel - 1); rsfx.ui(); }
     else if (code === 'ArrowDown') { ce.sel = Math.min(CE_ITEMS.length - 1, ce.sel + 1); rsfx.ui(); }
+    else if (code === 'ArrowLeft') ceAct({ act: 'ceAnimPrev' });   // листание анимации превью
+    else if (code === 'ArrowRight') ceAct({ act: 'ceAnimNext' });
+    else if (code === 'Space') ceAct({ act: 'cePause' });          // пауза/пуск анимации
     return;
   }
   if (st === 'dead' || st === 'victory') {

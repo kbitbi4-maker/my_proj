@@ -48,7 +48,7 @@ rpg/                  режим «РОЛЕВАЯ» (Diablo-подобная act
   js/editor.js        РЕДАКТОР УРОВНЕЙ (кисть тайлов/объектов/спавнов/босса/старта, штампы частей, слой 1/2/3, файлы карты)
   js/builder.js       РЕДАКТОР ЗДАНИЙ (комнаты/дома/залы, стены ×1..×4, окна, двери 2 тайла, арки, крыши, колонны, пол, мебель, декор)
   js/touch.js         СЕНСОРНОЕ УПРАВЛЕНИЕ (джойстик бега, джойстик прицела/атаки, кнопки Q/E/F/II)
-  js/char-editor.js   РЕДАКТОР ПЕРСОНАЖЕЙ (статы, выбор модели-варианта, РАЗМЕР/ТЕЛО, сравнение ростов, пресет-файл)
+  js/char-editor.js   РЕДАКТОР ПЕРСОНАЖЕЙ (статы, выбор модели-варианта, РАЗМЕР/ТЕЛО, превью анимаций/ракурсов, экран КАДРЫ, сравнение ростов, пресет-файл)
   js/net.js           сеть (кооп 2–3 игрока): MQTT-лобби, WebRTC/релей, снапшоты, предсказание
   js/game.js          состояние rg, runStart, step/render, ввод, rpgLoop, rpgInit, window.RPG_DEBUG
   maps/parts.js       ЧАСТИ КАРТЫ (35 префабов) + хелперы зданий (PRoofInside/PWallsRect/PBuild/PCottage/PAnnex/PWallLine…)
@@ -257,12 +257,18 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   строка `<script src="models/hero_warrior2.js">` в `rpg/index.html` рядом с базовой моделью. Семейство: `rpgModelBase(id)`,
   `rpgModelVariants(base, kind)`; `rpgModelOf(def)` — строка таблицы (класс/монстр/босс) → модель (кадры, fps, scale, size),
   `rpgModelInfo(id)` — сетка/размер/анимации для редактора. Класс/монстр/босс ссылается на модель полем `model`.
-- РАКУРСЫ (4 направления): `models/hero_warrior_hd.js` — `warrior_hd` («ВОИН HD», 4-й вид воина), кадры `idle_down` (лицом к зрителю),
-  `idle_up` (спина), `idle_left`/`idle_right` (бок); арт 56x64 (`WHD_IDLE_DOWN/UP/LEFT/RIGHT`), `scale: 0.5` + `size: 1.125` → 63x72 px;
-  walk/attack идут по кадрам ракурса. `rpgDirOfVec(dx,dy)` — вектор в осях тайлов → ракурс по экрану изометрии 2:1; `rpgModelHasDirs(m)`;
+- РАКУРСЫ (4 направления): кадры вида `<anim>_<dir>` — `down` (лицом к зрителю), `up` (спина), `left`/`right` (бок).
+  `rpgDirOfVec(dx,dy)` — вектор в осях тайлов → ракурс по экрану изометрии 2:1; `rpgModelHasDirs(m)`;
   `rpgFrame(def, anim, t, dir)` — кадр `<anim>_<dir>` → `idle_<dir>` → обычный фолбэк (без dir у модели с ракурсами — `down`);
   `rpgDirFlip(m, anim, dir, flip)` — нужный ракурс есть → без зеркала, только противоположный бок → отражаем. `drawSpriteEnt(..., dir)`;
-  герои передают `rpgDirOfVec(h.faceX, h.faceY)`, монстры/босс — `m.faceX/faceY` (ставятся в бою, ai.js). Превью в редакторе персонажей крутит 4 направления.
+  герои передают `rpgDirOfVec(h.faceX, h.faceY)`, монстры/босс — `m.faceX/faceY` (ставятся в бою, ai.js).
+- ПРОЦЕДУРНЫЕ КАДРЫ: `rpgNormFrames(def)`/`rpgFramesOf` (core.js, вызываются из `RPGModel`/`rpgBuildModel`/`rpgModelInfo`)
+  принимают `frames: { anim: [rows, rows] }`, `frames: { anim: rows }` (один кадр без массива) и кадр-ФУНКЦИЮ `() => rows`
+  (вызывается один раз, строки кладутся в `def.frames`); `frameWidth/frameHeight` на модели — сетка арта для `rpgModelInfo`.
+  `models/hero_warrior_hd.js` — `warrior_hd` («ВОИН HD», 4-й вид воина): 20 кадров-функций (4 ракурса × idle 1 / walk 2 / attack 2),
+  генератор примитивами poly/rect/ellipse/line в буфер 56x64 (IIFE, без глобальных имён; 'left' — зеркало 'right';
+  line округляет концы до целых пикселей — иначе Брезенхем на дробных координатах не сходится), `scale: 0.5` + `size: 1.125` → 63x72 px,
+  fps idle 2 / walk 7 / attack 9. Сетка/палитра/размеры — как у остальных моделей (общий `buildSprite`).
 - РАЗМЕРЫ: `size` на модели — множитель отрисовки (не пересобирает спрайт, масштаб в `drawImage`); `rpgSizeK/rpgSprBox/rpgHeadPx`
   дают фактические габариты. Всё вокруг спрайта считается от них: полоса HP (`h+24`/`h+40`), кольцо ведомого (`0.55h×0.25h`),
   кольцо 2-й фазы босса (`0.42h×0.18h`), цифры урона (`addFloat(..., head)`), камера (`0.44h`), окклюзия (`0.5h`), клик
@@ -339,8 +345,12 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   (`ed.palPage`, `ED_PAL_N=11`), босс из всех `BOSSES` (`ed.boss`), сетка G, сохранение в localStorage. Файлы карты — только на ПК (`edIsPc()`, `ed.pc`):
   «ФАЙЛ ↓» (`editorExport`/`editorMapJS`), «КОПИР. ФАЙЛ» (`editorCopyFile`), «ЗАГРУЗИТЬ ФАЙЛ» (`editorImport`/`editorParseMapText` — читает .json и .js с `mapFromJSON({...})`).
 - `ce` + `charEditEnter/ceAct/charEditClick`: статы героев/монстров/боссов (`TUNE_FIELDS.hero/.mon`, вкл. `size`/`body`),
-  пикер варианта модели (`ceModelPrev/ceModelNext`, `rpgModelVariants`), превью анимации; экран «СРАВНЕНИЕ РОСТОВ»
-  (`ce.cmp`, `drawCharCompare`: все персонажи в одном масштабе, линейка 32/72/144/152, клик — выбор);
+  пикер варианта модели (`ceModelPrev/ceModelNext`, `rpgModelVariants`), превью анимации (`ce.t` — часы превью, `ce.pause` — стоп):
+  селекторы `ceAnimPrev/ceAnimNext` (`ce.anim`: '' АВТО / idle / walk / attack), `ceDirPrev/ceDirNext` (`ce.dir`: '' АВТО + `CE_DIRS`),
+  подписи `CE_ANIM_LABEL`/`CE_DIR_LABEL`, список анимаций модели `ceAnims(m)`; клик по превью — `cePause`; клавиши `←/→` — анимация,
+  `Пробел` — пауза; экран «КАДРЫ МОДЕЛИ» (`ce.fr`, `drawCharFrames`: ракурсы столбцами, кадры анимации строками, идущий кадр подсвечен,
+  кнопки назад/листание/пауза, паспорт модели);
+  экран «СРАВНЕНИЕ РОСТОВ» (`ce.cmp`, `drawCharCompare`: все персонажи в одном масштабе, линейка 32/72/144/152, клик — выбор);
   файлы пресета (`cePresetJS/ceParsePresetText/ceExport/ceCopyFile/ceImport`, `#rpgImport`, только ПК) → `rpg/js/preset.js`
   (`<script src="js/preset.js">` после data.js, применяется до `tuneLoad`, localStorage сверху);
   `tuneSave/tuneLoad/tuneReset/tuneSnapshot/tuneApply` (снимок = числа + `model` + `size` + `body`), `RPG_DEFAULTS = tuneSnapshot()`, ключ `rpg3_tuning`.

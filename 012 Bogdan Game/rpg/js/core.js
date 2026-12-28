@@ -2,7 +2,7 @@
 // Вид и управление — как в Diablo 3: изометрия 2:1 (ромб тайла 64x32), камера под фиксированным
 // углом (не вращается), глубина — сортировка по экранной Y. Мир = сетка тайлов + объекты + спавны.
 // Модели (спрайты) лежат отдельными файлами в rpg/models/: каждый файл зовёт RPGModel / RPGTile / RPGProp.
-const RPG_VERSION = '1.7.3';
+const RPG_VERSION = '1.7.4';
 const TW = 64, TH = 32;                        // проекция тайла 2:1 (ширина/высота ромба)
 const RPG_PIX = 2;                             // масштаб ASCII-моделей по умолчанию
 const RPG_ZOOM = 0.5;                          // отдаление камеры: мир рисуется в половину пикселя
@@ -27,7 +27,28 @@ const RPG_PROPS = {};                          // id -> { name, model, block:{w,
 // По нему строятся варианты на другой высоте (rpgArtModel): hgt берётся из RPG_WALL_H по уровню объекта.
 const RPG_ART = {};
 
-function RPGModel(id, def) { def.id = id; RPG_MODELS[id] = def; }
+// ---- ГИБКИЙ ФОРМАТ КАДРОВ (нормализуется один раз при регистрации/сборке) ----
+// frames: { anim: [rows, rows] }           — обычный вид: кадр = массив строк;
+// frames: { anim: rows }                   — один кадр без обёртки в массив;
+// frames: { anim: [fn, fn] } / fn() => rows — ПРОЦЕДУРНЫЙ кадр (см. hero_warrior_hd.js): функция вызывается
+// один раз, результат (строки) кладётся обратно в def.frames — дальше модель обычная.
+function rpgFramesOf(v) {
+  if (typeof v === 'function') v = v();
+  if (!Array.isArray(v) || !v.length) return [];
+  if (typeof v[0] === 'string') return [v];                    // один кадр — просто массив строк
+  const out = [];
+  for (let i = 0; i < v.length; i++) {
+    const f = typeof v[i] === 'function' ? v[i]() : v[i];
+    if (f && f.length) out.push(f);
+  }
+  return out;
+}
+function rpgNormFrames(def) {
+  if (!def || !def.frames || def._frs) return;
+  for (const a in def.frames) def.frames[a] = rpgFramesOf(def.frames[a]);
+  def._frs = true;
+}
+function RPGModel(id, def) { def.id = id; rpgNormFrames(def); RPG_MODELS[id] = def; }
 function RPGTile(id, def) { def.id = id; RPG_TILES[id] = def; }
 function RPGProp(id, def) { def.id = id; RPG_PROPS[id] = def; }
 
@@ -69,6 +90,7 @@ function rpgModelVariants(baseId, kind) {
 function rpgModelInfo(id) {
   const m = RPG_MODELS[id];
   if (!m) return null;
+  rpgNormFrames(m);
   const s = m.spr || rpgBuildModel(id);
   let gw = 0, gh = 0;
   for (const a in m.frames) {
@@ -78,7 +100,7 @@ function rpgModelInfo(id) {
     if (fr.length > gh) gh = fr.length;
   }
   const k = m.size || 1;
-  return { id: id, name: m.name, kind: m.kind, gridW: gw, gridH: gh, w: s.w, h: s.h, k: k,
+  return { id: id, name: m.name, kind: m.kind, gridW: m.frameWidth || gw, gridH: m.frameHeight || gh, w: s.w, h: s.h, k: k,
            pw: Math.round(s.w * k), ph: Math.round(s.h * k), anims: Object.keys(s.anim) };
 }
 
@@ -116,6 +138,7 @@ function rpgBuildModel(id) {
   const def = RPG_MODELS[id];
   if (!def) throw new Error('Ролевая: нет модели "' + id + '"');
   if (def.spr) return def.spr;
+  rpgNormFrames(def);
   const spr = { anim: {}, w: 0, h: 0, first: '' };
   for (const a in def.frames) {
     const list = [];
