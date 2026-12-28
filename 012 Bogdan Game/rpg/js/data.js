@@ -22,11 +22,11 @@ const HERO_CLASSES = {
   warrior: {
     id: 'warrior', name: 'ВОИН', model: 'warrior', role: 'БЛИЖНИЙ БОЙ',
     desc: 'Щит и меч: крепкий, рубит в упор, рывком догоняет врага. Умеет «УКРЕПЛЕНИЕ» и боевые кличи (баффы). Получает на 15% меньше урона.',
-    dmg: 9, mag: 0, speed: 5.8, range: 1.35, armorMul: 0.85,
+    dmg: 9, mag: 0, speed: 5.8, range: 1.55, armorMul: 0.85,
     base: { str: 9, dex: 5, int: 3, vit: 9 }, grow: { str: 2, dex: 1, int: 0, vit: 1 },
-    basic: { kind: 'melee', mult: 1.0, cd: 0.55, arc: 1.15, range: 1.35 },
+    basic: { kind: 'melee', mult: 1.0, cd: 0.55, arc: 1.55, range: 1.55 },
     abilities: [
-      { id: 'cleave', name: 'РАССЕКАЮЩИЙ', kind: 'cleave', mult: 1.5, cd: 4.0, mp: 8, range: 1.95, arc: 1.7, targets: 4,
+      { id: 'cleave', name: 'РАССЕКАЮЩИЙ', kind: 'cleave', mult: 1.0, cd: 2.0, mp: 8, range: 2.4, arc: 2.2, targets: 4,
         desc: 'Широкий удар по всем врагам перед собой.' },
       { id: 'dash', name: 'РЫВОК', kind: 'dash', mult: 1.8, cd: 7.0, mp: 10, range: 4.6,
         desc: 'Рывок к цели, удар по всем на пути.' },
