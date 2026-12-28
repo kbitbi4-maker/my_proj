@@ -68,11 +68,13 @@ function drawTerrain(map, vx, vy) {
 
 // ---- Объекты: геометрия и отрисовка (общая для боя, редактора уровней и редактора зданий) ----
 // Стена/колонна стоит на ромбе тайла (низ спрайта — нижний угол ромба, artOx/artOy — сдвиг в px арта);
-// КРЫША — шатровая/двускатная (как у хижины): поднята на высоту стен по o.h (1..4 → 44/88/132/176 px),
-// а ряд, отстоящий от конька на d клеток, опускается на d*ROOF_SLOPE (mapRoofSlope) — крыша-трапеция;
+// КРЫША — двускатная (как у хижины): плита-скат на высоте стен по o.h (1..4 → 44/88/132/176 px);
+// свес (самый нижний ряд ската) ложится на верх стен, а ряд, отстоящий от конька на d рядов, поднимается
+// на (peak - d) * roofSlope (mapRoofSlope / mapRoofPeak) — скаты спускаются от конька к свесу;
+// у варианта «свес» (eave) фартук свисает ниже плоскости ската на лишнюю высоту арта (hang);
 // ДЕКОР — на передней грани стены: плоский спрайт наклоняется по изометрии грани (shear 2:1).
 // Ковёр/кувшинки (def.oy) — привязка низа спрайта к нижнему углу ромба тайла.
-const ROOF_SLOPE = 13;                         // px на ряд спуска от конька (крыша-скат)
+const ROOF_SLOPE = 14;                         // px на ряд спуска от конька (по умолчанию; у материала свой — def.roofSlope)
 function propGeom(o, def, md, f, sx, sy, map) {
   const sc = (md.scale || RPG_PIX) * rpgKindMul(md);
   const ax = (def.artOx || 0) * sc, ay = (def.artOy || 0) * sc;
@@ -94,16 +96,21 @@ function propGeom(o, def, md, f, sx, sy, map) {
   }
   if (def.wall || def.roof) {
     let lift = def.roof ? (propWallH(o) - (def.roofThk || 0)) * 2 : 0;
-    if (def.roof) {                              // скаты крыши: чем дальше ряд от конька, тем ниже (крыша-трапеция)
+    let hang = 0;                                // у свеса (eave) фартук свисает ниже плоскости ската
+    if (def.roof) {
       const mp = map || (typeof rg !== 'undefined' && rg ? rg.map : null);
       const sl = mp ? mapRoofSlope(mp) : null;
       const tj = Math.round(o.y), ti = Math.round(o.x);
+      const pkA = mp ? mapRoofPeak(mp) : null;                 // макс. скат группы: свес на верху стен, конёк выше
       if (sl && ti >= 0 && tj >= 0 && ti < mp.w && tj < mp.h) {
-        const dd = sl[tj * mp.w + ti];
-        if (dd > 0) lift -= dd * ROOF_SLOPE;
+        const ci = tj * mp.w + ti, dd = sl[ci];
+        const pk = (pkA && pkA[ci]) || dd;
+        if (pk > dd) lift += (pk - dd) * (def.roofSlope || ROOF_SLOPE);
       }
+      const baseH = (23 + (def.roofThk || 0)) * sc;            // высота арта без фартука свеса
+      if (f.h > baseH) hang = f.h - baseH;
     }
-    const x = Math.round(sx - f.w / 2 + ax), y = Math.round(sy + TH / 2 - f.h + ay - lift);
+    const x = Math.round(sx - f.w / 2 + ax), y = Math.round(sy + TH / 2 - f.h + ay - lift + hang);
     return { x: x, y: y, f: f, rect: { l: x, t: y, r: x + f.w, b: y + f.h } };
   }
   const off = def.oy != null ? def.oy : 6 * rpgKindMul(def);

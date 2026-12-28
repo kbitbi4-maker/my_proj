@@ -19,58 +19,74 @@ const ROOF_STONE_PAL = {
   T: '#66707e', t: '#525a68', K: '#9aa6b6', C: '#161a1f', W: '#0c0e13',
   Y: '#ffdd66', F: '#ff9a2e', R: '#3a424c', B: '#2a3038'
 };
-// Процедурный арт крыши-плиты в ПСЕВДО-3D изометрии: скат-ромб разбит коньком на два ската
-// (дальний — в тени, ближний — на свету), ряды черепицы/соломы/сланца идут поперёк спуска,
-// передние грани — свесы с торцами дранки и тенью под ними. ridge — конёк-гребень вдоль оси X
-// (по диагонали тайла). Крыша бесшовная: соседние тайлы стыкуются грань-в-грань, поэтому скат
-// читается единой плоскостью, а не набором плиток.
+// Текстура ската: ряды идут ВДОЛЬ КОНЬКА (ty — вниз по скату, tx — вдоль конька), поэтому соседние
+// плиты складываются в единую плоскость крыши (рисунок повторяется по tx/ty внутри тайла).
+function rpgRoofTex(mat, tx, ty, far, seed) {
+  if (mat === 'straw') {
+    const RN = 5, CN = 4;                                      // ряды снопов и пучки соломы
+    const r = ty * RN, ri = Math.floor(r), fy = r - ri;
+    const c = tx * CN, cf = Math.floor(c), ci = cf % CN, fx = c - cf;
+    const h1 = rpgHash(ci, 0, seed + 1), h2 = rpgHash(ci, ri, seed + 7);
+    let ch = far ? (h1 > 0.62 ? 'S' : (h1 > 0.3 ? 'M' : 'N'))
+                 : (h1 > 0.64 ? 'L' : (h1 > 0.32 ? 'S' : 'M'));   // пучок соломы (цвет по столбцу)
+    if (fy > 0.8) ch = far ? 'N' : 'M';                        // ступенька между рядами снопов
+    else if (h2 > 0.74 && fx > 0.3 && fx < 0.62 && fy > 0.08 && fy < 0.72) ch = far ? 'D' : 'N';   // соломинка
+    else if (!far && h2 < 0.12 && fy < 0.3) ch = 'K';          // блик
+    return ch;
+  }
+  if (mat === 'stone') {
+    const RN = 4, CN = 2;                                      // плиты сланца вразбежку
+    const r = ty * RN, ri = Math.floor(r), fy = r - ri;
+    const stag = (ri % 2) ? 0.5 : 0;
+    const c = tx * CN + stag, cf = Math.floor(c), ci = cf % CN, fx = c - cf;
+    const h1 = rpgHash(ci, ri, seed + 2);
+    let ch = far ? 'M' : 'S';
+    if (h1 > 0.78) ch = far ? 'S' : 'L';
+    else if (h1 < 0.24) ch = far ? 'N' : 'M';
+    if (fy > 0.88 || fx < 0.06) ch = 'N';                      // швы плит
+    else if (!far && h1 > 0.86 && fy < 0.2) ch = 'K';          // блик
+    return ch;
+  }
+  const RN = 4, CN = 4;                                        // черепица (дерево): ряды «языков»
+  const r = ty * RN, ri = Math.floor(r), fy = r - ri;
+  const stag = (ri % 2) ? 0.5 : 0;
+  const c = tx * CN + stag, cf = Math.floor(c), ci = cf % CN, fx = c - cf;
+  const h1 = rpgHash(ci, ri, seed + 2);
+  let ch = far ? (h1 > 0.55 ? 'S' : 'M') : (h1 > 0.62 ? 'K' : (h1 > 0.3 ? 'L' : 'S'));
+  if (fy > 0.84) ch = far ? 'N' : 'M';                         // тень под кромкой черепицы
+  else if (fx < 0.1) ch = far ? 'N' : 't';                     // стык дранок
+  else if (!far && fy < 0.22 && h1 > 0.42) ch = 'K';           // блик
+  return ch;
+}
+// Процедурный арт ската крыши в ПСЕВДО-3D изометрии: плита-ромб 32×H, верхняя грань — плоскость ската,
+// нижние грани — торцы (толщина) с тенью. side:'far' — дальний скат (в тени), ridge — конёк-гребень
+// вдоль оси X (по центру плиты; половина выше конька — в тени), eave — свисающий фартук по нижней кромке
+// (крайний ряд ската). Скаты-плиты соседствуют грань-в-грань и опускаются от конька (mapRoofSlope).
 function rpgRoofArt(opt) {
   opt = opt || {};
   const mat = opt.mat || 'wood';
   const thk = opt.thk || (mat === 'straw' ? 7 : (mat === 'stone' ? 9 : 8));
   const H = 23 + thk + (opt.eave ? 7 : 0), W = 32, seed = opt.seed || 1, AY = 15, rows = [];
+  const farSide = opt.side === 'far' && !opt.ridge;
   const polySW = [[0, AY], [16, AY + 8], [16, AY + 8 + thk], [0, AY + thk]];
   const polySE = [[16, AY + 8], [32, AY], [32, AY + thk], [16, AY + 8 + thk]];
   for (let y = 0; y < H; y++) {
     const row = [];
     for (let x = 0; x < W; x++) {
       const px = x + 0.5, py = y + 0.5;
-      const dt = Math.abs(px - 16) / 16 + Math.abs(py - AY) / 8;
+      const dt = Math.abs(px - 16) / 16 + Math.abs(py - AY) / 8;   // <= 1 — верхняя грань (плоскость ската)
       const inTop = dt <= 1.0;
       const inSW = wallPip(polySW, px, py), inSE = wallPip(polySE, px, py);
       let ch = '.';
       if (inTop) {
-        const rid = (py - AY) - (px - 16) * 0.5;                 // сторона от конька: <0 — дальний скат, >0 — ближний
-        const far = rid < 0;
-        const rowI = Math.floor((py - (AY - 8)) / 2);            // ряд кровли от дальней кромки
-        const band = (py - (AY - 8)) - rowI * 2;                 // 0..2 внутри ряда
-        const off = (rowI % 2) ? 2 : 0;
-        const tile = Math.floor((px + off) / 4), lx = (px + off) - tile * 4;
-        const hv = rpgHash(tile, rowI, seed), hv2 = rpgHash(x, Math.floor(y / 2), seed + 3);
-        if (mat === 'straw') {
-          const c1 = hv2 > 0.62 ? (far ? 'S' : 'L') : (hv2 > 0.36 ? 'S' : 'M');
-          ch = band < 0.55 ? 'N' : c1;                           // тёмная ступенька между снопами
-          if (hv > 0.86) ch = far ? 'S' : 'K';                   // соломинка-блик
-          if (far && hv2 > 0.3) ch = hv2 > 0.6 ? 'S' : 'M';      // дальний скат в тени
-        } else if (mat === 'stone') {
-          const sy2 = Math.floor((py - (AY - 8)) / 4), sOff = (sy2 % 2) * 4;
-          const sl = Math.floor((px + sOff) / 8), hvs = rpgHash(sl, sy2, seed);
-          if ((py - (AY - 8)) % 4 < 0.55) ch = 'N';
-          else if ((px + sOff) % 8 < 0.55) ch = 'N';
-          else ch = hvs > 0.68 ? (far ? 'S' : 'L') : (hvs > 0.34 ? 'S' : 'M');
-          if (hvs > 0.94) ch = 'D';
-        } else {
-          // черепица: ряды «языков» с закруглённым низом, швы, блики на ближнем скате
-          if (band < 0.5) ch = 'N';
-          else if (lx < 0.7 || lx > 3.3) ch = 't';
-          else ch = far ? (hv > 0.55 ? 'S' : 'M') : (hv > 0.62 ? 'K' : (hv > 0.3 ? 'L' : 'S'));
-          if (band < 0.5 && hv > 0.7) ch = far ? 'M' : 'S';
-        }
-        if (dt > 0.9) ch = mat === 'straw' ? 'M' : 'N';          // тёмная кромка по краю ската
-        if (opt.ridge && Math.abs(rid) < 1.7 && x > 1 && x < 31) {
-          // конёк-гребень: сегменты вдоль ската, подсветка сверху, тень снизу
-          const seg = Math.floor((px + 1) / 4), hs = rpgHash(seg, 2, seed + 5);
-          if (rid < -0.4) ch = mat === 'straw' ? 'R' : (mat === 'stone' ? 'N' : 'D');
+        const tx = 0.5 + (((px - 16) / 16) + ((py - AY) / 8)) / 2; // вдоль конька
+        const ty = 0.5 + (((py - AY) / 8) - ((px - 16) / 16)) / 2; // вниз по скату (0 — конёк, 1 — свес)
+        const rid = 16 * ty - 8;                                   // -8..8: 0 — линия конька
+        const far = opt.ridge ? ty < 0.5 : farSide;                // у коньковой плиты дальняя половина в тени
+        ch = rpgRoofTex(mat, tx, ty, far, seed);
+        if (opt.ridge && Math.abs(rid) < 1.7) {                    // конёк-гребень: связка снопа / гребень черепицы
+          const seg = Math.floor(tx * 8) % 8, hs = rpgHash(seg, 2, seed + 5);
+          if (rid < -0.5) ch = mat === 'straw' ? 'R' : (mat === 'stone' ? 'N' : 'D');
           else if (mat === 'straw') ch = hs > 0.5 ? 'L' : 'S';
           else if (mat === 'stone') ch = hs > 0.45 ? 'K' : 'L';
           else ch = hs > 0.45 ? 'K' : 'L';
@@ -188,15 +204,21 @@ wallDef('wallDoor',       'СТЕНА С ДВЕРЬЮ',           'wallDoor',   
 // просвет 76 строк = 152 px — босс 144 px проходит) и арка
 wallDef('door',           'ДВЕРНОЙ ПРОЁМ 2×',         'door',           { block: 0, _art: { seed: 16, hole: { hw: 8, open: 76, door: true } } });
 wallDef('arch',           'АРКА',                     'arch',           { block: 0, _art: { seed: 17, hole: { hw: 7, open: 60, arch: true } } });
-// Крыши: плита-навес на верх стен (roof: true — свой слой отрисовки, roofThk — толщина свеса в строках).
-// Материалы: дерево (черепица), солома, камень (сланец); у каждого — вариант с коньком.
+// Крыши: плита-скат на верх стен (roof: true — свой слой отрисовки, roofThk — толщина плиты в строках,
+// roofSlope — на сколько px опускается каждый ряд ската от конька). Материалы: дерево (черепица), солома,
+// камень (сланец); у каждого — конёк-гребень (ridge), свес-фартук по краю (eave) и дальний скат в тени (far).
 function roofDef(id, name, model, mat, ridge, seed, pal) {
   const thk = mat === 'straw' ? 7 : (mat === 'stone' ? 9 : 8);
   const art = { seed: seed, mat: mat, thk: thk, ridge: !!ridge };
-  const eaveId = model + 'Eave';                      // вариант с трапециевидным свесом (ставится по краю крыши)
-  RPGProp(id, { name: name, model: model, tall: true, roof: true, roofThk: thk, ridge: !!ridge, eave: eaveId, anim: 'idle', fps: 1 });
+  const eaveId = model + 'Eave';                      // край крыши — свисающий фартук (propModelId: ряду некуда ниже)
+  const farId = ridge ? null : model + 'Far';         // дальний скат (в тени) — тот же скат, своя модель
+  const prop = { name: name, model: model, tall: true, roof: true, roofThk: thk, roofSlope: thk * 2,
+    ridge: !!ridge, eave: eaveId, anim: 'idle', fps: 1 };
+  if (farId) prop.far = farId;
+  RPGProp(id, prop);
   RPGModel(model, { name: name, kind: 'prop', scale: 2, pal: pal, frames: { idle: [rpgRoofArt(art)] } });
   RPGModel(eaveId, { name: name, kind: 'prop', scale: 2, pal: pal, frames: { idle: [rpgRoofArt({ seed: seed, mat: mat, thk: thk, ridge: !!ridge, eave: true })] } });
+  if (farId) RPGModel(farId, { name: name, kind: 'prop', scale: 2, pal: pal, frames: { idle: [rpgRoofArt({ seed: seed, mat: mat, thk: thk, side: 'far' })] } });
   RPG_ART[model] = { paint: rpgRoofArt, art: art, pal: pal, name: name, roof: true };
 }
 roofDef('roof',        'КРЫША (ДЕРЕВО)',        'roof',        'wood',  false, 1, ROOF_PAL);

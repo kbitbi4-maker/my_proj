@@ -140,7 +140,7 @@ function mapPropTouch(map, o, def) {
     }
     map.roofCells[ci] = has ? 1 : 0;
     if (map.roofRidgeCells) map.roofRidgeCells[ci] = ridge ? 1 : 0;
-    map._roofKey = -1; map._slopeKey = -1;                          // группы крыш/скаты пересчитаются
+    map._roofKey = -1; map._slopeKey = -1; map._peakKey = -1;       // группы крыш/скаты/подъём пересчитаются
   }
   if (map._og) {                                                    // убираем элемент из индекса отрисовки
     const g = map._og, cx = Math.floor(o.x / OBJ_CELL), cy = Math.floor(o.y / OBJ_CELL);
@@ -180,7 +180,7 @@ function mapPropAdd(map, o) {
     }
   }
   map._og = null;                                                  // индекс объектов пересоберётся на следующем кадре
-  map._roofKey = -1; map._slopeKey = -1;
+  map._roofKey = -1; map._slopeKey = -1; map._peakKey = -1;
 }
 // Урон разрушаемому объекту (надгробие, колонна, кувшин, бочка): ломается — даёт добычу и перестаёт мешать
 function damageProp(o, dmg) {
@@ -786,6 +786,27 @@ function mapRoofSlope(map) {
   map.roofSlope = d; map._slopeKey = map.cacheKey;
   return d;
 }
+// ---- Подъём двускатной крыши: наибольший скат в группе крыш (в рядах). Свес (самый нижний ряд) ложится
+// на верх стен, а конёк поднимается выше на (peak - ряд) * roofSlope — как у хижины: скаты спускаются от
+// конька к свесу, не проваливаясь внутрь стен. Кэшируется на версию карты (map.cacheKey).
+function mapRoofPeak(map) {
+  if (!map || !map.roofCells) return null;
+  if (map._peakKey === map.cacheKey && map.roofPeak) return map.roofPeak;
+  const sl = mapRoofSlope(map), g = mapRoofGroups(map);
+  const out = new Int8Array(map.w * map.h);
+  if (sl && g) {
+    const mx = {};
+    for (let i = 0; i < out.length; i++) {
+      const gi = g[i];
+      if (!gi || !map.roofCells[i]) continue;
+      const d = sl[i];
+      if (mx[gi] == null || d > mx[gi]) mx[gi] = d;
+    }
+    for (let i = 0; i < out.length; i++) { const gi = g[i]; out[i] = (gi && mx[gi] != null) ? mx[gi] : 0; }
+  }
+  map.roofPeak = out; map._peakKey = map.cacheKey;
+  return out;
+}
 
 // Модель объекта с учётом авто-вариантов стены и УРОВНЯ ВЫСОТЫ: на углах/Т-стыках/концах — пилон (wallPost),
 // в пролётах — вариант по месту (плющ/трещины/мох/бойница/факел); для стен/колонн с hgtLvl по o.h (1..4)
@@ -806,14 +827,15 @@ function propModelId(map, o) {
   if (!def) return null;
   const needAuto = !!(def.auto || def.autoCorner);
   const needH = !!(def.hgtLvl && propLvl(o) > 1);
-  const needEave = !!(def.roof && def.eave);              // край крыши (свес) — вариант с трапециевидной кромкой
-  if (!needAuto && !needH && !needEave) return def.model;
+  const needEave = !!(def.roof && def.eave);              // край крыши (свес) — вариант с фартуком
+  const needFar = !!(def.roof && def.far);                // дальний скат (в тени) — свой вариант плиты
+  if (!needAuto && !needH && !needEave && !needFar) return def.model;
   const key = map.cacheKey, lvl = propLvl(o);
   if (o._mk === key && o._mkl === lvl && o._mid) return o._mid;
   let mid = def.model;
-  if (needEave) {                                         // впереди по экрану (слой +y) крыши нет → это свес
-    const fx = Math.round(o.x), fy = Math.round(o.y) + 1;
-    let has = false;
+  if (needEave || needFar) {
+    const ti = Math.round(o.x), tj = Math.round(o.y), fx = ti, fy = tj + 1;
+    let has = false;                                      // впереди по экрану (слой +y) есть крыша?
     if (mapIn(map, fx, fy) && map.ocells) {
       const cell = map.ocells[fy * map.w + fx];
       if (cell) for (let i = 0; i < cell.length; i++) {
@@ -823,7 +845,15 @@ function propModelId(map, o) {
         if (qd && qd.roof) { has = true; break; }
       }
     }
-    if (!has && RPG_MODELS[def.eave]) mid = def.eave;
+    if (!has && RPG_MODELS[def.eave]) mid = def.eave;     // крайний ряд ската — свес
+    else if (needFar && RPG_MODELS[def.far]) {            // скат, уходящий от зрителя (конёк ниже/правее) — в тени
+      const sl = mapRoofSlope(map);
+      if (sl && mapIn(map, ti, tj)) {
+        const d0 = sl[tj * map.w + ti];
+        const nb = function (dx, dy) { const x = ti + dx, y = tj + dy; return mapIn(map, x, y) ? sl[y * map.w + x] : -1; };
+        if (d0 > 0 && (nb(0, 1) === d0 - 1 || nb(1, 0) === d0 - 1)) mid = def.far;
+      }
+    }
   }
   if (needAuto) {
     const tx = Math.round(o.x), ty = Math.round(o.y);

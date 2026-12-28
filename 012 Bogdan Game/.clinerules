@@ -217,17 +217,25 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
 - `RPG_WALL_MIN = 3`, `RPG_BUILD_MIN = 5` (глубина), `RPG_BUILD_MIN_W = 7` (ширина): стены не ниже 2 ростов героя (72 px), здание не меньше 7×5, дома вытянутые/с пристройками.
   `propLvl` поднимает hgtLvl-объекты до ×3, `PBuildH/PBuildSize/PWallsRect/PCottage` и `bd`-правила не дают строить ниже/меньше (мелкая комната отклоняется с подсказкой).
   Пристройка — `opt.wing: {side:'E'|'W'|'S'|'N', w, d}` у `PCottage` (`PAnnex`, дом становится Г-образным).
+  **ДЕРЕВНИ: дома не ближе 2 тайлов друг к другу** (по X и по Y) — `PVillageBuild` раскладывает их по сетке ячеек 14×9
+  (изба 7×5…8×6 + сени 3×3 = до 11×6), улицы/переулки идут по промежуткам; новые дома/части — с тем же зазором.
 - Высота стен ×1..×4 (`o.h`): `RPG_WALL_H = [44, 58, 72, 88]` строк арта ×2 px = 88/116/144/176 px (герой 72 px, босс 144 px).
   Арт стены/колонны масштабируется (`hgtLvl`, `rpgArtModel(id, mid, lvl)` → модель `<mid>:h<lvl>`, кэш `propModelId` по `map.cacheKey:lvl`).
-  Крыша поднята на верх стен: `propGeom` → `lift = (RPG_WALL_H[lvl-1] - def.roofThk) * 2` px, спад по скату `ROOF_SLOPE=13`
-  (`mapRoofSlope(map)` — BFS-расстояние до клеток конька `def.ridge`); передний ряд крыши — eave-вариант (`def.eave`, `rpgRoofArt({eave:true})`).
+  **ДВУСКАТНАЯ КРЫША**: свес ложится на верх стен (`propGeom`: `lift = (RPG_WALL_H[lvl-1] - def.roofThk) * 2`), а ряд,
+  отстоящий от конька на `d`, поднимается на `(peak - d) * def.roofSlope` (`roofSlope = 2*thk` = 14/16/18 px; `mapRoofSlope(map)` —
+  BFS-расстояние до клеток конька `def.ridge`, `mapRoofPeak(map)` — наибольший скат в группе крыш). Крайний ряд ската —
+  вариант со свесом-фартуком (`def.eave`, лишние 7 строк арта свисают ниже плоскости ската: `hang` в `propGeom`); ряд,
+  уходящий от зрителя, — дальний скат в тени (`def.far`).
   Стены/окна/бойницы/факелы привязаны к полу (`wBot = hgt - 9.6`, факел `H - 27`).
 
 ### Элементы зданий, стены, крыши
 - `prop_build.js` + `rpgWallArt` (`prop_wall.js`, палитра `WALL_PAL`, `wallDef` пишет `RPG_ART[model]`): `wallTall`, `wallWindow`/`wallWindowLit` (`win:true|'lit'`), `wallTallWindow`,
   `wallDoor` (закрытая дверь, `door:true`), проходимые `door`/`arch` (`block:0`, `wall:true`, `hole:{hw,open,arch,door}` — `open` = абсолютная высота проёма в строках арта;
   дверь `hw:8, open:76` → просвет 152 px, босс 144 px проходит; два блока рядом = проход 2 тайла),
-  крыши `roof/roofPeak`, `roofStraw/roofStrawPeak`, `roofStone/roofStonePeak` (`rpgRoofArt({mat,thk,ridge,eave})`; `roof:true`, `ridge:true`, `roofThk` 8/7/9, палитры `ROOF*_PAL`),
+  крыши `roof/roofPeak`, `roofStraw/roofStrawPeak`, `roofStone/roofStonePeak` (черепица/солома/сланец; `rpgRoofArt` + `rpgRoofTex` —
+  ряды идут ВДОЛЬ конька, `roof:true`, `ridge:true`, `roofThk` 8/7/9, `roofSlope` 16/14/18, палитры `ROOF*_PAL`;
+  модели-варианты: `<id>` — скат, `<id>Peak` — конёк-гребень, `<id>Eave` — свес-фартук, `<id>Far` — дальний скат в тени;
+  `propModelId` выбирает их по карте: нет крыши в `(x, y+1)` → eave, конёк ниже/правее → far),
   колонны `colTall`/`colBroken` (`rpgColArt`, hgt 22 × уровень, hp 46/30), `cliff` (палитра `ROCK_PAL`, `hgtLvl:false`, граница карты). Кладка и тайлы бесшовные.
 - `prop_wall_variants.js`: `wall` (авто-варианты и авто-стык: углы/Т/концы → `wallPost`), `wallIvy`, `wallCracked`, `wallMoss`, `wallDark` (бойница), `wallTorch`, `wallPost`,
   `wallLow`, `wallLowIvy`, `wallRuin`, `cliff`; флаги `wall:true`, `hgtLvl:true` (высота по `o.h`), `tall:true` (прозрачнеет у героя). `propModelId(map,o)` выбирает вариант/пилон и высоту.
@@ -245,7 +253,10 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   bed/table/chair/carpet/mon/pic/awn/hd/arm/wpn), `BD_PROP`, `BD_FLOORS`, `BD_ROOFS`; клавиши H (высота стен), K (материал крыши), M (монстр).
 - Протяжка `builderClick/buildMove/builderUp` → `builderApply(x0,y0,x1,y1,erase)`; `bdPut` раскладывает по слотам (`bdSlotOf`: w/r/d/f) — крыша не стирает стену,
   декор живёт на стене, мебель под крышей; крыша берёт высоту стены (`o.h`), дверь ставится парой, `mon` — точка спавна `bd.mon`.
-  `bdRoom` (пол + периметр + дверь 2 тайла в стене `y1` + окна каждые 3 клетки; `hall` — колонны с шагом 3 + ковёр; `house`/`hall` — крыша с коньком),
+  `bdRoom` (пол + периметр + дверь 2 тайла в стене `y1` + окна каждые 3 клетки; `hall` — колонны с шагом 3 + ковёр; `house`/`hall` — двускатная крыша на весь прямоугольник: `bdRoofRect`),
+  `bdRoofRect(map,x0,y0,x1,y1,h)` — двускатная крыша над прямоугольником (конёк-гребень по центру вдоль X, скаты в обе
+  стороны, плиты и на клетки стен — свес, высота берётся у стены); инструмент `КРЫША` строит её сразу по протяжке,
+  `КОНЁК` — ручная линия гребня,
   отмена `builderUndo` (снимок `mapToJSON` в `bd.undo`, Z), `bdSave/bdPlay/bdExit`, камера `bdPan`. Карта общая — `rg.map`; объекты рисует `drawMapObjects(map, t, bd.camX, bd.camY)`.
 
 ### Модели (`rpg/models/`)
@@ -305,8 +316,8 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   `runStart(map, keep)` (`keep` — переход: отряд/уровни/умения/добыча/квесты переносятся).
 - Части (`maps/parts.js`, 35 префабов): camp, road, forest, forestDeep, glade, creek, lake, cliffs, homestead, village, burnedVillage, swamp, campOut, campUndead, quarry, towerYard,
   graveyard, ruins, stoneCircle, outpost, campDemon, pass, barracks, keep, castleGate, castle, meadow, field, grove, wheatField, orchard, villageTaken, crypt, lair, forgeArena.
-  Хелперы: `PWallLine`, `PBuildH/PBuildSize`, `PAnnex`, `PRoofInside`, `PWallsRect`, `PBuild`, `PCottage`.
-  Деревни: `PVillageBuild({houses, base, road, burned|taken|dead, seed})`, `PBurnedHouse`; `village`, `burnedVillage`, `villageTaken` — у каждого дома тела и павшая живность (`layer: 1`).
+  Хелперы: `PWallLine`, `PBuildH/PBuildSize`, `PAnnex`, `PRoofInside` (двускатная крыша на весь прямоугольник стен, конёк по центру), `PWallsRect`, `PBuild`, `PCottage`.
+  Деревни: `PVillageBuild({houses, base, road, burned|taken|dead, seed})` (сетка ячеек 14×9, между домами ≥2 тайла), `PBurnedHouse`; `village`, `burnedVillage`, `villageTaken` — у каждого дома тела и павшая живность (`layer: 1`).
   Стены: ×3 — избы, `barracks`, `keep`, `towerYard`, `outpost`, `pass`, `castleGate`; ×4 — `castle`, `crypt` (ворота 2 тайла). Крыши: солома — избы, `barracks`; камень — `keep`, `castle`, `crypt`.
   Части ставятся с промежутками; границы генератор дуги украшает композициями (камыш/кувшинки/камни/кусты, гряды скал, лес, поляны цветов).
 - Рендер ландшафта: чанками (`MAP_CHUNK=16`): кэш `map.chunks` — LRU на `CHUNK_KEEP=48` (давние освобождаются `canvas.width=0`), готовый чанк хранится в ПОЛОВИННОМ
@@ -419,6 +430,8 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   никаких «что раньше было», «что добавили/исправили/переименовали», дат, номеров версий и хронологии правок. Устаревшее — заменять/удалять, а не копить.
 
 ### Заливка на GitHub (делать сразу, подтверждение НЕ спрашивать)
+- После КАЖДОГО изменения файлов игры — заливать на GitHub (изменённые файлы или всю игру целиком, как удобнее)
+  тем же порядком, что ниже; подтверждения не спрашивать. Коммит — «012 Bogdan Game: <суть обновления>».
 - Куда: репозиторий `https://github.com/kbitbi4-maker/my_proj.git`, ветка `main`, папка игры `012 Bogdan Game/`
   (https://github.com/kbitbi4-maker/my_proj/tree/main/012%20Bogdan%20Game). Это монорепозиторий (рядом 013..015, arifmet, scaner и т.п. — их не трогать).
 - Локальный репозиторий игры — корень проекта («012 Bogdan Game»); его `origin` — заглушка, НАПРЯМУЮ `git push` из корня НЕ делать
