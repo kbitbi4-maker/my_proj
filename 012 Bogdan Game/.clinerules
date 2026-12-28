@@ -337,6 +337,8 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
 - ИИ: поле потока BFS (`flowGet/flowDirTo/stepToward`, кэш `rg.flows`, TTL `AI_FLOW_T`), напрямую при `walkLineClear`, обход `stuckCheck/strafeStep`; клик-движение и `heroAI` тоже по flow.
 - Управление: WASD/стрелки или ЛКМ по земле; ПРОБЕЛ/ЛКМ по врагу; Q/E/R — умения; F — костёр/кузница/сундук; Tab — ведомый; C — герой; V — кузница; J — квесты; T — умения; Esc — пауза; M — звук.
   `rg.keys`, `rg.mouse`, `onKeyDownRpg`, `rpgPointerDown/Move/Up` (`rpgCanvasPos`), `step(dt)`/`render()`.
+- Настройки «Ролевой»: окно `rg.menu==='settings'` (`drawPanelSettings`, `openSettings`, `fsToggle`/`sndToggle`) — вход с титула и из паузы;
+  полный экран — `rpgFullscreenEl/rpgToggleFullscreen` (game.js), нет API → `rpgFsWarn` (подсказка в окне), звук — `AudioCore.toggle`.
 - Назначение ЛКМ/ПКМ (ПК): `MOUSE_BINDS` (`basic`/`q`/`e`/`r`), `rg.mouseBind {lmb:'basic', rmb:'q'}` (localStorage `rpg3_mousebind`,
   `mouseBindLoad/mouseBindOf/mouseBindName/mouseBindCycle`); зажатая кнопка пишется в `rg.mouse.held[btn]` (сброс в `rpgPointerUp` по `e.button`)
   и читается в `playerUpdate` (`mb.lmb/rmb`) и в `netClientInput`. Панель «МЫШЬ: ЛКМ / ПКМ» — `rg.menu==='mouse'`, `drawPanelMouse`, `uiAct bindCycle`.

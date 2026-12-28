@@ -276,6 +276,7 @@ function render() {
 function onKeyDownRpg(code) {
   const st = rg.state;
   if (st === 'title') {
+    if (rg.menu === 'settings') { if (code === 'Escape') { rg.menu = ''; rsfx.ui(); } return; }
     if (code === 'Enter' || code === 'Space') { rg.state = 'party'; rsfx.ui(); }
     else if (code === 'KeyN') netEnter();
     else if (code === 'KeyE') editorEnter();
@@ -431,6 +432,27 @@ function mouseBindLoad() {
   } catch (e) { /* нет хранилища */ }
 }
 function mouseHeldClear() { rg.mouse.held = { lmb: '', rmb: '' }; }
+
+// ---- Полноэкранный режим (ПК и Android): кнопка в окне «НАСТРОЙКИ» (титул и пауза) ----
+let rpgFsWarn = false;                        // API нет (например, iPhone Safari) — подскажем в окне настроек
+function rpgFullscreenEl() {
+  return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+}
+function rpgToggleFullscreen() {
+  let ok = false;
+  try {
+    if (rpgFullscreenEl()) {                  // выходим из полного экрана
+      const ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+      if (ex) { const pr = ex.call(document); if (pr && pr.catch) pr.catch(function () {}); ok = true; }
+    } else {                                  // входим: корень документа (Android прячет панели браузера)
+      const root = document.documentElement || document.body;
+      const rq = root && (root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen);
+      if (rq) { const pr = rq.call(root); if (pr && pr.catch) pr.catch(function () {}); ok = true; }
+    }
+  } catch (err) { ok = false; }
+  rpgFsWarn = !ok;
+  rsfx.ui();
+}
 
 // ---- Мышь/тач: клик по врагу — атака, по земле — идти; кнопки панелей; сенсорные контролы (touch.js) ----
 function rpgPointerDown(e) {

@@ -53,14 +53,16 @@ function drawTitle() {
   uiBtn(RW / 2 - 150, 212, 300, 28, 'РЕДАКТОР УРОВНЕЙ', 'goEditor', null, { size: 11 });
   uiBtn(RW / 2 - 150, 244, 300, 28, 'РЕДАКТОР ЗДАНИЙ', 'goBuilder', null, { size: 11 });
   uiBtn(RW / 2 - 150, 276, 300, 28, 'РЕДАКТОР ПЕРСОНАЖЕЙ', 'goCharEdit', null, { size: 11 });
+  uiBtn(RW / 2 - 150, 308, 300, 28, 'НАСТРОЙКИ (ПОЛНЫЙ ЭКРАН / ЗВУК)', 'openSettings', null, { size: 11 });
+  if (rg.menu === 'settings') { drawPanelSettings(); return; }   // окно настроек поверх титула
   const help = [
     'КЛАВИАТУРА: WASD/стрелки или ЛКМ — идти · ПРОБЕЛ — атака · Q/E/R — умения · ЛКМ/ПКМ назначаются в паузе («МЫШЬ»)',
     'СЕНСОР (телефон/планшет): левый джойстик — бег · 8 кнопок по кругу (Q/E/R, УД, F, СМ, УМ, II) · правый — прицел/атака',
     'F — костёр/кузница/сундук · Tab — сменить ведомого · C — герой · V — крафт · J — квесты · Esc — пауза',
     'СЕТЬ (N): кооп 2–3 игрока — WebRTC/LAN/релей как в «ДИНО» · D — диагностика'
   ];
-  for (let i = 0; i < help.length; i++) text(help[i], RW / 2, 318 + i * 15, 8, '#9fb3c8', 'center');
-  if (rg.netMsg) text(rg.netMsg.text, RW / 2, 388, 12, '#ff7a6a', 'center');
+  for (let i = 0; i < help.length; i++) text(help[i], RW / 2, 342 + i * 13, 8, '#9fb3c8', 'center');
+  if (rg.netMsg) text(rg.netMsg.text, RW / 2, 392, 12, '#ff7a6a', 'center');
   uiBtn(8, RH - 28, 190, 22, '← ВЫБОР РЕЖИМА', 'goRoot', null, { size: 9 });
   text('v' + RPG_VERSION, RW - 10, RH - 18, 10, '#46586c', 'right');
 }
@@ -295,7 +297,7 @@ function drawPanelQuests() {
 // Пауза (Esc)
 function drawPanelPause() {
   drawBackdrop(0.66);
-  const x = 250, y = 80, w = 300, h = 300;
+  const x = 250, y = 60, w = 300, h = 330;
   panelBox(x, y, w, h, 'ПАУЗА');
   uiBtn(x + 36, y + 40, w - 72, 34, 'ПРОДОЛЖИТЬ', 'closeMenu');
   uiBtn(x + 36, y + 78, w - 72, 26, 'ХАРАКТЕРИСТИКИ (C)', 'openChar', null, { size: 9 });
@@ -303,7 +305,8 @@ function drawPanelPause() {
   uiBtn(x + 36, y + 138, w - 72, 26, 'КУЗНИЦА (V)', 'openCraft', null, { size: 9 });
   uiBtn(x + 36, y + 168, w - 72, 26, 'КВЕСТЫ (J)', 'openQuests', null, { size: 9 });
   uiBtn(x + 36, y + 198, w - 72, 26, 'МЫШЬ: ЛКМ / ПКМ', 'openMouse', null, { size: 9 });
-  uiBtn(x + 36, y + 232, w - 72, 28, 'В МЕНЮ (прогресс пропадёт)', 'backTitle', null, { size: 9 });
+  uiBtn(x + 36, y + 228, w - 72, 26, 'НАСТРОЙКИ', 'openSettings', null, { size: 9 });
+  uiBtn(x + 36, y + 262, w - 72, 28, 'В МЕНЮ (прогресс пропадёт)', 'backTitle', null, { size: 9 });
   text('Карта: ' + (rg.map ? rg.map.name : '—'), x + w / 2, y + h - 26, 8, '#7f95ae', 'center');
 }
 
@@ -360,6 +363,24 @@ function drawVictory() {
 }
 
 
+// ---- Настройки (из главного меню и из паузы): полный экран и звук ----
+function drawPanelSettings() {
+  drawBackdrop(0.72);
+  const x = 180, y = 70, w = 440, h = 300;
+  panelBox(x, y, w, h, 'НАСТРОЙКИ');
+  const fsOn = !!rpgFullscreenEl();
+  uiBtn(x + 40, y + 42, w - 80, 36, 'ПОЛНЫЙ ЭКРАН: ' + (fsOn ? 'ВКЛ' : 'ВЫКЛ'), 'fsToggle', null, { size: 12, sel: fsOn });
+  text(fsOn ? 'Нажмите, чтобы выйти из полного экрана.'
+            : 'Нажмите, чтобы игра заняла весь экран (панели браузера скроются).',
+    x + w / 2, y + 92, 8, '#9fb3c8', 'center');
+  const muted = AudioCore.isMuted();
+  uiBtn(x + 40, y + 112, w - 80, 32, 'ЗВУК: ' + (muted ? 'ВЫКЛ' : 'ВКЛ'), 'sndToggle', null, { size: 11, sel: !muted });
+  text('Звук переключается и клавишей M.', x + w / 2, y + 156, 8, '#7f95ae', 'center');
+  if (typeof rpgFsWarn !== 'undefined' && rpgFsWarn)
+    text('Полный экран недоступен в этом браузере (например, iPhone Safari).', x + w / 2, y + 178, 8, '#c07060', 'center');
+  uiBtn(x + w - 150, y + h - 40, 136, 28, 'ЗАКРЫТЬ', 'closeMenu', null, { size: 10 });
+}
+
 // ---- Отрисовка открытой панели поверх боя ----
 function drawMenus() {
   if (rg.menu === 'char') drawPanelChar();
@@ -368,6 +389,7 @@ function drawMenus() {
   else if (rg.menu === 'quests') drawPanelQuests();
   else if (rg.menu === 'pause') drawPanelPause();
   else if (rg.menu === 'mouse') drawPanelMouse();
+  else if (rg.menu === 'settings') drawPanelSettings();
   else if (rg.menu === 'netwait') drawNetWait('ХОСТ НА ПАУЗЕ');
 }
 
@@ -426,6 +448,9 @@ function uiAct(b) {
   if (a === 'openCraft') { rg.menu = 'craft'; rsfx.ui(); return; }
   if (a === 'openQuests') { rg.menu = 'quests'; rsfx.ui(); return; }
   if (a === 'openMouse') { rg.menu = 'mouse'; rsfx.ui(); return; }
+  if (a === 'openSettings') { rg.menu = 'settings'; rsfx.ui(); return; }
+  if (a === 'fsToggle') { rpgToggleFullscreen(); return; }
+  if (a === 'sndToggle') { AudioCore.toggle(); rsfx.ui(); return; }
   if (a === 'bindCycle') { mouseBindCycle(d.key, d.d); rsfx.ui(); return; }
   if (a === 'skillSel') {                             // стартовый скилл героя (экран отряда)
     const cls = HERO_ORDER[d.i | 0], c = HERO_CLASSES[cls];
