@@ -57,7 +57,7 @@ rpg/                  режим «РОЛЕВАЯ» (Diablo-подобная act
   models/terrain/     tile_*.js: void grass darkgrass dirt cobble stone water shallow (мелководье) sand rock
   models/props/       prop_*.js: объекты, природа, хозяйство, скалы, стены/крыши/декор/мебель, выходы (см. «Модели»)
   models/hero_*.js    warrior archer mage cleric (16x18, scale 2)
-  models/mon_*.js     11 монстров (14x16…18x20, scale 2; necromancer поднимает зомби/скелетов)
+  models/mon_*.js     11 монстров (14x16…18x20, scale 2; necromancer поднимает зомби/скелетов) + mon_skeleton_hd.js (56x64, scale 0.5)
   models/boss_*.js    4 босса (20x24, scale 3)
 test/headless-check.js  автопроверки логики «ДИНО» в Node (заглушки canvas)
 test/net-check.js       сетевая «петля» «ДИНО»: 2 экземпляра с фальшивым DataChannel
@@ -292,6 +292,10 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   `models/hero_archer_hd.js` — `archer_hd` («ЛУЧНИК HD», 2-й вид лучника): тем же генератором-растеризатором,
   20 кадров-функций 56x64 (4 ракурса × idle 1 / walk 2 / attack 2; 'left' — зеркало 'right'), плащ/капюшон, кожаный
   доспех, колчан за спиной (up/профиль), лук со стрелой и натяжением тетивы на кадре 0 атаки; `scale: 0.5` + `size: 1.125` → 63x72 px.
+  `models/mon_skeleton_hd.js` — `skeleton_hd` («СКЕЛЕТ-МЕЧНИК HD», вариант монстра `skeleton`): 20 кадров, сгенерированных
+  примитивами rect/ellipse/line в буфер 56x64 (IIFE, без глобальных имён), 4 ракурса × idle 1 / walk 2 (чередование ног) /
+  attack 2 (замах, удар), глазницы/рёбра/позвоночник/таз, ржавый меч с гардой; `scale: 0.5` (×2 монстров) → спрайт 56x64 px
+  (как у остальных монстров, без `size`), fps idle 2 / walk 6 / attack 9; встроенной тени нет — её рисует `drawSpriteEnt`.
 - РАЗМЕРЫ: `size` на модели — множитель отрисовки (не пересобирает спрайт, масштаб в `drawImage`); `rpgSizeK/rpgSprBox/rpgHeadPx`
   дают фактические габариты. Всё вокруг спрайта считается от них: полоса HP (`h+24`/`h+40`), кольцо ведомого (`0.55h×0.25h`),
   кольцо 2-й фазы босса (`0.42h×0.18h`), цифры урона (`addFloat(..., head)`), камера (`0.44h`), окклюзия (`0.5h`), клик
