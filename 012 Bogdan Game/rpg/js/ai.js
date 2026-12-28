@@ -585,23 +585,23 @@ function heroResolve(h) {
 
 // ===================== ОБНОВЛЕНИЕ ГЕРОЕВ =====================
 // Ввод игрока: 8 направлений экрана в осях тайлов (экран: x = (tx-ty), y = (tx+ty)).
-// Сенсорный джойстик бега (rg.touch.mv) даёт аналоговое направление и скорость.
+// Сенсорный джойстик бега (rg.touch.mv) задаёт только НАПРАВЛЕНИЕ — скорость всегда максимальная
+// (наклон джойстика героя не замедляет).
 function playerMoveVec() {
   const k = rg.keys;
   let sx = 0, sy = 0;                       // направление НА ЭКРАНЕ: sx вправо, sy вниз
-  let mag = 1;
   if (k['KeyA'] || k['ArrowLeft']) sx -= 1;
   if (k['KeyD'] || k['ArrowRight']) sx += 1;
   if (k['KeyW'] || k['ArrowUp']) sy -= 1;
   if (k['KeyS'] || k['ArrowDown']) sy += 1;
   if (!sx && !sy && rg.touch && rg.touch.on && rg.touch.mv) {
     const t = rg.touch.mv;
-    if (Math.abs(t.x) + Math.abs(t.y) > 0.16) { sx = t.x; sy = t.y; mag = Math.min(1, Math.hypot(t.x, t.y)); }
+    if (Math.abs(t.x) + Math.abs(t.y) > 0.16) { sx = t.x; sy = t.y; }
   }
   if (!sx && !sy) return null;
   const l = Math.hypot(sx, sy) || 1;
   const px = sx / l, py = sy / l;
-  return { x: (py + px) / 2 * mag, y: (py - px) / 2 * mag, sx: px, sy: py };   // экран -> оси тайлов
+  return { x: (py + px) / 2, y: (py - px) / 2, sx: px, sy: py };   // экран -> оси тайлов (всегда полная скорость)
 }
 // Экранное направление -> оси тайлов (единичный вектор)
 function screenDirToTile(sx, sy) {
@@ -721,8 +721,10 @@ function playerUpdate(h, dt, lead) {
   const c = h.def, basic = c.basic;
   const range = basic.range || c.range;
   const touch = rg.touch && rg.touch.on;
+  const mb = (m && m.held) || {};                   // назначенные на ЛКМ/ПКМ умения (зажаты)
   if (!h.atkSlot) {
-    const atkHeld = m.attack || k['Space'] || (touch && rg.touch.atk);
+    const atkHeld = m.attack || k['Space'] || (touch && (rg.touch.atk || rg.touch.atkBtn)) ||
+      mb.lmb === 'basic' || mb.rmb === 'basic';
     if (atkHeld) {
       let tc = tgt;
       if (!tc && !aim) tc = nearestMonster(h.x, h.y, range + 0.4);     // без прицела — ближайший враг
@@ -747,9 +749,9 @@ function playerUpdate(h, dt, lead) {
       const tc = tgt || (!aim ? nearestMonster(h.x, h.y, sk.range || defRange) : null);
       if (tc) heroTryCast(h, slot, tc); else if (aim) heroTryCast(h, slot, null, aim.x, aim.y);
     };
-    slotCast('q', k['KeyQ'] || (touch && rg.touch.q), 2);
-    slotCast('e', k['KeyE'] || (touch && rg.touch.e), 2.5);
-    slotCast('r', k['KeyR'], 2.5);
+    slotCast('q', k['KeyQ'] || (touch && rg.touch.q) || mb.lmb === 'q' || mb.rmb === 'q', 2);
+    slotCast('e', k['KeyE'] || (touch && rg.touch.e) || mb.lmb === 'e' || mb.rmb === 'e', 2.5);
+    slotCast('r', k['KeyR'] || (touch && rg.touch.r) || mb.lmb === 'r' || mb.rmb === 'r', 2.5);
   }
 }
 

@@ -759,7 +759,7 @@ function netHostAfterStart(onlyCid) {
     if (onlyCid && p.cid !== onlyCid) continue;
     const rec = net.rtc[p.cid];
     if (rec) { rec.hero = rg.heroes[idx] || null; rec.k = 0; rec.atk = 0; rec.ax = 0; rec.ay = 0; rec.ks = Object.create(null); rec.idx = idx; }
-    netSendGo(p.cid, { t: 'go', map: mapJSON, roster: net.roster, you: idx, start: rg.map.start });
+    netSendGo(p.cid, { t: 'go', map: mapJSON, roster: net.roster, you: idx, start: rg.map.start, sk: rg.startSkill || {} });
   }
 }
 
@@ -847,6 +847,7 @@ function netHostTick(dt) {
 function netClientRun(m) {
   net.on = true; net.role = 'client'; net.myIdx = m.you | 0;
   net.roster = m.roster || [];
+  if (m.sk) rg.startSkill = m.sk;                    // стартовые умения, выбранные хостом на экране отряда
   net.hostCls = net.roster.length ? (net.roster[0].cls | 0) : 0;
   const map = m.map ? mapFromJSON(m.map) : null;
   if (map) { rg.map = map; }
@@ -862,7 +863,7 @@ function netClientRun(m) {
   for (let i = 0; i < net.roster.length; i++) {
     const p = net.roster[i];
     const clsId = HERO_ORDER[clamp(p.cls | 0, 0, HERO_ORDER.length - 1)] || HERO_ORDER[0];
-    const h = heroNew(clsId, false);
+    const h = heroNew(clsId, false, (rg.startSkill && rg.startSkill[clsId]) || '');
     const pos = nearestFree(rg.map, sp.x + (i === 0 ? 0 : (i === 1 ? 0.9 : -0.9)), sp.y + (i > 1 ? 0.9 : 0), 5);
     h.x = h.tx = pos.x; h.y = h.ty = pos.y;
     h.isPlayer = (i === net.myIdx); h.auto = false; h.netIdx = i;
@@ -987,15 +988,23 @@ function netApplySnap(m) {
   }
   if (m.op) { rg.opened = {}; for (let i = 0; i < m.op.length; i++) rg.opened[m.op[i]] = true; }
   if (m.dp && m.dp.length !== net.dpN) {
+    let full = net.dpN < 0;                            // первый снапшот — просто пересобираем карту
     net.dpN = m.dp.length;
-    for (let i = 0; i < m.dp.length; i++) { const o = rg.map.objects[m.dp[i]]; if (o) o.dead = true; }
-    mapRebuild(rg.map);
+    for (let i = 0; i < m.dp.length; i++) {
+      const o = rg.map.objects[m.dp[i]];
+      if (!o || o.dead) continue;
+      o.dead = true; o.hp = 0;
+      if (full) continue;
+      if (typeof mapPropGone === 'function') mapPropGone(rg.map, o);   // только клетки объекта (без мигания)
+      else full = true;
+    }
+    if (full) mapRebuild(rg.map);
   }
   if (m.ex && !rg.exit) {                              // переход на следующую карту открылся у хоста
     const o = { k: m.ex[0], x: m.ex[1], y: m.ex[2] };
     rg.map.objects.push(o);
     rg.exit = o;
-    mapRebuild(rg.map);
+    mapPropAdd(rg.map, o);
     rg.msg = 'ПЕРЕХОД ОТКРЫТ — ЖМИ F'; rg.msgT = 3;
   }
   if (m.hs) for (let i = 0; i < m.hs.length && i < rg.heroes.length; i++) netApplyHero(rg.heroes[i], m.hs[i], i === net.myIdx);
@@ -1049,10 +1058,12 @@ function netClientInput(dt) {
   if (ks['KeyS'] || ks['ArrowDown'] || (mv && mv.sy > 0.35)) k |= 2;
   if (ks['KeyA'] || ks['ArrowLeft'] || (mv && mv.sx < -0.35)) k |= 4;
   if (ks['KeyD'] || ks['ArrowRight'] || (mv && mv.sx > 0.35)) k |= 8;
-  if (ks['KeyQ'] || (touch && rg.touch.q)) k |= 16;
-  if (ks['KeyE'] || (touch && rg.touch.e)) k |= 32;
-  if (ks['KeyR']) k |= 64;
-  const atk = (rg.mouse.attack || ks['Space'] || (touch && rg.touch.atk)) ? 1 : 0;
+  const mb = (rg.mouse && rg.mouse.held) || {};
+  if (ks['KeyQ'] || (touch && rg.touch.q) || mb.lmb === 'q' || mb.rmb === 'q') k |= 16;
+  if (ks['KeyE'] || (touch && rg.touch.e) || mb.lmb === 'e' || mb.rmb === 'e') k |= 32;
+  if (ks['KeyR'] || (touch && rg.touch.r) || mb.lmb === 'r' || mb.rmb === 'r') k |= 64;
+  const atk = (rg.mouse.attack || ks['Space'] || (touch && (rg.touch.atk || rg.touch.atkBtn)) ||
+    mb.lmb === 'basic' || mb.rmb === 'basic') ? 1 : 0;
   const own = rg.heroes[net.myIdx] || rg.heroes[0];
   const aim = own && typeof aimDir === 'function' ? aimDir(own) : null;
   const ax = aim ? Math.round(aim.x * 100) / 100 : 0, ay = aim ? Math.round(aim.y * 100) / 100 : 0;

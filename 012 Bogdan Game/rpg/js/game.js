@@ -10,7 +10,7 @@ const rg = {
   exit: null, portalT: 0, bossPos: null,      // переход на следующую карту (лодка/скальный проход)
   cam: { x: 0, y: 0, init: false },
   keys: Object.create(null),
-  mouse: { x: 400, y: 225, down: false, attack: false },
+  mouse: { x: 400, y: 225, down: false, attack: false, held: { lmb: '', rmb: '' } },   // held — зажатые ЛКМ/ПКМ, если на них назначено умение
   mouseLive: false,                        // мышь сдвигали — прицел берётся от курсора (см. aimDir)
   netAim: null,                            // прицел героя-напарника из сети (netHeroUpdate)
   loot: { gold: 0, mats: {} },
@@ -19,10 +19,14 @@ const rg = {
   msg: '', msgT: 0, shake: 0, endT: 0,
   btns: [],
   partySel: [true, true, false, false],
+  startSkill: {},                          // стартовое умение [Q] по классу (выбирается на экране отряда)
+  mouseBind: { lmb: 'basic', rmb: 'q' },   // что делают ЛКМ/ПКМ в бою: 'basic' (автоатака) или 'q'|'e'|'r'
   levelSel: 0,                             // выбранная карта (RPG_LEVELS: встроенные уровни с боссами)
   menu: '', panelHero: 0,
-  // сенсорное управление (touch.js): mv/aim — векторы джойстиков (экран), atk — удержание атаки
-  touch: { on: false, mv: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, aimActive: false, atk: false, q: false, e: false, ptrs: {} }
+  // сенсорное управление (touch.js): mv/aim — векторы джойстиков (экран), atk — удержание прицела-атаки,
+  // atkBtn — кнопка УД (удар), q/e/r — кнопки умений (удержание)
+  touch: { on: false, mv: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, aimActive: false, atk: false, atkBtn: false,
+           q: false, e: false, r: false, ptrs: {} }
 };
 
 // Запуск забега: отряд из выбранных классов на карте (из редактора / localStorage / встроенной).
@@ -55,7 +59,7 @@ function runStart(map, keep) {
       for (const s in h.cd) h.cd[s] = 0;
       heroRecalc(h, true);                                            // полное здоровье и мана на новой карте
     } else {
-      h = heroNew(sel[i], !isNetHost && i > 0);
+      h = heroNew(sel[i], !isNetHost && i > 0, (rg.startSkill && rg.startSkill[sel[i]]) || '');
       h.faceX = 0.707; h.faceY = 0.707; h.flip = false;
     }
     const p = nearestFree(rg.map, sp.x + (i === 0 ? 0 : (i === 1 ? 0.9 : -0.9)), sp.y + (i > 1 ? 0.9 : 0), 5);
@@ -75,6 +79,7 @@ function runStart(map, keep) {
   rg.msg = ''; rg.msgT = 0; rg.shake = 0; rg.endT = 0;
   rg.cam = { x: 0, y: 0, init: false };
   rg.menu = '';
+  rg.mouse.attack = false; rg.mouse.down = false; mouseHeldClear();
   rg.state = 'play';
   spawnAll(rg.map);
   rg.msg = prev ? ('НОВАЯ ЗЕМЛЯ: ' + (rg.map.name || '') + ' — ВПЕРЁД!')
@@ -132,7 +137,7 @@ function openExit() {
   const p = findExitSpot(rg.map, kind === 'boat' ? 'boat' : 'cliff');
   const o = { k: kind, x: p.x, y: p.y };
   rg.map.objects.push(o);
-  mapRebuild(rg.map);
+  mapPropAdd(rg.map, o);                            // без сброса кэша земли (экран не мигает)
   rg.exit = o;
   rg.msg = (kind === 'boat' ? 'ЛОДКА У БЕРЕГА' : 'СКАЛЬНЫЙ ПРОХОД') + ' → ' + RPG_LEVELS[next].name + ' (F)';
   rg.msgT = 6;
@@ -395,6 +400,38 @@ function monsterAtScreen(mx, my) {
 }
 
 
+// ---- Назначение кнопок мыши (ПК): автоатака или умение героя Q/E/R (панель «МЫШЬ» в паузе) ----
+const MOUSE_BINDS = [
+  { id: 'basic', name: 'АВТОАТАКА' },
+  { id: 'q', name: 'УМЕНИЕ Q' },
+  { id: 'e', name: 'УМЕНИЕ E' },
+  { id: 'r', name: 'УМЕНИЕ R' }
+];
+function mouseBindNorm(v) {
+  for (let i = 0; i < MOUSE_BINDS.length; i++) if (MOUSE_BINDS[i].id === v) return v;
+  return 'basic';
+}
+function mouseBindOf(btn) { return mouseBindNorm(rg.mouseBind && rg.mouseBind[btn]); }
+function mouseBindName(id) {
+  for (let i = 0; i < MOUSE_BINDS.length; i++) if (MOUSE_BINDS[i].id === id) return MOUSE_BINDS[i].name;
+  return MOUSE_BINDS[0].name;
+}
+function mouseBindCycle(btn, d) {
+  const cur = mouseBindOf(btn);
+  let i = 0;
+  for (let k = 0; k < MOUSE_BINDS.length; k++) if (MOUSE_BINDS[k].id === cur) i = k;
+  i = (i + (d | 0) + MOUSE_BINDS.length) % MOUSE_BINDS.length;
+  rg.mouseBind[btn] = MOUSE_BINDS[i].id;
+  try { localStorage.setItem('rpg3_mousebind', JSON.stringify(rg.mouseBind)); } catch (e) { /* нет хранилища */ }
+}
+function mouseBindLoad() {
+  try {
+    const s = JSON.parse(localStorage.getItem('rpg3_mousebind') || 'null');
+    if (s) rg.mouseBind = { lmb: mouseBindNorm(s.lmb), rmb: mouseBindNorm(s.rmb) };
+  } catch (e) { /* нет хранилища */ }
+}
+function mouseHeldClear() { rg.mouse.held = { lmb: '', rmb: '' }; }
+
 // ---- Мышь/тач: клик по врагу — атака, по земле — идти; кнопки панелей; сенсорные контролы (touch.js) ----
 function rpgPointerDown(e) {
   const pt = rpgCanvasPos(e);
@@ -420,11 +457,21 @@ function rpgPointerDown(e) {
       if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) { uiAct(b); return; }
     }
   }
-  if (st !== 'play' || rg.menu || right) return;
-  rg.mouse.down = true;
+  if (st !== 'play' || rg.menu) return;
   const lead = rg.heroes[rg.leader];
   if (!lead || lead.dead) return;
+  const btn = right ? 'rmb' : 'lmb';
+  const bind = mouseBindOf(btn);
+  rg.mouse.down = true;
   const m = monsterAtScreen(pt.x, pt.y);
+  if (bind !== 'basic') {                          // кнопке назначено умение: каст в сторону курсора/по врагу (удержание — по КД)
+    rg.mouse.held[btn] = bind;
+    if (m) {
+      lead.target = m; lead.moveTo = null;
+      if (typeof net !== 'undefined' && net.on && net.role === 'client') netSend({ t: 'tg', id: m.nid | 0 }, net.hostCid);
+    }
+    return;
+  }
   if (m) {
     lead.target = m; lead.moveTo = null; rg.mouse.attack = true;
     if (typeof net !== 'undefined' && net.on && net.role === 'client') netSend({ t: 'tg', id: m.nid | 0 }, net.hostCid);
@@ -452,6 +499,7 @@ function rpgPointerUp(e) {
   if (rg.state === 'build') builderUp();
   rg.mouse.down = false;
   rg.mouse.attack = false;
+  if (rg.mouse.held) rg.mouse.held[e.button === 2 ? 'rmb' : 'lmb'] = '';
 }
 function rpgWheel(e) {
   if (rg.state !== 'editor') return;
@@ -490,6 +538,7 @@ function rpgInit() {
       for (const k in rg.keys) rg.keys[k] = false;
       rg.mouse.down = false;
       rg.mouse.attack = false;
+      if (typeof mouseHeldClear === 'function') mouseHeldClear();
       if (typeof rpgTouchReset === 'function') rpgTouchReset();
     });
   }
@@ -502,6 +551,7 @@ function rpgInit() {
     canvas.addEventListener('wheel', rpgWheel, { passive: false });
   }
   tuneLoad();                        // правки из «Редактора персонажей»
+  mouseBindLoad();                   // назначения ЛКМ/ПКМ
   rg.map = defaultMap();             // карта из редактора (localStorage) или встроенный уровень
   if (typeof window !== 'undefined') {
     window.RPG_DEBUG = {
@@ -531,6 +581,8 @@ function rpgInit() {
       onKeyDownRpg: onKeyDownRpg, rpgKeyDown: rpgKeyDown, rpgPointerDown: rpgPointerDown,
       rpgPointerMove: rpgPointerMove, rpgPointerUp: rpgPointerUp, uiAct: uiAct, monsterAtScreen: monsterAtScreen, mouseTile: mouseTile,
       aimDir: aimDir, screenDirToTile: screenDirToTile, playerMoveVec: playerMoveVec, playerUpdate: playerUpdate,
+      MOUSE_BINDS: MOUSE_BINDS, mouseBindOf: mouseBindOf, mouseBindName: mouseBindName, mouseBindCycle: mouseBindCycle,
+      startSkillOf: startSkillOf,
       drawAimIndicator: drawAimIndicator, propLayer: propLayer,
       // сенсорное управление (touch.js)
       rpgTouchDown: typeof rpgTouchDown === 'function' ? rpgTouchDown : null,

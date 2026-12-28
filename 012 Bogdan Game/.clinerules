@@ -190,11 +190,14 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   Без движения мыши (`rg.mouseLive=false`) ПРОБЕЛ бьёт по ближайшему (на это опирается тест).
 
 ### Сенсорное управление (`rpg/js/touch.js`)
-- `RTOUCH` (800x450: `mv` — бег слева, `aim` — прицел/атака справа, кнопки `pause/q/e/f`), `rg.touch {on, mv, aim, aimActive, atk, q, e, ptrs}`.
+- `RTOUCH` (800x450: `mv` — бег слева (`x=124,y=322,r=56`), `aim` — прицел/атака справа (`x=694,y=322,r=58`), `ring=92`, `br=18`,
+  `btns` — 8 КРУГЛЫХ кнопок по кругу вокруг джойстика бега: `q/e/r` (умения, удержание), `atk` (УД — удар/автоатака), `f` (действие), `tab` (СМ),
+  `t` (УМ — панель умений), `pause` (II — меню)); `rg.touch {on, mv, aim, aimActive, atk, atkBtn, q, e, r, ptrs}`.
   `rpgTouchDown/Move/Up(id, pt)` (из `rpgPointerDown/Move/Up` до кнопок и мира; тап мимо контролов = клик по миру), `rpgTouchReset` (blur).
-- Джойстик бега → аналоговый вектор в `playerMoveVec()`; удержание джойстика прицела = атака (без направления — авто-цель); `Q/E` — флаги удержания,
-  `F` → `onKeyDownRpg('KeyF')`, `II` → `rg.menu='pause'`. `drawTouchUI()` — только `state==='play' && !rg.menu && rg.touch.on`;
-  `rg.touch.on` включается касанием, гаснет при вводе мышью; в сенсорном режиме миникарта HUD поднята (y=70). В сеть уходят движение, `touch.q/e/atk` и прицел.
+- Джойстик бега задаёт ТОЛЬКО направление (`playerMoveVec()` — скорость всегда максимальная, наклон не замедляет); захват джойстика — `mv.r+14`;
+  удержание джойстика прицела = атака (без направления — авто-цель); `Q/E/R/УД` — флаги удержания,
+  `F` → `onKeyDownRpg('KeyF')`, `СМ` → `Tab`, `УМ` → `KeyT`, `II` → `rg.menu='pause'`. `drawTouchUI()` — только `state==='play' && !rg.menu && rg.touch.on`;
+  `rg.touch.on` включается касанием, гаснет при вводе мышью; в сенсорном режиме миникарта HUD поднята (y=70). В сеть уходят движение, `touch.q/e/r/atk/atkBtn` и прицел.
 
 ### Слои объектов и карта
 - Изометрия 2:1 (`TW=64 TH=32`, камера фиксирована): координаты сущностей — в тайлах; `entSX(e)=(x-y)*32`, `entSY(e)=(x+y)*16+16`, `isoToTile(sx,sy)`; экран `RW/RH` (render.js).
@@ -329,13 +332,20 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
 - Опыт: `xpNeed(level)` (`RPG_PROGRESS`: 55 + 45*(у-1) + 6*(у-1)^2), +3 очка за уровень; ведомый тратит сам (панель C), напарники-ИИ — `autoSpend` по `def.grow`.
   Отряд 1–3 (`rg.partySel`), ведомый — `rg.leader` (Tab), напарники — `heroAI`; павший встаёт через 10 с, все пали → `rg.state='dead'`.
 - ИИ: поле потока BFS (`flowGet/flowDirTo/stepToward`, кэш `rg.flows`, TTL `AI_FLOW_T`), напрямую при `walkLineClear`, обход `stuckCheck/strafeStep`; клик-движение и `heroAI` тоже по flow.
-- Управление: WASD/стрелки или ЛКМ по земле; ПРОБЕЛ/ЛКМ по врагу; Q/E — умения; F — костёр/кузница/сундук; Tab — ведомый; C — герой; V — кузница; J — квесты; T — умения; Esc — пауза; M — звук.
+- Управление: WASD/стрелки или ЛКМ по земле; ПРОБЕЛ/ЛКМ по врагу; Q/E/R — умения; F — костёр/кузница/сундук; Tab — ведомый; C — герой; V — кузница; J — квесты; T — умения; Esc — пауза; M — звук.
   `rg.keys`, `rg.mouse`, `onKeyDownRpg`, `rpgPointerDown/Move/Up` (`rpgCanvasPos`), `step(dt)`/`render()`.
+- Назначение ЛКМ/ПКМ (ПК): `MOUSE_BINDS` (`basic`/`q`/`e`/`r`), `rg.mouseBind {lmb:'basic', rmb:'q'}` (localStorage `rpg3_mousebind`,
+  `mouseBindLoad/mouseBindOf/mouseBindName/mouseBindCycle`); зажатая кнопка пишется в `rg.mouse.held[btn]` (сброс в `rpgPointerUp` по `e.button`)
+  и читается в `playerUpdate` (`mb.lmb/rmb`) и в `netClientInput`. Панель «МЫШЬ: ЛКМ / ПКМ» — `rg.menu==='mouse'`, `drawPanelMouse`, `uiAct bindCycle`.
+- Стартовый скилл: `rg.startSkill {класс: id}` + `startSkillOf(cls)` (party.js), `heroNew(clsId, auto, startId)`; выбор ◀ ▶ на карточке
+  экрана отряда (`uiAct skillSel`); в сеть уходит полем `sk` в `go` (`netHostAfterStart`/`netClientRun`).
 - Крафт: `ITEMS` (18: 3 тира оружия на класс + 3 тира тяжёлой/лёгкой брони, `tier` 1..3), `RECIPES` (18, порядок по тирам), `MATERIALS` (bone/hide/iron/essence/crystal),
   общий кошелёк `rg.loot` (`lootAdd`), `doCraft` надевает предмет по `recipeHero`; панель кузницы V (сетка 3×6). Монстры/сундуки/разрушаемое дают ресурсы на все 3 тира.
 - Квесты: `QUESTS` (kill 12 → 45 → 90 → босс), `rg.killsTotal`/`rg.bossDead`, `giveReward`, `questCheck`.
 - Прострел и разрушаемое: `shot:true` пропускает снаряды (вода `tile_water`, куст, костёр, `wallLow/wallLowIvy/wallRuin`); `shotBlocked(map,x,y)`, `losClear`.
   Разрушаемые (`RPG_PROPS[k].hp + loot + fxCol`): `grave`, `pillar`, `barrel`, `pot` (`damageProp(o,dmg)` в world.js, `propsNear`, `map.ocells`);
+  уничтожение — `mapPropGone(map,o)` (лёгкая правка клеток: `mapPropTouch` пересчитывает `solid`/`ocells`/индекс `_og` только объекта —
+  БЕЗ `mapRebuild`, иначе сбрасываются чанки земли и экран мигает); появление объекта (лодка/проход) — `mapPropAdd(map,o)`;
   уничтоженные не попадают в `mapToJSON`, `mapResetProps(map)` восстанавливает перед забегом.
 - Переходы: после босса `killMonster` ставит `rg.bossPos`/`rg.portalT`; `openExit()` ищет `findExitSpot(map,'boat'|'cliff')` и кладёт `boat`/`cliffPass` (`prop_exit.js`, `act:'next'`, `block:0`),
   `rg.exit` (кольцо `drawExitMarker`, «F — ПЕРЕЙТИ ДАЛЬШЕ»); `doInteract` по F → `nextArea()` → `runStart(levelMap(next), true)`; после последней карты — `victory`. В сети переход — полем `ex`.

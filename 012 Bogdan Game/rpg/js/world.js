@@ -103,6 +103,85 @@ function shotBlocked(map, x, y) {
   }
   return null;
 }
+// ---- Лёгкая правка карты для ОДНОГО объекта (разрушение / появление): земля и её чанки НЕ сбрасываются,
+// поэтому экран не мигает — пересчитываются только клетки объекта (твёрдость, список объектов, индекс отрисовки).
+function propSolidAt(def, o, x, y) {
+  return !!(def && def.block && !o.dead &&
+    Math.abs(x - o.x) < def.block.w / 2 - 0.01 && Math.abs(y - o.y) < def.block.h / 2 - 0.01);
+}
+function mapPropTouch(map, o, def) {
+  const ti = Math.round(o.x), tj = Math.round(o.y);
+  let x0 = ti, x1 = ti, y0 = tj, y1 = tj;
+  if (def.block) {                                  // область, которую объект занимал (как в mapRebuild)
+    x0 = Math.round(o.x - def.block.w / 2) - 1; x1 = Math.round(o.x + def.block.w / 2) + 1;
+    y0 = Math.round(o.y - def.block.h / 2) - 1; y1 = Math.round(o.y + def.block.h / 2) + 1;
+  }
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (!mapIn(map, x, y)) continue;
+      const ci = y * map.w + x, cell = map.ocells[ci];
+      if (!cell) continue;
+      let sol = false;
+      for (let i = cell.length - 1; i >= 0; i--) {
+        if (cell[i] === o) { cell.splice(i, 1); continue; }         // объект убираем из клетки
+        if (propSolidAt(RPG_PROPS[cell[i].k], cell[i], x, y)) sol = true;
+      }
+      if (map.solid[y]) map.solid[y][x] = sol;
+    }
+  }
+  if (def.roof && map.roofCells && mapIn(map, ti, tj)) {            // клетка под крышей и её конёк
+    const ci = tj * map.w + ti, cell = map.ocells[ci] || [];
+    let has = false, ridge = false;
+    for (let i = 0; i < cell.length; i++) {
+      const q = cell[i];
+      if (q === o || q.dead) continue;
+      const qd = RPG_PROPS[q.k];
+      if (qd && qd.roof && Math.round(q.x) === ti && Math.round(q.y) === tj) { has = true; if (qd.ridge) ridge = true; }
+    }
+    map.roofCells[ci] = has ? 1 : 0;
+    if (map.roofRidgeCells) map.roofRidgeCells[ci] = ridge ? 1 : 0;
+    map._roofKey = -1; map._slopeKey = -1;                          // группы крыш/скаты пересчитаются
+  }
+  if (map._og) {                                                    // убираем элемент из индекса отрисовки
+    const g = map._og, cx = Math.floor(o.x / OBJ_CELL), cy = Math.floor(o.y / OBJ_CELL);
+    if (cx >= 0 && cy >= 0 && cx < g.cw && cy < g.ch) {
+      const cell = g.cells[cy * g.cw + cx];
+      if (cell) for (let i = cell.length - 1; i >= 0; i--) if (cell[i].o === o) cell.splice(i, 1);
+    }
+  }
+}
+// Объект разрушен (dead): убрать из клеток, «твёрдости» и индекса — без mapRebuild (земля не перерисовывается)
+function mapPropGone(map, o) {
+  const def = RPG_PROPS[o.k];
+  if (!map || !def || !map.ocells) return;
+  mapPropTouch(map, o, def);
+}
+// Объект добавлен в готовую карту (лодка/проход после босса) — тоже без сброса кэша земли
+function mapPropAdd(map, o) {
+  const def = RPG_PROPS[o.k];
+  if (!map || !def || !map.ocells) { mapRebuild(map); return; }
+  const ti = Math.round(o.x), tj = Math.round(o.y);
+  if (mapIn(map, ti, tj)) {
+    const ci = tj * map.w + ti;
+    if (!map.ocells[ci]) map.ocells[ci] = [];
+    if (map.ocells[ci].indexOf(o) < 0) map.ocells[ci].push(o);
+    if (def.roof) { map.roofCells[ci] = 1; if (def.ridge) map.roofRidgeCells[ci] = 1; }
+  }
+  if (def.block) {
+    const hw = def.block.w / 2, hh = def.block.h / 2;
+    for (let y = Math.round(o.y - hh) - 1; y <= Math.round(o.y + hh) + 1; y++) {
+      for (let x = Math.round(o.x - hw) - 1; x <= Math.round(o.x + hw) + 1; x++) {
+        if (!mapIn(map, x, y) || !propSolidAt(def, o, x, y)) continue;
+        const ci = y * map.w + x;
+        if (!map.ocells[ci]) map.ocells[ci] = [];
+        if (map.ocells[ci].indexOf(o) < 0) map.ocells[ci].push(o);
+        if (map.solid[y]) map.solid[y][x] = true;
+      }
+    }
+  }
+  map._og = null;                                                  // индекс объектов пересоберётся на следующем кадре
+  map._roofKey = -1; map._slopeKey = -1;
+}
 // Урон разрушаемому объекту (надгробие, колонна, кувшин, бочка): ломается — даёт добычу и перестаёт мешать
 function damageProp(o, dmg) {
   if (typeof net !== 'undefined' && net.on && net.role === 'client') return false;   // разрушения подтверждает хост
@@ -122,7 +201,7 @@ function damageProp(o, dmg) {
     if (typeof addFloat === 'function') addFloat(o.x, o.y - 0.4, '+' + (def.loot.gold || 0) + ' ЗОЛ.', '#ffd24a');
   }
   if (typeof rsfx !== 'undefined') rsfx.bash ? rsfx.bash() : rsfx.hit();
-  mapRebuild(rg.map);
+  mapPropGone(rg.map, o);                            // только клетки объекта: земля не перерисовывается (нет мигания)
   return true;
 }
 

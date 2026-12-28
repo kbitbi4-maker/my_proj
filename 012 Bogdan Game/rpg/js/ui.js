@@ -54,8 +54,8 @@ function drawTitle() {
   uiBtn(RW / 2 - 150, 244, 300, 28, 'РЕДАКТОР ЗДАНИЙ', 'goBuilder', null, { size: 11 });
   uiBtn(RW / 2 - 150, 276, 300, 28, 'РЕДАКТОР ПЕРСОНАЖЕЙ', 'goCharEdit', null, { size: 11 });
   const help = [
-    'КЛАВИАТУРА: WASD/стрелки или ЛКМ — идти · ПРОБЕЛ — атака В СТОРОНУ КУРСОРА · Q/E — умения',
-    'СЕНСОР (телефон/планшет): левый джойстик — бег · правый джойстик — прицел и атака · кнопки Q/E/F/II',
+    'КЛАВИАТУРА: WASD/стрелки или ЛКМ — идти · ПРОБЕЛ — атака · Q/E/R — умения · ЛКМ/ПКМ назначаются в паузе («МЫШЬ»)',
+    'СЕНСОР (телефон/планшет): левый джойстик — бег · 8 кнопок по кругу (Q/E/R, УД, F, СМ, УМ, II) · правый — прицел/атака',
     'F — костёр/кузница/сундук · Tab — сменить ведомого · C — герой · V — крафт · J — квесты · Esc — пауза',
     'СЕТЬ (N): кооп 2–3 игрока — WebRTC/LAN/релей как в «ДИНО» · D — диагностика'
   ];
@@ -103,13 +103,15 @@ function drawPartySel() {
       x + w / 2, y + 196, 8, '#c8d4e2', 'center');
     text('ЗДОРОВЬЕ ' + st.maxHp + ' · МАНА ' + st.maxMp, x + w / 2, y + 210, 8, '#c8d4e2', 'center');
     text('ФИЗ. УРОН ' + st.phys.toFixed(0) + ' · МАГИЯ ' + st.mag.toFixed(0), x + w / 2, y + 224, 8, '#c8d4e2', 'center');
-    const a0 = (tmp.skills && tmp.skills[0]) ? abilityDef(id, tmp.skills[0].id) : null;
-    text('[Q] ' + (a0 ? a0.name : '—') + ' · пул ' + (c.abilities ? c.abilities.length : 0) + ' умений',
-      x + w / 2, y + 246, 8, '#7fd4ff', 'center');
-    text('каждые 3 уровня — новое умение или усиление', x + w / 2, y + 260, 7, '#8fa2b6', 'center');
-    wrapText(a0 ? a0.desc : '', x + w / 2, y + 272, w - 18, 10, 7, '#7f95ae');
+    // стартовый скилл: герой начинает с выбранного умения в слоте Q (циклический выбор ◀ ▶)
+    const a0 = startSkillOf(id), pool = (c.abilities || []).length;
+    text('СТАРТОВЫЙ СКИЛЛ [Q]' + (pool > 1 ? ' ◀ ▶' : ' · пул ' + pool), x + w / 2, y + 236, 7, '#8fa2b6', 'center');
+    text((a0 ? a0.name : '—').slice(0, 13), x + w / 2, y + 250, 9, '#7fd4ff', 'center');
+    wrapText(a0 ? a0.desc : '', x + w / 2, y + 268, w - 18, 9, 7, '#7f95ae');
     text(on ? '✓ В ОТРЯДЕ' : 'НАНЯТЬ', x + w / 2, y + h - 12, 10, on ? '#8fe6a0' : '#9fb3c8', 'center');
-    uiHot(x, y, w, h, 'toggleHero', i);
+    uiHot(x, y, w, h, 'toggleHero', i);                 // фон карточки — нанять/убрать героя
+    uiBtn(x + 6, y + 246, 22, 20, '◀', 'skillSel', { i: i, d: -1 }, { size: 9, dis: pool < 2 });
+    uiBtn(x + w - 28, y + 246, 22, 20, '▶', 'skillSel', { i: i, d: 1 }, { size: 9, dis: pool < 2 });
   }
   // выбор карты (у каждого встроенного уровня свой босс)
   const lv = clamp(rg.levelSel | 0, 0, RPG_LEVELS.length - 1);
@@ -293,15 +295,43 @@ function drawPanelQuests() {
 // Пауза (Esc)
 function drawPanelPause() {
   drawBackdrop(0.66);
-  const x = 250, y = 80, w = 300, h = 270;
+  const x = 250, y = 80, w = 300, h = 300;
   panelBox(x, y, w, h, 'ПАУЗА');
   uiBtn(x + 36, y + 40, w - 72, 34, 'ПРОДОЛЖИТЬ', 'closeMenu');
   uiBtn(x + 36, y + 78, w - 72, 26, 'ХАРАКТЕРИСТИКИ (C)', 'openChar', null, { size: 9 });
   uiBtn(x + 36, y + 108, w - 72, 26, 'УМЕНИЯ (T)', 'openAbil', null, { size: 9 });
   uiBtn(x + 36, y + 138, w - 72, 26, 'КУЗНИЦА (V)', 'openCraft', null, { size: 9 });
   uiBtn(x + 36, y + 168, w - 72, 26, 'КВЕСТЫ (J)', 'openQuests', null, { size: 9 });
-  uiBtn(x + 36, y + 204, w - 72, 28, 'В МЕНЮ (прогресс пропадёт)', 'backTitle', null, { size: 9 });
-  text('Карта: ' + (rg.map ? rg.map.name : '—'), x + w / 2, y + h - 30, 8, '#7f95ae', 'center');
+  uiBtn(x + 36, y + 198, w - 72, 26, 'МЫШЬ: ЛКМ / ПКМ', 'openMouse', null, { size: 9 });
+  uiBtn(x + 36, y + 232, w - 72, 28, 'В МЕНЮ (прогресс пропадёт)', 'backTitle', null, { size: 9 });
+  text('Карта: ' + (rg.map ? rg.map.name : '—'), x + w / 2, y + h - 26, 8, '#7f95ae', 'center');
+}
+
+// Что делают кнопки мыши в бою (ПК): ЛКМ и ПКМ назначаются на автоатаку или умение героя (Q/E/R)
+function drawPanelMouse() {
+  drawBackdrop(0.66);
+  const x = 180, y = 84, w = 440, h = 284;
+  panelBox(x, y, w, h, 'МЫШЬ: ЛКМ И ПКМ В БОЮ');
+  text('Кнопке можно назначить автоатаку или умение героя (Q/E/R).', x + w / 2, y + 32, 8, '#9fb3c8', 'center');
+  text('Автоатака: клик по врагу — бить его, клик по земле — идти.', x + w / 2, y + 46, 8, '#9fb3c8', 'center');
+  const lead = rg.heroes[rg.leader];
+  const rows = [['lmb', 'ЛКМ'], ['rmb', 'ПКМ']];
+  for (let i = 0; i < rows.length; i++) {
+    const key = rows[i][0], yy = y + 76 + i * 60;
+    const id = mouseBindOf(key);
+    text(rows[i][1], x + 54, yy + 8, 14, '#ffe66a', 'center');
+    uiBtn(x + 92, yy, 30, 28, '◀', 'bindCycle', { key: key, d: -1 }, { size: 11 });
+    text(mouseBindName(id), x + 235, yy + 7, 13, '#dfe9f2', 'center');
+    uiBtn(x + 318, yy, 30, 28, '▶', 'bindCycle', { key: key, d: 1 }, { size: 11 });
+    let sub = 'клик по врагу/земле', col = '#7f95ae';
+    if (id !== 'basic') {
+      const sk = lead && typeof heroSkill === 'function' ? heroSkill(lead, id) : null;
+      if (sk) sub = sk.name + ' — каст в сторону курсора, по КД';
+      else { sub = 'умение не изучено (слот ' + id.toUpperCase() + ' пуст)'; col = '#c07060'; }
+    }
+    text(sub, x + 235, yy + 34, 8, col, 'center');
+  }
+  uiBtn(x + w - 150, y + h - 36, 136, 26, 'ЗАКРЫТЬ', 'closeMenu', null, { size: 10 });
 }
 
 // Поражение и победа
@@ -337,6 +367,7 @@ function drawMenus() {
   else if (rg.menu === 'craft') drawPanelCraft();
   else if (rg.menu === 'quests') drawPanelQuests();
   else if (rg.menu === 'pause') drawPanelPause();
+  else if (rg.menu === 'mouse') drawPanelMouse();
   else if (rg.menu === 'netwait') drawNetWait('ХОСТ НА ПАУЗЕ');
 }
 
@@ -394,6 +425,21 @@ function uiAct(b) {
   if (a === 'openChar') { rg.menu = 'char'; rg.panelHero = rg.leader; rsfx.ui(); return; }
   if (a === 'openCraft') { rg.menu = 'craft'; rsfx.ui(); return; }
   if (a === 'openQuests') { rg.menu = 'quests'; rsfx.ui(); return; }
+  if (a === 'openMouse') { rg.menu = 'mouse'; rsfx.ui(); return; }
+  if (a === 'bindCycle') { mouseBindCycle(d.key, d.d); rsfx.ui(); return; }
+  if (a === 'skillSel') {                             // стартовый скилл героя (экран отряда)
+    const cls = HERO_ORDER[d.i | 0], c = HERO_CLASSES[cls];
+    const pool = (c && c.abilities) || [];
+    if (pool.length < 2) return;
+    let at = 0;
+    const cur = startSkillOf(cls);
+    for (let i = 0; i < pool.length; i++) if (pool[i] === cur) at = i;
+    at = (at + (d.d | 0) + pool.length) % pool.length;
+    rg.startSkill = rg.startSkill || {};
+    rg.startSkill[cls] = pool[at].id;
+    rsfx.ui();
+    return;
+  }
   if (a === 'pickHero') { rg.panelHero = d; rsfx.ui(); return; }
   if (a === 'spend') {
     if (typeof net !== 'undefined' && net.on && net.role === 'client') {
