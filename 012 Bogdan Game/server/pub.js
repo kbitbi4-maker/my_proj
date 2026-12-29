@@ -1,14 +1,17 @@
 /* ===================== ВНЕШНИЙ ДОСТУП К ШАРДУ (server/pub.js) ===================== */
 // node server/pub.js  → поднимает шард (server/server.js) и ssh-туннель serveo.net,
-// печатает публичный адрес https://<...>.serveousercontent.com: страницы на GitHub Pages (https) подключаются
-// к нему как wss://<host> (валидный TLS, тот же порт отвечает на /status).
-// Serveo: АНОНИМНЫЙ туннель живёт 10 минут («expired» → скрипт переподключает и печатает новый адрес);
-// чтобы туннель не закрывался — ключ server/data/serveo_key (создаётся сам): его .pub добавить на
-// https://console.serveo.net/ssh/keys. Браузеру на HTTP-страницах serveo показывает предупреждение
-// «Continue to Site» (WebSocket-апгрейд и боты идут мимо) — обход: ?serveo-skip-browser-warning=true.
+// печатает публичный адрес https://<поддомен>.serveo.net: браузерный клиент (mmod/, в т.ч. со страницы GitHub Pages)
+// подключается к нему сам — постоянный поддомен KM_SUB (по умолчанию bogdanmmo) вписан в MMO_SHARD_DEF клиента,
+// ничего вводить в лобби не нужно.
+// Serveo: поддомен выдаётся только с ЗАРЕГИСТРИРОВАННЫМ ключом server/data/serveo_key (создаётся сам):
+// его .pub добавить по ссылке регистрации (печатается ниже, https://console.serveo.net/ssh/keys?add=SHA256:…).
+// Пока ключ не зарегистрирован — serveo даёт случайный адрес и закрывает туннель через 10 минут («expired» →
+// скрипт переподключает и печатает новый адрес — клиент тогда придётся перевести на него через ?s=хост).
+// Браузеру на HTTP-страницах serveo показывает предупреждение «Continue to Site» (WebSocket-апгрейд и боты идут мимо) —
+// обход: ?serveo-skip-browser-warning=true.
 // Туннель идёт: игрок → узел serveo → ssh → этот компьютер (двойной путь, RTT ~0,25 с); низкий пинг в своём
 // регионе даёт только прямое подключение (проброс 443 + сертификат) или шард на VPS (M11).
-// Переменные окружения: KM_PORT (8088), KM_TUNNEL_HOST (serveo.net), KM_SSH_KEY, KM_DATA — как у server.js.
+// Переменные окружения: KM_PORT (8088), KM_SUB (bogdanmmo), KM_TUNNEL_HOST (serveo.net), KM_SSH_KEY, KM_DATA — как у server.js.
 'use strict';
 const path = require('path');
 const fs = require('fs');
@@ -18,10 +21,11 @@ const PORT = +(process.env.KM_PORT || 8088);
 const TUN = process.env.KM_TUNNEL_HOST || 'serveo.net';
 const ROOT = __dirname;
 const DATA = process.env.KM_DATA || path.join(ROOT, 'data');
-const URL_RE = /https:\/\/[a-z0-9-]+\.(?:serveousercontent\.com|lhr\.life)/i;
+const URL_RE = /https:\/\/(?!console\.)[a-z0-9-]+\.(?:serveousercontent\.com|lhr\.life|serveo\.net)/i;   // адрес туннеля (не console.serveo.net из ссылки регистрации)
 const KEY = process.env.KM_SSH_KEY || path.join(DATA, 'serveo_key');
+const SUB = process.env.KM_SUB || 'bogdanmmo';   // постоянный поддомен (работает с зарегистрированным ключом)
 
-let shard = null, tunnel = null, stopped = false;
+let shard = null, tunnel = null, stopped = false, randSub = false, subFails = 0, tunAt = 0;
 
 // Ключ serveo: с зарегистрированным ключом туннель не закрывается через 10 минут (анонимный — 10 минут).
 function sshKeyEnsure() {
@@ -34,6 +38,15 @@ function sshKeyEnsure() {
   } catch (e) { return ''; }
 }
 const PUBKEY = sshKeyEnsure();
+function sshKeyFp(pub) {                // SHA256-отпечаток ключа — для ссылки регистрации на console.serveo.net
+  try {
+    const b64 = String(pub || '').trim().split(/\s+/)[1] || '';
+    const h = require('crypto').createHash('sha256').update(Buffer.from(b64, 'base64')).digest('base64').replace(/=+$/, '');
+    return h ? 'SHA256:' + h : '';
+  } catch (e) { return ''; }
+}
+const PUBFP = sshKeyFp(PUBKEY);
+const REG_URL = 'https://console.serveo.net/ssh/keys' + (PUBFP ? '?add=' + encodeURIComponent(PUBFP) : '');
 
 function shardStart() {
   shard = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, stdio: 'inherit', env: process.env });
@@ -46,8 +59,10 @@ function shardStart() {
 
 function tunnelStart() {
   try { fs.mkdirSync(DATA, { recursive: true }); } catch (e) { /* папка уже есть */ }
+  const useSub = !randSub && !!SUB;
+  tunAt = Date.now();
   const args = ['-i', KEY, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'UserKnownHostsFile="' + path.join(DATA, 'known_hosts') + '"',
-    '-o', 'ServerAliveInterval=20', '-o', 'ExitOnForwardFailure=yes', '-R', '80:127.0.0.1:' + PORT, TUN];
+    '-o', 'ServerAliveInterval=20', '-o', 'ExitOnForwardFailure=yes', '-R', (useSub ? SUB + ':' : '') + '80:127.0.0.1:' + PORT, TUN];
   let shown = false;
   tunnel = spawn('ssh', args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
   tunnel.on('error', function (e) {
@@ -68,8 +83,15 @@ function tunnelStart() {
         console.log('      показывает страницу-предупреждение «Continue to Site» — эта ссылка её пропускает и ставит cookie;');
         console.log('      WebSocket предупреждение не трогает, боты подключаются как есть)');
         console.log('  боты: node server/botrun.js --bots=3 --sec=10 --url=wss://' + host);
+        if (useSub && host.toLowerCase().indexOf(SUB.toLowerCase() + '.') !== 0) {
+          console.log('  ВНИМАНИЕ: поддомен ' + SUB + ' не выдан — ключ не зарегистрирован, адрес случайный и живёт 10 мин.');
+          console.log('  Зарегистрируйте ключ (один раз, вход через Google/GitHub): ' + REG_URL);
+          console.log('  После регистрации адрес станет постоянным: wss://' + SUB + '.serveo.net — клиент подключится сам.');
+        } else if (useSub) {
+          console.log('  адрес постоянный: браузерный клиент подключается сам (MMO_SHARD_DEF в mmod/js/main.js).');
+        }
         if (PUBKEY) {
-          console.log('  ключ туннеля (анонимный живёт 10 мин; добавьте .pub на https://console.serveo.net/ssh/keys — не закроется):');
+          console.log('  ключ туннеля (анонимный живёт 10 мин): ' + REG_URL);
           console.log('    ' + PUBKEY);
         }
         console.log('');
@@ -86,6 +108,9 @@ function tunnelStart() {
   tunnel.stderr.on('data', scan);
   tunnel.on('exit', function (c) {
     if (stopped) return;
+    if (!shown && useSub && Date.now() - tunAt < 12000) {   // поддомен не приняли — после двух таких попыток случайный
+      if (++subFails >= 2) { randSub = true; console.log('[туннель] поддомен ' + SUB + ' не принят serveo — адрес будет случайным'); }
+    }
     console.log('туннель закрылся (код ' + c + '), переподключение через 3 с');
     shown = false;
     setTimeout(function () { if (!stopped) tunnelStart(); }, 3000);

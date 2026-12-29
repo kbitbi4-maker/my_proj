@@ -1,5 +1,5 @@
 /* ===================== MMO-КЛИЕНТ: ЗАПУСК, ЛОББИ И ВВОД (mmod/js/main.js) ===================== */
-// Лобби — HTML-панель над канвой (поля: адрес шарда, имя, класс, карта шарда); в мире — клавиатура WASD/стрелки.
+// Лобби — HTML-панель над канвой (имя, класс-герой, карта шарда; адрес шарда подставляется сам); в мире — клавиатура WASD/стрелки.
 // Цикл кадров: mmoStep (ввод 15 Гц + предсказание) → mmoRender (движок «Ролевой»). Esc — выйти к выбору шарда.
 'use strict';
 let mmoLastTs = 0, mmoFpsN = 0, mmoFpsT = 0;
@@ -7,6 +7,63 @@ let mmoLastTs = 0, mmoFpsN = 0, mmoFpsT = 0;
 function mmoStoreGet(k, def) { try { const v = localStorage.getItem(k); return v == null ? def : v; } catch (e) { return def; } }
 function mmoStoreSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* приватный режим */ } }
 function mmoEl(id) { return document.getElementById(id); }
+
+// Адрес шарда клиент подставляет сам (поле «ШАРД» в лобби скрыто): ?s=<хост> из ссылки → MMO_SHARD_DEF на https (GitHub Pages)
+// → локальный ws://localhost:8088/ws. Перебор: первый шард, приславший своего героя (0x12), становится текущим.
+const MMO_SHARD_DEF = ['wss://bogdanmmo.serveo.net', 'wss://bogdanmmo.serveousercontent.com'];
+const MMO_SHARD_T = 4;                   // сколько ждать ответа шарда, с (потом — следующий адрес)
+let mmoShardT = 0, mmoShardTry = null;
+function mmoShardParam() { try { return (new URLSearchParams(location.search).get('s') || '').trim(); } catch (e) { return ''; } }
+function mmoShardAuto() {                // адрес для поля лобби
+  const p = mmoShardParam();
+  if (p) return p;
+  if (location.protocol === 'https:') return MMO_SHARD_DEF[0];
+  return mmoStoreGet('mmo_url', 'ws://localhost:8088/ws');
+}
+function mmoShardList() {                // очередь адресов для подключения
+  const p = mmoShardParam();
+  if (p) return [p];
+  if (location.protocol === 'https:') return MMO_SHARD_DEF.slice();
+  const f = mmoEl('mmUrl');
+  return [((f && f.value) || '').trim() || mmoStoreGet('mmo_url', 'ws://localhost:8088/ws')];
+}
+function mmoShardStop() { if (mmoShardT) { clearTimeout(mmoShardT); mmoShardT = 0; } mmoShardTry = null; }
+function mmoShardGo(opt) {
+  mmoShardStop();
+  mmoShardTry = { list: mmoShardList(), i: 0, opt: opt, err: '' };
+  mmoShardNext();
+}
+function mmoShardNext() {
+  const t = mmoShardTry, msgEl = mmoEl('mmMsg');
+  if (!t) return;
+  mmoShardT = 0;
+  while (t.i < t.list.length && !mmoUrlNorm(t.list[t.i])) t.i++;
+  if (t.i >= t.list.length) {              // никто не ответил — показать поле «ШАРД» для ручного адреса
+    const last = t.err || mmo.err || 'шард не ответил';
+    mmoShardTry = null;
+    mmoClose();
+    mmo.err = last + ' — впишите адрес шарда вручную';
+    msgEl.textContent = mmo.err;
+    const row = mmoEl('mmUrlRow'); if (row) row.style.display = '';
+    return;                                // лобби покажет mmoFrame (display flex + сообщение)
+  }
+  const u = mmoUrlNorm(t.list[t.i]);
+  t.i++;
+  msgEl.textContent = 'подключение к ' + u + ' …';
+  if (!mmoConnect({ url: u, id: t.opt.id, name: t.opt.name, cls: t.opt.cls, map: t.opt.map })) {
+    t.err = mmo.err || ('адрес не принят: ' + u);
+    mmoShardNext();
+    return;
+  }
+  mmoStoreSet('mmo_url', t.list[t.i - 1]);
+  mmoEl('lobby').style.display = 'none';
+  mmoShardT = setTimeout(function () {     // шард молчит — пробуем следующий адрес
+    if (mmoShardTry !== t) return;
+    if (mmo.phase === 'play') { mmoShardTry = null; mmoShardT = 0; return; }
+    t.err = mmo.err || ('нет ответа от ' + u);
+    mmoShardNext();
+  }, MMO_SHARD_T * 1000);
+}
 
 // Классы (из HERO_CLASSES «Ролевой») и карты шарда (MMO_MAPS) — кнопками в панели лобби
 function mmoLobbyBuild() {
@@ -31,7 +88,9 @@ function mmoLobbyBuild() {
     }
   }
   const url = mmoEl('mmUrl');
-  if (url && !url.value) url.value = mmoStoreGet('mmo_url', (location.protocol === 'https:' ? '' : 'ws://localhost:8088/ws'));
+  if (url && !url.value) url.value = mmoShardAuto();
+  const urow = mmoEl('mmUrlRow');        // адрес известен — строку «ШАРД» не показываем
+  if (urow) urow.style.display = (url && url.value) ? 'none' : '';
   const nm = mmoEl('mmName');
   if (nm && !nm.value) nm.value = mmoStoreGet('mmo_name', 'Герой');
   if (mapSel) { const m = mmoStoreGet('mmo_map', MMO_MAP_DEF); if (MMO_MAPS[m]) mapSel.value = m; }
@@ -48,6 +107,7 @@ function mmoPickCls(id) {
 }
 // Показать лобби (и закрыть соединение, если было)
 function mmoLobbyOpen(msg) {
+  mmoShardStop();
   mmoClose();
   mmo = mmoNew();
   mmo.phase = 'lobby';
@@ -57,25 +117,15 @@ function mmoLobbyOpen(msg) {
   mmoEl('mmMsg').textContent = msg || '';
 }
 function mmoGo() {
-  const msgEl = mmoEl('mmMsg');
-  const url = (mmoEl('mmUrl').value || '').trim();
   const nm = (mmoEl('mmName').value || '').trim() || 'Герой';
   const mapSel = mmoEl('mmMap');
   const mapName = mapSel ? mapSel.value : MMO_MAP_DEF;
   const cls = mmo.cls || 'warrior';
-  const u = mmoUrlNorm(url);
-  if (!u) { msgEl.textContent = 'укажите адрес шарда: ws://localhost:8088/ws или wss://…'; return; }
-  mmoStoreSet('mmo_url', url); mmoStoreSet('mmo_name', nm);
-  mmoStoreSet('mmo_map', mapName); mmoStoreSet('mmo_cls', cls);
+  mmoStoreSet('mmo_name', nm); mmoStoreSet('mmo_map', mapName); mmoStoreSet('mmo_cls', cls);
   // id героя постоянный: шард хранит героя (sqlite) и возвращает его на прежнее место
   let cid = mmoStoreGet('mmo_id', '');
   if (!cid) { cid = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); mmoStoreSet('mmo_id', cid); }
-  msgEl.textContent = 'подключение к ' + u + ' …';
-  if (!mmoConnect({ url: u, id: cid, name: nm, cls: cls, map: mapName })) {
-    msgEl.textContent = mmo.err || 'не удалось подключиться';
-    return;
-  }
-  mmoEl('lobby').style.display = 'none';
+  mmoShardGo({ id: cid, name: nm, cls: cls, map: mapName });
 }
 
 // Клавиши движения: биты маски 1/2/4/8 = W/S/A/D (как kwMove шарда)
@@ -108,6 +158,12 @@ function mmoFrame(ts) {
   if (mmoFpsT >= 0.5) { mmo.fps = mmoFpsN / mmoFpsT; mmoFpsN = 0; mmoFpsT = 0; }
   mmoStep(dt);
   mmoRender(dt);
+  // перебор адресов шарда: подключились — стоп; шард закрыл сокет — сразу следующий адрес
+  if (mmoShardTry && mmo.phase === 'play') mmoShardStop();
+  else if (mmoShardTry && mmo.phase === 'lobby') {
+    if (!mmoShardTry.err) mmoShardTry.err = mmo.err;
+    mmoShardNext();
+  }
   const lb = mmoEl('lobby');                     // связь оборвалась — вернуть панель с сообщением
   if (mmo.phase === 'lobby' && lb && lb.style.display === 'none') {
     lb.style.display = 'flex';

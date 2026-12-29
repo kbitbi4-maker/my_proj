@@ -80,18 +80,19 @@
     <h1>MMO: ПРОКЛЯТИЕ БЕЗУМНОГО КОРОЛЯ</h1>
     <div class="sub">Онлайн-мир на шарде Node.js: земля, города и монстры приходят с сервера чанками 32×32,
       свой герой предсказывается локально и сверяется с подтверждениями сервера.</div>
-    <label class="row">ШАРД (WEBSOCKET)
+    <label class="row" id="mmUrlRow">ШАРД (WEBSOCKET)
       <input id="mmUrl" spellcheck="false" autocomplete="off" placeholder="wss://ваш-шард.serveousercontent.com/ws"></label>
     <label class="row">ИМЯ ГЕРОЯ
       <input id="mmName" maxlength="24" spellcheck="false" autocomplete="off"></label>
-    <label class="row">КЛАСС</label>
+    <label class="row">ГЕРОЙ</label>
     <div id="mmCls"></div>
     <label class="row">КАРТА ШАРДА <select id="mmMap"></select></label>
-    <button id="mmGo" type="button">ПОДКЛЮЧИТЬСЯ</button>
+    <button id="mmGo" type="button">ИГРАТЬ</button>
     <div id="mmMsg"></div>
-    <div class="hint">Локальный шард: <b>node server/server.js</b> → <b>ws://localhost:8088/ws</b>.<br>
-      Внешний доступ: <b>node server/pub.js</b> — печатает <b>wss://…</b> (годится и со страницы GitHub Pages).<br>
-      В игре: <b>WASD / стрелки</b> — ходьба, <b>Esc</b> — выйти к выбору шарда. Карта шарда должна совпадать с его KM_MAP.</div>
+    <div class="hint">Выберите героя и нажмите <b>ИГРАТЬ</b> — адрес шарда клиент подставляет сам
+      (<b>MMO_SHARD_DEF</b> в mmod/js/main.js; строка «ШАРД» откроется, только если шард не ответил).<br>
+      Свой шард: <b>node server/pub.js</b> — шард + туннель serveo с постоянным поддоменом; локально <b>node server/server.js</b> → <b>ws://localhost:8088/ws</b>.<br>
+      Другой адрес — ссылкой: <b>?s=хост</b>. В игре: <b>WASD / стрелки</b> — ходьба, <b>Esc</b> — к выбору героя. Карта шарда должна совпадать с его KM_MAP.</div>
   </div>
 </div>
 <!-- общие модули: утилиты, спрайты, UI, бинарный протокол ММО -->
