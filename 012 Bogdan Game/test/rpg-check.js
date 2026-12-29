@@ -149,6 +149,32 @@ function runChecks() {
   
   /* ---------- 4. Бой, опыт, уровни, крафт, редактор (см. rpg-run.js) ---------- */
   require('./rpg-run.js')(sandbox, D, ok);
+
+  /* ---------- 12. Карта v3: 6-я карта — чанки 32×32, кромочные скалы, ленивая загрузка ---------- */
+  console.log('=== 12. Карта v3 (ВОЙНА КОРОЛЕВСТВ) ===');
+  const hr = () => Number(process.hrtime.bigint()) / 1e6;
+  const war = vm.runInContext('buildWarMap()', sandbox);
+  const wjson = D.mapToJSON(war);
+  const wtxt = JSON.stringify(wjson);
+  let t0 = hr();
+  const w3 = D.mapFromJSON(JSON.parse(wtxt));
+  const msLoad = hr() - t0;
+  ok(wjson.v === 3 && wjson.chunks.length > 0, 'карта войны — формат v3: чанков ' + wjson.chunks.length);
+  ok(wtxt.length <= 250 * 1024, 'mapToJSON 6-й карты ≤ 250 КБ: ' + (wtxt.length / 1024).toFixed(1) + ' КБ');
+  const rimRocks = war.objects.filter(function (o) { return /^cliff(Tall|Huge|S)?$/.test(o.k); }).length;
+  ok(war.objects.length <= 11200, 'объектов ≤ 11 200: ' + war.objects.length + ' (кромочных скал ' + rimRocks + ')');
+  ok(msLoad < 60 && w3.chunked === 1, 'mapFromJSON v3 < 60 мс и ленивый (chunked): ' + msLoad.toFixed(1) + ' мс');
+  const warChunk = vm.runInContext('(function (cx, cy) { warChunkTiles(cx, cy); warChunkObjs(cx, cy); })', sandbox);
+  let chunkTot = 0, chunkMax = 0, chunkN = 0;
+  for (let cy = 0; cy < Math.ceil(war.h / 32); cy++) for (let cx = 0; cx < Math.ceil(war.w / 32); cx++) {
+    const tc = hr(); warChunk(cx, cy); const d = hr() - tc;
+    chunkTot += d; chunkN++; if (d > chunkMax) chunkMax = d;
+  }
+  ok(chunkMax < 2, 'сборка чанка warChunk < 2 мс: среднее ' + (chunkTot / chunkN).toFixed(2) +
+    ' мс, максимум ' + chunkMax.toFixed(2) + ' мс (' + chunkN + ' чанков)');
+  let sameW = true;
+  for (let y = 0; y < war.h && sameW; y += 7) for (let x = 0; x < war.w; x++) if (war.tiles[y][x] !== w3.tiles[y][x]) { sameW = false; break; }
+  ok(sameW && w3.objects.length === war.objects.length, 'тайлы и объекты совпадают после round-trip v3 (' + w3.objects.length + ')');
   
   console.log('----------------------------------------');
   console.log(failed ? ('ПРОВАЛЕНО: ' + failed) : 'Все проверки «Ролевой» пройдены.');

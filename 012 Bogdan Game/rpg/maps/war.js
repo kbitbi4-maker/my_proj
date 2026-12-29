@@ -229,12 +229,12 @@ function warGarrison(m, occ, gx, gy) {
   m.spawns.push({ t: 'warSword', x: gx + 8, y: gy + 8, n: 2 }, { t: 'warArcher', x: gx + 11, y: gy + 5, n: 2 });
 }
 
-// ---- СБОРКА КАРТЫ ВОЙНЫ ----
-function buildWarMap() {
+// ---- ПЛАН КАРТЫ (считается ОДИН РАЗ): владение, рельеф, дороги, замок, города, деревни,
+// поля, лес, спавны. Тайлы плана — эталон (с дорогами/постройками), объекты — по чанкам 32x32.
+let WAR_PLAN = null;
+function warPlan() {
+  if (WAR_PLAN) return WAR_PLAN;
   const W = WAR_N, H = WAR_N, seed = 51;
-  const m = mapNew(W, H);
-  m.name = 'ВОЙНА ДВУХ КОРОЛЕВСТВ';
-  m.exitKind = 'cliff';
   const poly = WAR_DATA.outline, ter = WAR_DATA.terrain;
   const cellN = ter.length, per = W / cellN;                     // 8 тайлов на клетку растра (64x64)
   const chCls = { G: 1, D: 2, r: 3, s: 4, '~': 5 };              // 1 пашня · 2 лес · 3 охотугодья · 4 скалы · 5 вода
@@ -252,51 +252,47 @@ function buildWarMap() {
     }
   }
   // 2) рельеф: классы → тайлы (вне королевств — непроходимые скалы), у воды — отмель
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x, c = cls[i];
-    m.tiles[y][x] = c === 1 ? 'grass' : (c === 2 || c === 3 ? 'darkgrass' : (c === 4 ? 'stone' : (c === 5 ? 'water' : 'rock')));
+  const pt = { w: W, h: H, tiles: [], objects: [], spawns: [] };  // план: тайлы + объекты + спавны
+  for (let y = 0; y < H; y++) {
+    const row = new Array(W);
+    for (let x = 0; x < W; x++) {
+      const c = cls[y * W + x];
+      row[x] = c === 1 ? 'grass' : (c === 2 || c === 3 ? 'darkgrass' : (c === 4 ? 'stone' : (c === 5 ? 'water' : 'rock')));
+    }
+    pt.tiles.push(row);
   }
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
     const i = y * W + x;
     if (cls[i] !== 5) continue;
-    if (cls[i - 1] !== 5 || cls[i + 1] !== 5 || cls[i - W] !== 5 || cls[i + W] !== 5) m.tiles[y][x] = 'shallow';
+    if (cls[i - 1] !== 5 || cls[i + 1] !== 5 || cls[i - W] !== 5 || cls[i + W] !== 5) pt.tiles[y][x] = 'shallow';
   }
   // 3) дороги, замок, города, деревни (поля, сады, загоны, гарнизон — внутри деревень)
   const occ = new Uint8Array(W * H);
-  for (let i = 0; i < WAR_ROADS.length; i++) warRoadPut(m, occ, WAR_ROADS[i]);
+  for (let i = 0; i < WAR_ROADS.length; i++) warRoadPut(pt, occ, WAR_ROADS[i]);
   let start = { x: 8, y: 8 };
   for (let i = 0; i < WAR_SITES.length; i++) {
     const s = WAR_SITES[i], p = warPx(s.x, s.y);
-    if (s.k === 'castle') { const c = warCastle(m, occ, p.x, p.y); start = { x: c.sx, y: c.sy }; }
-    else if (s.k === 'town') warTown(m, occ, p.x, p.y, s.w || 26, s.h || 22);
-    else warVillage(m, occ, s);
+    if (s.k === 'castle') { const c = warCastle(pt, occ, p.x, p.y); start = { x: c.sx, y: c.sy }; }
+    else if (s.k === 'town') warTown(pt, occ, p.x, p.y, s.w || 26, s.h || 22);
+    else warVillage(pt, occ, s);
   }
-  m.start = start;
   // 4) вокруг дорог и построек — свободная полоса (проходы, дворы, поля): скалы и лес туда не ставим
   const clear = new Uint8Array(W * H);
   for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
     if (!occ[y * W + x]) continue;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) clear[(y + dy) * W + x + dx] = 1;
   }
-  // 5) скалы: вокруг королевств — сплошные горы; внутри — рудные кряжи (класс «скалы»)
+  // 5) рудные кряжи внутри королевств: каменные месы. Скалы-объекты — только на кромке
+  // (rock рядом с проходимым тайлом, см. warCliffRim): глубину массива рисует канва чанка (mapChunkRow)
   const mesa = new Uint8Array(W * H);
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
-    const i = y * W + x, c = cls[i];
-    if (c === 5 || occ[i] || clear[i]) continue;
-    const h = rpgHash(x, y, seed + 21), cl = rpgHash(Math.floor(x / 3), Math.floor(y / 3), seed + 27);
-    if (!c) {                                                    // горы вокруг королевств
-      if (h > 0.44 + cl * 0.18) m.objects.push({ k: h > 0.9 ? 'cliffHuge' : (h > 0.74 ? 'cliffTall' : (h > 0.58 ? 'cliff' : 'cliffS')), x: x, y: y });
-      continue;
-    }
-    if (c !== 4) continue;                                       // рудные скалы внутри королевств
-    if (h > 0.93 && !mesa[i]) {
-      m.objects.push({ k: rpgHash(x, y, seed + 33) > 0.5 ? 'cliffMesaTop' : 'cliffMesa', x: x, y: y });
-      for (let dy = -3; dy <= 3; dy++) for (let dx = -5; dx <= 5; dx++) {
-        const mx = x + dx, my = y + dy;
-        if (mx > 0 && my > 0 && mx < W - 1 && my < H - 1) mesa[my * W + mx] = 1;
-      }
-    } else if (h > 0.66 && !mesa[i]) {
-      m.objects.push({ k: h > 0.82 ? 'cliffTall' : (h > 0.74 ? 'cliff' : 'cliffS'), x: x, y: y });
+    const i = y * W + x;
+    if (cls[i] !== 4 || occ[i] || clear[i] || mesa[i]) continue;
+    if (rpgHash(x, y, seed + 21) <= 0.93) continue;
+    pt.objects.push({ k: rpgHash(x, y, seed + 33) > 0.5 ? 'cliffMesaTop' : 'cliffMesa', x: x, y: y });
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -5; dx <= 5; dx++) {
+      const mx = x + dx, my = y + dy;
+      if (mx > 0 && my > 0 && mx < W - 1 && my < H - 1) mesa[my * W + mx] = 1;
     }
   }
   // 6) леса: охотугодья и чащи — рощами, поля — редкими группами (без цветов, кустов и грибов)
@@ -312,7 +308,7 @@ function buildWarMap() {
     else if (c === 2 && cl > 0.45 && h > 0.58) k = 'pine';
     else if (c === 1 && cl > 0.9 && h > 0.72) k = 'tree';
     if (!k) continue;
-    m.objects.push({ k: k, x: x, y: y });
+    pt.objects.push({ k: k, x: x, y: y });
     treeCnt[blockOf(x, y)]++;
   }
   // правило: в каждом квадрате 100x100 тайлов земель королевств — не меньше 4 деревьев группой
@@ -324,27 +320,128 @@ function buildWarMap() {
       const ty = by + 4 + Math.floor(rpgHash(k, by + 3, seed + 73) * 92);
       const i = ty * W + tx;
       if (!cls[i] || cls[i] === 4 || cls[i] === 5 || occ[i] || clear[i] || mesa[i]) continue;
-      if (!tileWalk(m.tiles[ty][tx])) continue;
-      m.objects.push({ k: k % 2 ? 'pine' : 'tree', x: tx, y: ty });
+      if (!tileWalk(pt.tiles[ty][tx])) continue;
+      pt.objects.push({ k: k % 2 ? 'pine' : 'tree', x: tx, y: ty });
       treeCnt[bi]++;
     }
   }
-  // 7) спавны: патрули Торгарда на дорогах и звери в лесах
+  // 7) спавны: патрули Торгарда на дорогах и звери в лесах (клетки под объектами — busy)
   for (let i = 0; i < WAR_PATROLS.length; i++) {
     const p = warPx(WAR_PATROLS[i][0], WAR_PATROLS[i][1]);
-    if (WAR_PATROLS[i][2]) m.spawns.push({ t: 'warSword', x: Math.round(p.x), y: Math.round(p.y), n: WAR_PATROLS[i][2] });
-    if (WAR_PATROLS[i][3]) m.spawns.push({ t: 'warArcher', x: Math.round(p.x) + 1, y: Math.round(p.y) + 1, n: WAR_PATROLS[i][3] });
+    if (WAR_PATROLS[i][2]) pt.spawns.push({ t: 'warSword', x: Math.round(p.x), y: Math.round(p.y), n: WAR_PATROLS[i][2] });
+    if (WAR_PATROLS[i][3]) pt.spawns.push({ t: 'warArcher', x: Math.round(p.x) + 1, y: Math.round(p.y) + 1, n: WAR_PATROLS[i][3] });
+  }
+  const busy = new Uint8Array(W * H);
+  for (let i = 0; i < pt.objects.length; i++) {
+    const o = pt.objects[i], def = RPG_PROPS[o.k];
+    if (def && def.block) {
+      const hw = def.block.w / 2, hh = def.block.h / 2;
+      for (let ty = Math.round(o.y - hh) - 1; ty <= Math.round(o.y + hh) + 1; ty++)
+        for (let tx = Math.round(o.x - hw) - 1; tx <= Math.round(o.x + hw) + 1; tx++)
+          if (tx >= 0 && ty >= 0 && tx < W && ty < H) busy[ty * W + tx] = 1;
+    }
+    const ox = Math.round(o.x), oy = Math.round(o.y);
+    if (ox >= 0 && oy >= 0 && ox < W && oy < H) busy[oy * W + ox] = 1;
   }
   let wild = 0;
   for (let k = 0; k < 900 && wild < 12; k++) {
     const x = 20 + Math.floor(rpgHash(k, 1, seed + 91) * (W - 40)), y = 20 + Math.floor(rpgHash(k, 2, seed + 93) * (H - 40));
     const i = y * W + x;
     if (!cls[i] || cls[i] === 4 || cls[i] === 5 || occ[i] || own[i] === 2) continue;   // нечисть — в лесах Торгарда
-    if (!tileWalk(m.tiles[y][x]) || m.solid[y][x] || m.roofCells[i] || (m.ocells[i] && m.ocells[i].length)) continue;
-    m.spawns.push({ t: rpgHash(k, 3, seed + 95) > 0.5 ? 'spider' : 'bat', x: x, y: y,
+    if (!tileWalk(pt.tiles[y][x]) || busy[i]) continue;
+    pt.spawns.push({ t: rpgHash(k, 3, seed + 95) > 0.5 ? 'spider' : 'bat', x: x, y: y,
                     n: 1 + (rpgHash(k, 4, seed + 97) > 0.6 ? 1 : 0) });
     wild++;
   }
+  // 8) объекты — по чанкам 32x32 (формат v3): компактные массивы [k, x, y, h?, lay?, f?]
+  const N = MAP_DCHUNK, objCh = {};
+  for (let i = 0; i < pt.objects.length; i++) {
+    const o = pt.objects[i];
+    const key = mapChunkKey(Math.floor(Math.round(o.x) / N), Math.floor(Math.round(o.y) / N));
+    (objCh[key] || (objCh[key] = [])).push(mapObjPack(o));
+  }
+  WAR_PLAN = { W: W, H: H, seed: seed, tiles: pt.tiles, objCh: objCh, spawns: pt.spawns, start: start };
+  return WAR_PLAN;
+}
+
+// ---- ЧАНКИ КАРТЫ ВОЙНЫ (формат v3: тайлы 32x32 в RLE + объекты чанка) ----
+// Тайлы чанка (cx,cy) -> RLE-строка легенды TILE_LEGEND (рельеф из растра WAR_DATA.terrain: 1 клетка = 8 тайлов,
+// дороги/постройки — из плана); '' — чанк пустой (сплошной void)
+function warChunkTiles(cx, cy) {
+  const p = warPlan(), N = MAP_DCHUNK, W = p.W, H = p.H;
+  let any = false, prev = '', run = 0, rle = '';
+  for (let j = 0; j < N; j++) {
+    const y = cy * N + j, row = y < H ? p.tiles[y] : null;
+    for (let i = 0; i < N; i++) {
+      const x = cx * N + i;
+      const tid = (row && x < W) ? row[x] : 'void';
+      if (tid !== 'void') any = true;
+      const ch = TILE_CHAR[tid] || '.';
+      if (ch === prev) { run++; continue; }
+      if (run) rle += prev + (run > 1 ? run : '');
+      prev = ch; run = 1;
+    }
+  }
+  if (run) rle += prev + (run > 1 ? run : '');
+  return any ? rle : '';
+}
+// Кромочные скалы чанка: только rock-тайлы, касающиеся проходимого тайла (4 стороны).
+// Глубину каменного массива рисует канва чанка (mapChunkRow -> drawRockPeak), а не спрайты-объекты.
+function warCliffRim(cx, cy) {
+  const p = warPlan(), N = MAP_DCHUNK, W = p.W, H = p.H, T = p.tiles, out = [];
+  const walk = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && tileWalk(T[y][x]); };
+  for (let j = 0; j < N; j++) {
+    const y = cy * N + j;
+    if (y >= H) break;
+    for (let i = 0; i < N; i++) {
+      const x = cx * N + i;
+      if (x >= W) break;
+      if (T[y][x] !== 'rock') continue;
+      if (!(walk(x - 1, y) || walk(x + 1, y) || walk(x, y - 1) || walk(x, y + 1))) continue;
+      const h = rpgHash(x, y, p.seed + 21);
+      out.push([h > 0.84 ? 'cliffTall' : (h > 0.62 ? 'cliff' : (h > 0.36 ? 'cliffS' : 'cliffHuge')), x, y]);
+    }
+  }
+  return out;
+}
+// Объекты чанка: посадки/постройки/поля/месы из плана + кромочные скалы
+function warChunkObjs(cx, cy) {
+  const p = warPlan(), out = [];
+  const list = p.objCh[mapChunkKey(cx, cy)];
+  if (list) for (let i = 0; i < list.length; i++) out.push(list[i]);
+  const rim = warCliffRim(cx, cy);
+  for (let i = 0; i < rim.length; i++) out.push(rim[i]);
+  return out;
+}
+
+// ---- СБОРКА КАРТЫ ВОЙНЫ (фасад: сплошная карта из плана и чанков — для игры, тестов и редактора) ----
+function buildWarMap() {
+  const p = warPlan(), N = MAP_DCHUNK, W = p.W, H = p.H;
+  const m = mapNew(W, H);
+  m.name = 'ВОЙНА ДВУХ КОРОЛЕВСТВ';
+  m.exitKind = 'cliff';
+  m.gen = 'war'; m.seed = p.seed;
+  const cw = Math.ceil(W / N), ch = Math.ceil(H / N);
+  for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
+    const s = mapRunDec(warChunkTiles(cx, cy));                 // тайлы чанка — как в формате v3
+    for (let j = 0; j < N; j++) {
+      const y = cy * N + j;
+      if (y >= H) break;
+      const row = m.tiles[y];
+      for (let i = 0; i < N; i++) {
+        const x = cx * N + i;
+        if (x >= W) break;
+        row[x] = TILE_LEGEND[s.charAt(j * N + i)] || 'void';
+      }
+    }
+    const objs = warChunkObjs(cx, cy);
+    for (let i = 0; i < objs.length; i++) mapObjUnpack(objs[i], m);
+  }
+  for (let i = 0; i < p.spawns.length; i++) {
+    const s = p.spawns[i];
+    m.spawns.push({ t: s.t, x: s.x, y: s.y, n: s.n || 1 });
+  }
+  m.start = { x: p.start.x, y: p.start.y };
   mapRebuild(m);
   return m;
 }

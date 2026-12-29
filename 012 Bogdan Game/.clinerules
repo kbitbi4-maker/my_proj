@@ -56,7 +56,7 @@ rpg/                  режим «РОЛЕВАЯ» (Diablo-подобная act
   maps/arc.js         buildArcMap(cfg) — генератор уровня-тропы (sine/zigzag/snake, залы, развилка, заливы, скалы/месы, природа, спавны)
   maps/level1..5.js   buildLevel1..5() — 5 встроенных карт (боссы madKing/graveLord/spiderQueen/flameDuke, exit boat|cliff)
   maps/war_data.js    ДАННЫЕ КАРТЫ ВОЙНЫ с эталона «Карта.jpeg»: полигон границ (75 точек, px эталона) + растр рельефа 64x64
-  maps/war.js         buildWarMap() — КАРТА ВОЙНЫ 512x512: два королевства (наши — Морват, враг — Торгард), замок, города ×5 с воротами `gate`, деревни с полями/садами/загонами, гарнизон
+  maps/war.js         warPlan() (план — один раз) + warChunkTiles/warChunkObjs/warCliffRim (чанки 32x32) + buildWarMap() фасад — КАРТА ВОЙНЫ 512x512: два королевства (наши — Морват, враг — Торгард), замок, города ×5 с воротами `gate`, деревни с полями/садами/загонами, гарнизон
   models/terrain/     tile_*.js: void grass darkgrass dirt cobble stone water shallow (мелководье) sand rock
   models/props/       prop_*.js: объекты, природа, хозяйство, скалы, стены/крыши/декор/мебель, выходы (см. «Модели»)
   models/hero_*.js    warrior archer mage cleric (16x18, scale 2)
@@ -214,7 +214,11 @@ MMO_PLAN.md             план ММО-масштабирования (9 кор
 - Изометрия 2:1 (`TW=64 TH=32`, камера фиксирована): координаты сущностей — в тайлах; `entSX(e)=(x-y)*32`, `entSY(e)=(x+y)*16+16`, `isoToTile(sx,sy)`; экран `RW/RH` (render.js).
 - Мир: `map.tiles[y][x]` (id из `RPG_TILES`), `map.objects [{k,x,y,h?,lay?,f?}]` (id из `RPG_PROPS`), `map.spawns [{t,x,y,n}]`, `map.boss {t,x,y}`, `map.start {x,y}`.
   Производные `map.solid`/`map.ocells`/`map.roofCells` — `mapRebuild(map)` после правки карты; проходимость `tileWalk(id)` + `map.solid`; движение `cellBlocked/posFree/moveEnt` (скольжение по осям).
-  `mapToJSON/mapFromJSON` (v2: объекты компактно `[k,x,y,h?,lay?,f?]`, читается и старый `{k,x,y}`), `mapStamp`, `mapResetProps`.
+  `mapToJSON` — формат **v3**: `{v:3,name,w,h,gen,seed,chunks:[[cx,cy,"rle",[obj]…]…],spawns,boss,start}`, чанк 32×32
+  (`MAP_DCHUNK`, ключ `mapChunkKey(cx,cy)`, RLE `mapRunEnc/mapRunDec`, объекты `mapObjPack/mapObjUnpack` — `[k,x,y,h?,lay?,f?]`;
+  пустые чанки не пишутся, объекты за краем карты — своим чанком). `mapFromJSON` читает v3 (ленивая карта: `mapNewLazy` → `map.chunked`,
+  `map.cd`, `mapEnsureChunk(map,cx,cy)` собирает чанк, сплошные `tiles/solid/ocells/roofCells` — при первом обращении через `mapEnsureAll`,
+  дальше карта обычная) и v2 (сплошные строки тайлов). `mapStamp`, `mapResetProps`.
 - Слои: `propLayer(o)` = `o.lay` (1..3) или `layer` из описания, иначе 2; сортировка `(lay, Y, z)`, `propZ`: стена 0 → декор 1 → крыша 2.
   1 — задний план, 2 — обычный (стены перекрывают то, что за ними), 3 — передний (поверх героев). В редакторе — кнопка «СЛОЙ» (`ed.layer`).
 
@@ -324,7 +328,9 @@ MMO_PLAN.md             план ММО-масштабирования (9 кор
 - Уровни: `RPG_LEVELS` + `levelMap(i)` (world.js): 0 — `buildLevel2()` «КОРОЛЕВСТВО» (256x256, 19 частей, madKing, boat), 1 — `buildLevel1()` (224x224, madKing, cliff),
   2 — `buildLevel3()` «ДУГА МОГИЛ» (graveLord), 3 — `buildLevel4()` «ЛЕСНОЕ КОЛЬЦО» (spiderQueen), 4 — `buildLevel5()` «ПЕПЕЛЬНАЯ ДУГА» (flameDuke),
   5 — `buildWarMap()` «ВОЙНА КОРОЛЕВСТВ» (512x512, `maps/war.js` + `maps/war_data.js`).
-- КАРТА ВОЙНЫ (`buildWarMap`, 512x512, ~0.6 с сборки, ~92 тыс. объектов): квадрат эталона (480 px окна `WAR_DATA.px0/py0`, `k` = 1.0667 тайла/px).
+- КАРТА ВОЙНЫ (`warPlan()` — кэш `WAR_PLAN`: рельеф/дороги/сайты/лес/спавны один раз ~230 мс; `warChunkTiles(cx,cy)` — RLE тайлов чанка,
+  `warCliffRim(cx,cy)` — скалы только на кромке `rock`↔проходимый тайл, `warChunkObjs(cx,cy)` = объекты плана + кромка; `buildWarMap()` — фасад,
+  плотная карта из чанков: 9 441 объект, 73 мс после плана): квадрат эталона (480 px окна `WAR_DATA.px0/py0`, `k` = 1.0667 тайла/px).
   Владение: `warInPoly(WAR_DATA.outline)` + `warEast` (луч на запад пересекает `WAR_DIV` нечётно раз → Морват, иначе Торгард).
   Классы растра `WAR_DATA.terrain` (64x64, клетка 8 тайлов): G grass · D/r darkgrass · s stone · ~ water · . вне обводa → `rock` + скалы.
   Сайты (`WAR_SITES`, px эталона): `warCastle` (стены ×4, башни ×5, `PCottage` каменный, старт), `warTown` (стена ×5 + `gate` 2 тайла по центру нижней стены, внутри пусто — `cobble`),
@@ -340,7 +346,8 @@ MMO_PLAN.md             план ММО-масштабирования (9 кор
   Стены: ×3 — избы, `barracks`, `keep`, `towerYard`, `outpost`, `pass`, `castleGate`; ×4 — `castle`, `crypt` (ворота 2 тайла). Крыши: солома — избы, `barracks`; камень — `keep`, `castle`, `crypt`.
   Части ставятся с промежутками; границы генератор дуги украшает композициями (камыш/кувшинки/камни/кусты, гряды скал, лес, поляны цветов).
 - Рендер ландшафта: чанками (`MAP_CHUNK=16`): кэш `map.chunks` — LRU на `CHUNK_KEEP=48` (давние освобождаются `canvas.width=0`), готовый чанк хранится в ПОЛОВИННОМ
-  разрешении 512x272 (≈0.53 МБ вместо 2.13 МБ; `RPG_ZOOM=0.5` → на экран 1:1). Сборка рядами `mapChunkStart/mapChunkRow/mapChunkStep/mapChunkDone`
+  разрешении 512x272 (≈0.53 МБ вместо 2.13 МБ; `RPG_ZOOM=0.5` → на экран 1:1); непроходимый `rock` рисуется в канве чанка силуэтом горы
+  (`mapChunkRow` → `drawRockPeak`/`mapRockDepth`), спрайты-скалы — только на кромке. Сборка рядами `mapChunkStart/mapChunkRow/mapChunkStep/mapChunkDone`
   с бюджетом `CHUNK_BUDGET_MS`/`CHUNK_BUDGET_FAST_MS` (один недостроенный чанк в `map._cb`, рисуется из `_cb.fc`; вне кадра — бросается);
   `drawTerrainChunks` → `drawTerrain(map,vx,vy)` рисует только пересекающие кадр чанки; `mapChunkCanvas` — синхронный (тесты/утилиты); `mapTerrainCanvas` — для совместимости.
 - Видимость объектов: пространственный индекс `mapObjGrid(map)` (сетка `OBJ_CELL=8` тайлов, кэш по `map.cacheKey`, элементы с предрассчитанными `sx/sy/lay/z`,
@@ -434,16 +441,18 @@ MMO_PLAN.md             план ММО-масштабирования (9 кор
   (грузятся в песочницу Node так же, как в `test/rpg-check.js`; в `core.js` нужен headless-режим без сборки спрайтов).
 
 ### Замеры 6-й карты (эталон для оценок, Node)
-512×512 = 262 144 тайла; 92 368 объектов, из них скал 84 943 (92 %: cliffTall 29 225, cliff 27 964, cliffHuge 17 393, cliffS 10 361);
-`mapToJSON` 2 054 КБ (тайлы 258 КБ), `buildWarMap()` 505 мс, `mapFromJSON()` 296 мс; спавнов 34, монстров 173; `netBuildSnap` 254 Б;
-тайлов `rock` 177 776 (68 %, `walk:false`), кромочных скал (касаются проходимого тайла) 3 706 (4 %); без скал 7 425 объектов = 186 КБ;
+512×512 = 262 144 тайла; объектов 9 441 (кромочные скалы 2 016, месы 635, деревни/поля/лес ≈ 6,8 тыс.), `mapToJSON` **221 КБ**
+(тайлы RLE 18,9 КБ на 256 чанках 32×32 ≈ 74 Б/чанк; объекты ≈ 200 КБ), `mapFromJSON` v3 — 4,9 мс (лениво; `mapEnsureAll` при первом
+обращении к `tiles/solid` — 43 мс), `buildWarMap()` 232 мс (первый вызов, с `warPlan`), 73 мс (план в кэше), сборка чанка `warChunk`
+0,14 мс (макс 0,55); спавнов 34, монстров 173; `netBuildSnap` 254 Б; тайлов `rock` 175 836 (67 %, `walk:false`), на кромке 2 016;
 тайлы RLE по чанкам 64×64 = 38 КБ (0,6 КБ/чанк). Экран ≈ 1400 тайлов (1600×900 мир. px при `RPG_ZOOM=0.5`); фасад 25 бойцов = 800 px по экрану.
 
 ### Решения
 1. Мир = генератор (растр/шум/сайты) + sparse-дельты, а не массив тайлов.
 2. Чанк — единица хранения/сети/подписки/ИИ: данные 32×32 (~0,9 КБ/чанк), рендер 16×16 (`MAP_CHUNK` — как сейчас).
 3. Скалы — не объекты: глубина массива = `rock`-тайл + скальный силуэт в канве чанка (`mapChunkRow`), объектами только кромка (`warCliffRim`).
-4. Формат карты **v3** (чанки: RLE тайлов + объекты; `v:2` читается); большие карты — IndexedDB/файл, localStorage — только настройки.
+4. Формат карты **v3** (чанки 32×32: RLE тайлов + объекты; `v:2` читается) — сделан; ленивая карта: `map.chunked`/`map.cd`/`mapEnsureChunk`,
+   сплошные массивы — `mapEnsureAll` при первом обращении; большие карты — IndexedDB/файл, localStorage — только настройки.
 5. Чанковый фасад: `mapTileAt/mapTileSet/mapEnsureChunk/mapDropChunk/mapEnsureAround`; `map.solid/ocells/roofCells/mapObjGrid` — на чанк
    (прямых `.tiles[` — 34, `map.objects` — 30, solid/ocells/roofCells — 43); дельта-слой `map.deltas` переживает выгрузку чанка.
 6. Сервер: шлюз ws + королевства-шарды (1 процесс = 150 игроков), тик 20 Гц, AOI по чанкам, бинарные дельты (`common/mmod-bin.js`:
@@ -455,7 +464,7 @@ MMO_PLAN.md             план ММО-масштабирования (9 кор
    индивидуально передаются только сцепившиеся; строй клиент интерполирует по слоту (origin + направление + номер слоя).
 
 ### Вехи (критерии приёмки)
-M1 карта v3 + кромочные скалы: 6-я карта ≤250 КБ, объектов ≤11,2 тыс., `mapFromJSON` <60 мс, `warChunk` <2 мс, `test/rpg-check.js` зелёный.
+M1 (сделано, этап 0) карта v3 + кромочные скалы: 6-я карта 221 КБ, 9 441 объект, `mapFromJSON` 4,9 мс, `warChunk` 0,14 мс, `test/rpg-check.js` зелёный.
 M2 мир-поток: прогулка по 5120×5120 при памяти вкладки <200 МБ. M3 редактор на чанках. M4 `common/mmod-bin.js` + протокол + юнит-тест размеров.
 M5 `server/`: 1 королевство, ws, 20 Гц, AOI, SQLite. M6 150 ботов: ≤1,2 КБ/с на бота, тик ≤8 мс. M7 AI LOD + dead reckoning монстров.
 M8 экономика (1 Гц + timestamp) и рынок. M9 1000 ботов (9×111): ≤2 МБ/с суммарно, тик ≤33 мс, интернет-тест 3–5 клиентов.

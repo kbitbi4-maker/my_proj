@@ -5,6 +5,38 @@
 // Данные: tiles[y][x] — id тайла (RPG_TILES), objects [{k,x,y}] — объекты (RPG_PROPS),
 // spawns [{t,x,y,n}] — группы монстров, boss {t,x,y}, start {x,y}.
 const TILE_LEGEND = { '.': 'void', 'g': 'grass', 'G': 'darkgrass', 'd': 'dirt', 'c': 'cobble', 's': 'stone', 'w': 'water', '~': 'shallow', 'a': 'sand', 'r': 'rock' };
+const TILE_CHAR = {};                             // id тайла -> символ легенды (RLE чанков)
+for (const k in TILE_LEGEND) TILE_CHAR[TILE_LEGEND[k]] = k;
+// ---- ФОРМАТ КАРТЫ v3: ЧАНКИ 32x32 (RLE тайлов + объекты); сплошные массивы карты собираются лениво ----
+const MAP_DCHUNK = 32;                            // сторона чанка КАРТЫ (хранения/сети) в тайлах
+function mapChunkKey(cx, cy) { return cx * 4096 + cy; }
+// RLE: 'gggdd' -> 'g3d2' (число повторов опускается, если 1)
+function mapRunEnc(s) {
+  let out = '', prev = '', run = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === prev) { run++; continue; }
+    if (run) out += prev + (run > 1 ? run : '');
+    prev = ch; run = 1;
+  }
+  return run ? out + prev + (run > 1 ? run : '') : '';
+}
+// RLE обратно: 'g3d2' -> 'gggdd'
+function mapRunDec(s) {
+  let out = '';
+  for (let i = 0; i < s.length;) {
+    const ch = s[i++];
+    let n = 0;
+    while (i < s.length) {
+      const c = s.charCodeAt(i);
+      if (c < 48 || c > 57) break;
+      n = n * 10 + c - 48; i++;
+    }
+    if (!n) n = 1;
+    while (n-- > 0) out += ch;
+  }
+  return out;
+}
 const RPG_PARTS = {};                             // реестр частей карты (rpg/maps/parts.js)
 function RPGPart(id, def) { def.id = id; RPG_PARTS[id] = def; }
 
@@ -30,6 +62,7 @@ function mapSet(m, x, y, id) {
 // Пересчёт «твёрдых» клеток под объектами (дом, дерево, стена...) и сброс кэшей отрисовки.
 // map.ocells — быстрый поиск объекта по тайлу (снаряды/разрушаемые объекты): клетки хранят ссылки на объекты.
 function mapRebuild(map) {
+  if (map.chunked) mapEnsureAll(map);            // v3-карта: сперва собрать сплошные массивы из чанков
   map.solid = [];
   for (let y = 0; y < map.h; y++) {
     const row = [];
@@ -445,6 +478,41 @@ const CHUNK_BUDGET_MS = 6;                 // бюджет времени кад
 const CHUNK_BUDGET_FAST_MS = 14;           // первая заливка кадра (карта только открылась) — собираем быстрее
 const chunkVis = [];                       // переиспользуемый список видимых чанков (без мусора каждый кадр)
 function mapNowMs() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0; }
+// ---- ГЛУБИНА КАМЕННОГО МАССИВА: тайлы rock рисуются в канве чанка (один раз) силуэтом горы —
+// спрайты-скалы остаются только на кромке (rock рядом с проходимым тайлом), см. warCliffRim.
+// Глубина (0 — кромка, 1 — глубина массива) = доля rock-тайлов в кольце вокруг.
+function mapRockDepth(map, tx, ty) {
+  const R = [[2, 0], [-2, 0], [0, 2], [0, -2], [5, 0], [-5, 0], [0, 5], [0, -5], [3, 3], [-3, -3], [3, -3], [-3, 3]];
+  let n = 0, t = 0;
+  for (let i = 0; i < R.length; i++) {
+    const x = tx + R[i][0], y = ty + R[i][1];
+    if (!mapIn(map, x, y)) continue;
+    t++;
+    if (map.tiles[y][x] === 'rock') n++;
+  }
+  return t ? n / t : 0;
+}
+// Силуэт горы на тайле rock: тёмное тело из двух граней, светлая грань и снег на высоких пиках
+function drawRockPeak(g, map, tx, ty, sx, sy) {
+  const hw = TW / 2, hh = TH / 2;
+  const d = mapRockDepth(map, tx, ty);
+  const h = 8 + d * 26 + rpgHash(tx, ty, 5) * 8;             // высота пика: у кромки низкая, в глубине — гора
+  const ax = sx + (rpgHash(tx, ty, 6) - 0.5) * 12, ay = sy - h;
+  g.beginPath(); g.moveTo(sx - hw, sy); g.lineTo(ax, ay); g.lineTo(sx, sy + hh); g.closePath();
+  g.fillStyle = '#39424c'; g.fill();
+  g.beginPath(); g.moveTo(sx + hw, sy); g.lineTo(ax, ay); g.lineTo(sx, sy + hh); g.closePath();
+  g.fillStyle = '#222931'; g.fill();
+  if (h > 30) {                                              // снежная шапка на высоких пиках
+    const k = 0.3;
+    g.beginPath();
+    g.moveTo(ax + (sx - hw - ax) * k, ay + (sy - ay) * k);
+    g.lineTo(ax, ay);
+    g.lineTo(ax + (sx + hw - ax) * k, ay + (sy - ay) * k);
+    g.lineTo(ax + (sx - ax) * k, ay + (sy + hh - ay) * k);
+    g.closePath();
+    g.fillStyle = '#c8d2dc'; g.fill();
+  }
+}
 // Один ряд чанка (MAP_CHUNK тайлов) в полноразмерный canvas
 function mapChunkRow(map, rec) {
   const N = MAP_CHUNK, g = rec.g;
@@ -455,7 +523,10 @@ function mapChunkRow(map, rec) {
     const id = mapIn(map, tx, ty) ? map.tiles[ty][tx] : 'void';
     const t = RPG_TILES[id];
     if (!t) { isoFill(g, sx, sy, '#0a0d11'); continue; }
-    t.draw(g, sx, sy, tx, ty);
+    if (id === 'rock') {
+      t.draw(g, sx, sy, tx, ty);                     // каменное основание
+      drawRockPeak(g, map, tx, ty, sx, sy);          // силуэт горы (глубина массива — в канве чанка)
+    } else t.draw(g, sx, sy, tx, ty);
     tileBlends(g, map, tx, ty, sx, sy);              // переходные кромки к соседним ландшафтам
   }
   rec.j++;
@@ -626,38 +697,161 @@ function mapStamp(map, partId, ox, oy) {
   return true;
 }
 
-// ---- Сохранение/загрузка: JSON (файл) и localStorage ----
-function mapToJSON(map) {
-  const rows = map.tiles.map(function (row) {
-    let s = '';
-    for (let i = 0; i < row.length; i++) {
-      let ch = '.';
-      for (const k in TILE_LEGEND) { if (TILE_LEGEND[k] === row[i]) { ch = k; break; } }
-      s += ch;
+// ---- ЛЕНИВАЯ КАРТА v3: сплошные tiles/solid/ocells при чтении JSON НЕ строятся —
+// чанк собирается по требованию (mapEnsureChunk), а сплошные массивы — при первом обращении к ним
+// (map.tiles / map.solid / map.ocells…): старый код игры, редактор и тесты работают как раньше.
+function mapNewLazy(w, h) {
+  const m = { name: 'КАРТА', w: w, h: h, objects: [], spawns: [], boss: null, start: { x: 2, y: 2 },
+              gen: '', seed: 0, canvas: null, mini: null, cacheKey: 0, chunked: 1, cd: {}, _cc: null };
+  const L = ['tiles', 'solid', 'ocells', 'roofCells', 'roofRidgeCells'];
+  for (let i = 0; i < L.length; i++) (function (k) {
+    Object.defineProperty(m, k, { configurable: true, enumerable: true,
+      get: function () { mapEnsureAll(m); return m[k]; },
+      set: function (v) { Object.defineProperty(m, k, { value: v, writable: true, enumerable: true, configurable: true }); } });
+  })(L[i]);
+  return m;
+}
+// Собрать чанк (cx,cy) из данных v3: 32x32 тайлов + объекты чанка (кэшируется в map._cc)
+function mapEnsureChunk(map, cx, cy) {
+  if (!map || !map.cd) return null;
+  const N = MAP_DCHUNK, key = mapChunkKey(cx, cy);
+  if (!map._cc) map._cc = {};
+  if (map._cc[key]) return map._cc[key];
+  const rec = map.cd[key];
+  if (!rec) return null;
+  const s = mapRunDec(rec.rle || '');
+  const tiles = [];
+  for (let j = 0; j < N; j++) {
+    const row = new Array(N);
+    for (let i = 0; i < N; i++) row[i] = TILE_LEGEND[s.charAt(j * N + i)] || 'void';
+    tiles.push(row);
+  }
+  map._cc[key] = { cx: cx, cy: cy, tiles: tiles, objs: rec.objs || [] };
+  return map._cc[key];
+}
+// Собрать всю карту v3 в сплошные tiles/solid/ocells: по чанкам через mapEnsureChunk, затем mapRebuild
+function mapEnsureAll(map) {
+  if (!map || !map.chunked) return map;
+  const N = MAP_DCHUNK, W = map.w, H = map.h;
+  const tiles = [];
+  for (let y = 0; y < H; y++) { const row = new Array(W); for (let x = 0; x < W; x++) row[x] = 'void'; tiles.push(row); }
+  const cw = Math.ceil(W / N), chh = Math.ceil(H / N);
+  for (let cy = 0; cy < chh; cy++) for (let cx = 0; cx < cw; cx++) {
+    const ch = mapEnsureChunk(map, cx, cy);
+    if (!ch) continue;
+    for (let j = 0; j < N; j++) {
+      const y = cy * N + j;
+      if (y >= H) break;
+      const src = ch.tiles[j], row = tiles[y];
+      for (let i = 0; i < N; i++) { const x = cx * N + i; if (x < W) row[x] = src[i]; }
     }
-    return s;
+  }
+  map.chunked = 0;
+  const L = ['tiles', 'solid', 'ocells', 'roofCells', 'roofRidgeCells'];   // снять ленивые свойства
+  for (let i = 0; i < L.length; i++) { const d = Object.getOwnPropertyDescriptor(map, L[i]); if (d && d.get) delete map[L[i]]; }
+  map._cc = null; map.cd = null;                                            // данные чанков больше не нужны
+  map.tiles = tiles;
+  mapRebuild(map);
+  return map;
+}
+
+// ---- Сохранение/загрузка: JSON (файл, формат v3 — чанки 32x32) и localStorage ----
+// Объект карты -> компактный массив [k, x, y, h?, lay?, f?]; разбор (и старый {k,x,y}) — mapObjUnpack
+function mapObjPack(o) {
+  const r = [o.k, o.x, o.y];
+  const hh = (o.h && o.h !== 1) ? clamp(o.h | 0, 1, 5) : 0;     // уровень высоты стен/крыш/колонн (1..5)
+  const ll = (o.lay && o.lay !== 2) ? clamp(o.lay | 0, 1, 3) : 0;   // слой (1 задний / 2 обычный / 3 передний)
+  if (hh || ll || o.f) {
+    r.push(hh, ll);
+    if (o.f) r.push(1);                                        // декор на левой (SW) грани стены
+  }
+  return r;
+}
+function mapObjUnpack(o, m) {
+  const arr = Array.isArray(o);
+  const k = arr ? o[0] : o.k;
+  if (!RPG_PROPS[k]) return null;
+  const ob = { k: k, x: num(arr ? o[1] : o.x, 0), y: num(arr ? o[2] : o.y, 0) };
+  const hh = arr ? o[3] : o.h, ll = arr ? o[4] : o.lay, ff = arr ? o[5] : o.f;
+  if (ll && ll !== 2) ob.lay = clamp(ll | 0, 1, 3);
+  if (hh && hh !== 1) ob.h = clamp(hh | 0, 1, 5);
+  if (ff) ob.f = 1;
+  m.objects.push(ob);
+  return ob;
+}
+function mapToJSON(map) {
+  if (map.chunked) mapEnsureAll(map);                          // v3-карта: сперва собрать из чанков
+  const W = map.w, H = map.h, N = MAP_DCHUNK;
+  const cw = Math.ceil(W / N), ch = Math.ceil(H / N);
+  const byChunk = {};                                          // объекты — по чанкам своей клетки
+  (map.objects || []).forEach(function (o) {
+    if (o.dead) return;
+    const cx = Math.floor(Math.round(o.x) / N), cy = Math.floor(Math.round(o.y) / N);
+    const key = mapChunkKey(cx, cy);
+    const b = byChunk[key] || (byChunk[key] = { cx: cx, cy: cy, list: [] });
+    b.list.push(mapObjPack(o));
   });
-  return {
-    v: 2, name: map.name, w: map.w, h: map.h, tiles: rows,
-    // объекты — компактными массивами [k, x, y, h?, lay?, f?]: карта с сотнями стен/крыш/деревьев
-    // занимает вдвое меньше (файл карты и сетевая посылка 'go'); старый формат {k,x,y} тоже читается
-    objects: map.objects.filter(function (o) { return !o.dead; }).map(function (o) {
-      const r = [o.k, o.x, o.y];
-      const hh = (o.h && o.h !== 1) ? clamp(o.h | 0, 1, 5) : 0;     // уровень высоты стен/крыш/колонн (1..5)
-      const ll = (o.lay && o.lay !== 2) ? clamp(o.lay | 0, 1, 3) : 0;   // слой (1 задний / 2 обычный / 3 передний)
-      if (hh || ll || o.f) {
-        r.push(hh, ll);
-        if (o.f) r.push(1);                                        // декор на левой (SW) грани стены
+  const chunks = [], done = {};
+  for (let cy = 0; cy < ch; cy++) {
+    for (let cx = 0; cx < cw; cx++) {
+      let any = false, prev = '', run = 0, rle = '';
+      for (let j = 0; j < N; j++) {
+        const y = cy * N + j, row = y < H ? map.tiles[y] : null;
+        for (let i = 0; i < N; i++) {
+          const x = cx * N + i;
+          const tid = (row && x < W) ? row[x] : 'void';
+          if (tid !== 'void') any = true;
+          const ch2 = TILE_CHAR[tid] || '.';
+          if (ch2 === prev) { run++; continue; }
+          if (run) rle += prev + (run > 1 ? run : '');
+          prev = ch2; run = 1;
+        }
       }
-      return r;
-    }),
+      if (run) rle += prev + (run > 1 ? run : '');
+      const key = mapChunkKey(cx, cy), b = byChunk[key];
+      done[key] = 1;
+      if (!any && !b) continue;                                // пустой чанк не пишем
+      chunks.push([cx, cy, rle, b ? b.list : []]);
+    }
+  }
+  for (const key in byChunk) {                                 // объекты за краем карты — своим чанком
+    if (done[key]) continue;
+    const b = byChunk[key];
+    chunks.push([b.cx, b.cy, '', b.list]);
+  }
+  return {
+    v: 3, name: map.name, w: W, h: H, gen: map.gen || '', seed: map.seed || 0, chunks: chunks,
     spawns: map.spawns.map(function (s) { return { t: s.t, x: s.x, y: s.y, n: s.n || 1 }; }),
     boss: map.boss ? { t: map.boss.t, x: map.boss.x, y: map.boss.y } : null,
     start: { x: map.start.x, y: map.start.y }
   };
 }
+// Загрузка v3: только данные чанков (RLE тайлов + объекты) — сплошные массивы собираются лениво
+function mapFromJSON3(data) {
+  const m = mapNewLazy(data.w, data.h);
+  m.name = String(data.name || 'КАРТА');
+  m.gen = String(data.gen || ''); m.seed = data.seed | 0;
+  (data.chunks || []).forEach(function (c) {
+    if (!c || c.length < 2) return;
+    const cx = c[0] | 0, cy = c[1] | 0;
+    const raw = c[3] || [], objs = [];
+    for (let i = 0; i < raw.length; i++) {
+      const o = raw[i];
+      if (!RPG_PROPS[Array.isArray(o) ? o[0] : o.k]) continue;
+      objs.push(o);
+      mapObjUnpack(o, m);
+    }
+    m.cd[mapChunkKey(cx, cy)] = { cx: cx, cy: cy, rle: String(c[2] || ''), objs: objs };
+  });
+  (data.spawns || []).forEach(function (s) { if (MONSTERS[s.t] || BOSSES[s.t]) m.spawns.push({ t: s.t, x: num(s.x, 0), y: num(s.y, 0), n: Math.max(1, s.n | 0) || 1 }); });
+  if (data.boss && BOSSES[data.boss.t]) m.boss = { t: data.boss.t, x: num(data.boss.x, 0), y: num(data.boss.y, 0) };
+  if (data.start) m.start = { x: num(data.start.x, 2), y: num(data.start.y, 2) };
+  return m;
+}
 function mapFromJSON(data) {
-  if (!data || !data.tiles || !data.w || !data.h) return null;
+  if (!data || !data.w || !data.h) return null;
+  if (data.v >= 3 && data.chunks) return mapFromJSON3(data);   // v3: чанки 32x32 (ленивая сборка)
+  if (!data.tiles) return null;                              // v2: сплошные строки тайлов
   const m = mapNew(data.w, data.h);
   m.name = String(data.name || 'КАРТА');
   for (let y = 0; y < m.h; y++) {
@@ -667,17 +861,7 @@ function mapFromJSON(data) {
       m.tiles[y][x] = TILE_LEGEND[ch] || 'void';
     }
   }
-  (data.objects || []).forEach(function (o) {
-    const arr = Array.isArray(o);
-    const k = arr ? o[0] : o.k;
-    if (!RPG_PROPS[k]) return;
-    const ob = { k: k, x: num(arr ? o[1] : o.x, 0), y: num(arr ? o[2] : o.y, 0) };
-    const hh = arr ? o[3] : o.h, ll = arr ? o[4] : o.lay, ff = arr ? o[5] : o.f;
-    if (ll && ll !== 2) ob.lay = clamp(ll | 0, 1, 3);
-    if (hh && hh !== 1) ob.h = clamp(hh | 0, 1, 5);
-    if (ff) ob.f = 1;
-    m.objects.push(ob);
-  });
+  (data.objects || []).forEach(function (o) { mapObjUnpack(o, m); });
   (data.spawns || []).forEach(function (s) { if (MONSTERS[s.t] || BOSSES[s.t]) m.spawns.push({ t: s.t, x: num(s.x, 0), y: num(s.y, 0), n: Math.max(1, s.n | 0) || 1 }); });
   if (data.boss && BOSSES[data.boss.t]) m.boss = { t: data.boss.t, x: num(data.boss.x, 0), y: num(data.boss.y, 0) };
   if (data.start) m.start = { x: num(data.start.x, 2), y: num(data.start.y, 2) };
