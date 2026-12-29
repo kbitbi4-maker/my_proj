@@ -12,11 +12,15 @@ const K_TICK = 20;             // Гц тика королевства
 const K_DT = 1 / K_TICK;
 const K_AOI = 3;               // радиус AOI в чанках (видимость: окно 7×7; ближнее окно 3×3 — кольцо ≤1)
 const K_MAX_ENT = 48;          // лимит сущностей на клиента (в бою 64 — этап 3)
-const K_LOD = [2, 4, 10];      // тиков на отправку дельт: кольцо ≤1 → 10 Гц, 2 → 5 Гц, 3 → 2 Гц
+const K_LOD = [2, 5, 12];      // тиков на отправку дельт: кольцо ≤1 → 10 Гц, 2 → 4 Гц, 3 → 1,7 Гц
+const K_LOD_LIGHT = [3, 5, 10]; // облегчённый LOD стоп-крана: ≈8/4/2 Гц
+const K_MAX_ENT_LIGHT = 32;    // облегчённый лимит AOI стоп-крана (обычный K_MAX_ENT = 48)
+const K_GOV_BPS = 1536;        // стоп-кран: трафик > 1,5 КБ/с на бота → облегчённый режим
+const K_GOV_TICK = 8;          // стоп-кран: средний тик > 8 мс → облегчённый режим
 const K_SELF_T = 10;           // своё подтверждение 0x10 — каждые 10 тиков (2 Гц)
 const K_SAVE_T = 100;          // сохранение героев в хранилище — каждые 5 с
 const K_HERO_R = 0.3;          // радиус тела героя (тайлы), как posFree в игре
-const K_HYST = 100;            // гистерезис лимита AOI: новая сущность должна быть ближе на ~100 тайлов²
+const K_HYST = 225;            // гистерезис лимита AOI: новая сущность должна быть ближе на ~225 тайлов² (15 тайлов)
 const K_F_OWN = 1;             // флаги 0x12: сущность этого клиента (остальным — обычный спавн)
 const K_F_HERO = 2;            // флаги 0x12: герой (иначе монстр/босс)
 
@@ -75,9 +79,11 @@ function kingdomCreate(opt) {
   const hooks = [];                 // хуки после тика (in-process боты)
   const tickMs = [];
   const store = opt.store || null;
-  const stat = { bytesOut: 0, pktsOut: 0, bytesIn: 0, pktsIn: 0, badPkts: 0 };
+  const stat = { bytesOut: 0, pktsOut: 0, bytesIn: 0, pktsIn: 0, badPkts: 0, spawnN: 0, despawnN: 0, bytesCh: 0 };
   const kIn = {}, kAct = {};
   let nextId = 0, nextPid = 0, tick = 0, time = 0, timer = null;
+  let lodArr = K_LOD, maxEnt = K_MAX_ENT;              // текущий режим (стоп-кран может включить облегчённый)
+  let govLvl = 0, govWarm = 0, govBps = 0, govTick = 0;
 
   function chunkGet(cx, cy) {
     const key = cx * 4096 + cy;
@@ -142,8 +148,10 @@ function kingdomCreate(opt) {
     }
   });
 
-  function sendTo(pl, view) {
+  function sendTo(pl, view, ch) {
     pl.msg++; stat.pktsOut++; stat.bytesOut += view.length;
+    if (ch) stat.bytesCh += view.length;               // статика чанков (0x15) — разовая, в стоп-кран не входит
+    else pl.winB += view.length;                       // окно 1 с для стоп-крана по клиенту
     try { pl.send(view); } catch (e) { /* сокет закрылся — уйдёт по onClose */ }
   }
   function saveHero(pl) {
@@ -168,7 +176,7 @@ function kingdomCreate(opt) {
       pid: pid, cid: String(o.id || ('p' + pid)).slice(0, 32), name: String(o.name || ('Герой-' + pid)).slice(0, 24),
       cls: cls, lvl: lvl, ent: ent, send: o.send || function () {}, close: o.close || function () {},
       mask: 0, seq: 0, inN: 0, actN: 0, msg: 0,
-      vis: new Map(), sentCh: new Map(), cand: [], buf: [], ownSent: false, chcx: -1, chcy: -1
+      vis: new Map(), sentCh: new Map(), cand: [], buf: [], ownSent: false, chcx: -1, chcy: -1, winB: 0
     };
     players.set(pid, pl);
     return {
@@ -213,7 +221,7 @@ function kingdomCreate(opt) {
         if (pl.sentCh.has(key)) continue;
         pl.sentCh.set(key, tick);
         const c = chunkGet(cx, cy);
-        sendTo(pl, MMOD.mmChunkPack(cx, cy, c.rle, c.objs, M.propIds));
+        sendTo(pl, MMOD.mmChunkPack(cx, cy, c.rle, c.objs, M.propIds), 1);
       }
       if (pl.sentCh.size > 64) {
         for (const kv of pl.sentCh) {
@@ -243,16 +251,18 @@ function kingdomCreate(opt) {
       }
     }
     cand.sort(function (a, b) { return a.sc - b.sc; });
-    if (cand.length > K_MAX_ENT) cand.length = K_MAX_ENT;
+    if (cand.length > maxEnt) cand.length = maxEnt;
     for (let i = 0; i < cand.length; i++) {
       const o = cand[i].e, s = pl.vis.get(o.id);
       if (s) { s.seen = tick; s.ring = cand[i].ring; continue; }
       pl.vis.set(o.id, { x: Math.round(o.x * 4) / 4, y: Math.round(o.y * 4) / 4, dir: o.dir, hp: o.hp, seen: tick, ring: cand[i].ring });
+      stat.spawnN++;
       sendTo(pl, MMOD.mmSpawnPack(o.id, o.type, o.x, o.y, o.hp, o.kind === 1 ? 0 : K_F_HERO));
     }
     for (const kv of pl.vis) {                   // деспавн: не попало в окно/лимит или сущность ушла
       if (kv[1].seen === tick) continue;
       pl.vis.delete(kv[0]);
+      stat.despawnN++;
       sendTo(pl, MMOD.mmDespawnPack(kv[0]));
     }
     // 3. Дельты 0x11: кольцо ≤1 — 10 Гц, 2 — 5 Гц, 3 — 2 Гц; только изменившиеся; сдвиг int8 от прошлой посылки
@@ -260,7 +270,7 @@ function kingdomCreate(opt) {
     for (let i = 0; i < cand.length; i++) {
       const o = cand[i].e, ring = cand[i].ring, s = pl.vis.get(o.id);
       if (!s) continue;
-      const stepT = K_LOD[ring <= 1 ? 0 : Math.min(2, ring - 1)];
+      const stepT = lodArr[ring <= 1 ? 0 : Math.min(2, ring - 1)];
       if ((tick + o.id) % stepT !== 0) continue;  // разнос по тикам, чтобы не сыпать всё в один тик
       const qx = Math.round(o.x * 4) / 4, qy = Math.round(o.y * 4) / 4;
       if (s.x === qx && s.y === qy && s.dir === o.dir && s.hp === o.hp) continue;
@@ -299,9 +309,34 @@ function kingdomCreate(opt) {
     // 4. Метрики тика
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     tickMs.push(ms); if (tickMs.length > 1200) tickMs.shift();
-    // 5. Хуки после тика (in-process боты: разбирают пакеты и шлют ввод на следующий тик)
+    // 5. Стоп-краны: раз в секунду сверяем трафик на бота и средний тик
+    govStep();
+    // 6. Хуки после тика (in-process боты: разбирают пакеты и шлют ввод на следующий тик)
     for (let i = 0; i < hooks.length; i++) hooks[i](dt);
     return ms;
+  }
+
+  // Стоп-краны (раздел 10 MMO_PLAN.md): трафик > 1,5 КБ/с на ЛЮБОГО бота (без разовой статики чанков) или средний тик > 8 мс
+  // → облегчённый режим (LOD ≈8/4/2 Гц + лимит AOI 32); возврат к обычному — после 3 спокойных секунд подряд
+  function govStep() {
+    if (tick % K_TICK !== 0) return;
+    const win = K_TICK * K_DT;
+    let maxB = 0, np = players.size;
+    for (const pl of players.values()) {
+      const b = pl.winB / win;
+      if (b > maxB) maxB = b;
+      pl.winB = 0;
+    }
+    let s = 0, n = 0;
+    for (let i = Math.max(0, tickMs.length - K_TICK); i < tickMs.length; i++) { s += tickMs[i]; n++; }
+    govBps = np ? maxB : 0; govTick = n ? s / n : 0;
+    if (!np) { govLvl = 0; govWarm = 0; }
+    else if (govLvl === 0) { if (govBps > K_GOV_BPS || govTick > K_GOV_TICK) { govLvl = 1; govWarm = 0; } }
+    else if (govBps < K_GOV_BPS * 0.6 && govTick < K_GOV_TICK * 0.5) {
+      if (++govWarm >= 3) { govLvl = 0; govWarm = 0; }
+    } else govWarm = 0;
+    lodArr = govLvl ? K_LOD_LIGHT : K_LOD;
+    maxEnt = govLvl ? K_MAX_ENT_LIGHT : K_MAX_ENT;
   }
 
   function start() {
@@ -314,12 +349,20 @@ function kingdomCreate(opt) {
     const arr = tickMs.slice().sort(function (a, b) { return a - b; });
     let sum = 0;
     for (let i = 0; i < arr.length; i++) sum += arr[i];
+    const np = players.size;
+    let vis = 0;
+    for (const pl of players.values()) vis += pl.vis.size;
+    const mu = process.memoryUsage();
     return {
-      map: opt.map || 'war', W: W, H: H, tick: tick, time: time, players: players.size, ents: ents.size,
+      map: opt.map || 'war', W: W, H: H, tick: tick, time: time, players: np, ents: ents.size,
       chunks: cdata.size, tickAvg: arr.length ? sum / arr.length : 0,
       tickP95: arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * 0.95))] : 0,
       tickMax: arr.length ? arr[arr.length - 1] : 0,
-      bytesOut: stat.bytesOut, pktsOut: stat.pktsOut, bytesIn: stat.bytesIn, pktsIn: stat.pktsIn, badPkts: stat.badPkts
+      bytesOut: stat.bytesOut, pktsOut: stat.pktsOut, bytesIn: stat.bytesIn, pktsIn: stat.pktsIn, badPkts: stat.badPkts,
+      spawns: stat.spawnN, despawns: stat.despawnN, aoiAvg: np ? vis / np : 0,
+      bpsBot: (np && time > 0) ? stat.bytesOut / time / np : 0, pktBot: (np && time > 0) ? stat.pktsOut / time / np : 0,
+      gov: govLvl, govBps: govBps, govTick: govTick, lod: lodArr.slice(), maxEnt: maxEnt,
+      heapMB: Math.round(mu.heapUsed / 10485.76) / 100, rssMB: Math.round(mu.rss / 10485.76) / 100
     };
   }
 
@@ -335,5 +378,6 @@ function kingdomCreate(opt) {
 
 module.exports = {
   kingdomCreate: kingdomCreate, kwMove: kwMove, kwDirOf: kwDirOf, kwWalkDecode: kwWalkDecode,
-  K_TICK: K_TICK, K_DT: K_DT, K_AOI: K_AOI, K_MAX_ENT: K_MAX_ENT, K_LOD: K_LOD, K_F_OWN: K_F_OWN, K_F_HERO: K_F_HERO
+  K_TICK: K_TICK, K_DT: K_DT, K_AOI: K_AOI, K_MAX_ENT: K_MAX_ENT, K_LOD: K_LOD, K_F_OWN: K_F_OWN, K_F_HERO: K_F_HERO,
+  K_LOD_LIGHT: K_LOD_LIGHT, K_MAX_ENT_LIGHT: K_MAX_ENT_LIGHT, K_GOV_BPS: K_GOV_BPS, K_GOV_TICK: K_GOV_TICK
 };
