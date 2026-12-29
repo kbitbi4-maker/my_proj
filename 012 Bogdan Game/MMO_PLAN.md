@@ -259,6 +259,10 @@ Node.js без npm-зависимостей; логика «Ролевой» п�
 лишь файлы страницы. Serveo браузеру (заголовок `Accept: text/html`) отдаёт страницу-предупреждение «Continue to Site»
 (2884 Б, GET-форма `?serveo-skip-browser-warning=true` → 302 + cookie на год); WebSocket-апгрейд и боты её минуют,
 `pub.js` печатает ссылку с обходом. `localhost.run` без аккаунта URL не выдаёт, `pinggy` без TTY молчит.
+Анонимный туннель serveo живёт **10 минут** («Port forwarding … expired: anonymous tunnels last 10 minutes» → 502);
+`pub.js` ловит это в выводе ssh, переподключается (новый адрес) и печатает ключ `server/data/serveo_key` — с ключом,
+добавленным на `console.serveo.net/ssh/keys`, туннель не закрывается. `tunnelmole` (`npx --yes tunnelmole 8088`)
+HTTP проксирует без предупреждений, но WebSocket-апгрейд не пропускает (200 на `/ws`, close 1006) — не подходит.
 
 ## 7. Бои и отряды (этап 3)
 
