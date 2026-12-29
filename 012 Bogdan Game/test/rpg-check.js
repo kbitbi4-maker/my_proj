@@ -245,6 +245,51 @@ function runChecks() {
   ok(mem1 < 200 * 1048576, 'память после прогулки < 200 МБ: ' + mb(mem1) + ' МБ (пик ' + mb(maxHeap) + ' МБ)');
   ok(mem1 - memMid < 40 * 1048576, 'память не растёт на прогулке: ' + mb(memMid) + ' → ' + mb(mem1) + ' МБ (+' + mb(mem1 - memMid) + ')');
   ok(D.cellBlocked(big, 96, 96) === false && D.mapTileAt(big, 96, 96) === 'grass', 'фасад читает тайлы большой карты');
+
+  /* ---------- 14. Редакторы на чанках (M3): точечная правка чанков, отмена по дельте, хранилище ---------- */
+  console.log('=== 14. Редакторы на чанках (M3) ===');
+  const em = D.mapFromJSON(JSON.parse(wtxt));                 // свежая карта войны (чанковая)
+  em.chunks = {};                                             // канвы ландшафта 16x16 — подставные записи
+  em.chunks[6 * 1000 + 6] = { c: null, use: 1 };
+  em.chunks[6 * 1000 + 7] = { c: null, use: 1 };
+  em.chunks[8 * 1000 + 6] = { c: null, use: 1 };
+  em._chunkN = 3;
+  D.mapTileSet(em, 100, 100, 'dirt');
+  ok(!em.chunks[6 * 1000 + 6] && !!em.chunks[6 * 1000 + 7] && !!em.chunks[8 * 1000 + 6] && em._chunkN === 2,
+    'правка тайла гасит только задетые канвы ландшафта (1 из 3 чанков 16x16)');
+  em.chunks = null; em._chunkN = 0;
+  const e0 = em.objects.length;
+  D.mapPropAdd(em, { k: 'pot', x: 100, y: 100 });
+  const tSnap = hr(); const snap = D.mapEditSnap(em); const msSnap = hr() - tSnap;
+  const tJs = hr(); const jsAll = JSON.stringify(D.mapToJSON(em)); const msJs = hr() - tJs;
+  ok(em.objects.length === e0 + 1 && snap && !snap.t, 'mapPropAdd: объект добавлен в чанковую карту (объектов ' + em.objects.length + ')');
+  ok(msSnap * 4 < msJs, 'снимок отмены по дельте быстрее полного JSON: ' + msSnap.toFixed(2) + ' мс против ' + msJs.toFixed(1) + ' мс');
+  D.mapTileSet(em, 100, 100, 'sand');
+  D.mapPropAdd(em, { k: 'barrel', x: 101, y: 100 });
+  ok(D.mapTileAt(em, 100, 100) === 'sand' && em.objects.length === e0 + 2, 'правки редактора идут через дельту чанка (тайл + объект)');
+  ok(D.mapEditUndo(em, snap) && D.mapTileAt(em, 100, 100) === 'dirt' && em.objects.length === e0 + 1 && em.chunked === 1,
+    'mapEditUndo вернул дельту и объекты на месте (карта осталась чанковой)');
+  const keyE = D.mapChunkKey(3, 3), keyF = D.mapChunkKey(3, 4);
+  const baseRleE = (em.cd[keyE] || {}).rle, baseRleF = (em.cd[keyF] || {}).rle;
+  D.mapTileSet(em, 100, 100, 'cobble');
+  const tS = hr(); const ej = D.mapToJSON(em); const msSave = hr() - tS;
+  const ejTxt = JSON.stringify(ej);
+  const ejCh = function (cx, cy) { return ej.chunks.find(function (c) { return c[0] === cx && c[1] === cy; }); };
+  const chE = ejCh(3, 3), chF = ejCh(3, 4);
+  ok(ej.v === 3 && chE && chE[2] !== baseRleE, 'сохранение v3: RLE изменённого чанка (3,3) пересчитан из дельты');
+  ok(!chF || (!!baseRleF && chF[2] === baseRleF), 'сохранение v3: нетронутый чанк (3,4) взят из cd без пересчёта RLE');
+  const e3 = D.mapFromJSON(JSON.parse(ejTxt));
+  const potCell = D.mapCellObjs(e3, 100, 100) || [];
+  ok(D.mapTileAt(e3, 100, 100) === 'cobble' && potCell.some(function (o) { return o.k === 'pot'; }) &&
+     e3.objects.length === em.objects.length && e3.chunked === 1,
+    'round-trip v3 с правками: тайл, объект и число объектов совпали (' + e3.objects.length + '), сохранение ' +
+    (ej.chunks.length) + ' чанков / ' + (ejTxt.length / 1024).toFixed(0) + ' КБ за ' + msSave.toFixed(1) + ' мс');
+  const saveR = D.mapSave(em);                                // карта войны ≈221 КБ ≤ MAP_LS_MAX — localStorage
+  const back = D.mapLoadSaved();
+  ok(saveR === 'ls' && !!back && back.w === em.w && D.mapTileAt(back, 100, 100) === 'cobble',
+    'mapSave/mapLoadSaved: ' + D.mapSaveMsg(saveR) + ' (' + (ejTxt.length / 1024).toFixed(0) + ' КБ, порог ' + (D.MAP_LS_MAX / 1024) + ' КБ)');
+  D.mapClearSaved();
+  ok(D.mapLoadSaved() === null, 'mapClearSaved очистил сохранение карты');
   
   console.log('----------------------------------------');
   console.log(failed ? ('ПРОВАЛЕНО: ' + failed) : 'Все проверки «Ролевой» пройдены.');

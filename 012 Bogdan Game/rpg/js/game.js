@@ -651,6 +651,9 @@ function rpgInit() {
   tuneLoad();                        // правки из «Редактора персонажей»
   mouseBindLoad();                   // назначения ЛКМ/ПКМ
   rg.map = defaultMap();             // карта из редактора (localStorage) или встроенный уровень
+  if (mapIdbAvail()) mapLoadIdb(function (m) {         // большая карта из IndexedDB (асинхронно, на титуле)
+    if (m && rg.state === 'title') { rg.map = m; mapRebuild(m); }
+  });
   if (typeof window !== 'undefined') {
     window.RPG_DEBUG = {
       rg: rg, state: rg, RPG_VERSION: RPG_VERSION,
@@ -660,6 +663,9 @@ function rpgInit() {
       // карта
       defaultMap: defaultMap, buildLevel1: buildLevel1, mapStamp: mapStamp, mapToJSON: mapToJSON, mapFromJSON: mapFromJSON,
       mapSave: mapSave, mapLoadSaved: mapLoadSaved, mapClearSaved: mapClearSaved, mapRebuild: mapRebuild,
+      // хранилище и отмена правок (M3): localStorage/IndexedDB, снимок по дельте
+      mapSaveMsg: mapSaveMsg, mapIdbAvail: mapIdbAvail, mapLoadIdb: mapLoadIdb, MAP_LS_MAX: MAP_LS_MAX,
+      mapEditSnap: mapEditSnap, mapEditUndo: mapEditUndo,
       mapResetProps: mapResetProps, propModelId: propModelId, shotBlocked: shotBlocked, damageProp: damageProp,
       buildLevel2: typeof buildLevel2 === 'function' ? buildLevel2 : null,
       mapIn: mapIn, mapGet: mapGet, mapSet: mapSet, cellBlocked: cellBlocked, posFree: posFree, moveEnt: moveEnt,

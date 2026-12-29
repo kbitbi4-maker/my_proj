@@ -3,11 +3,11 @@
 // в Diablo 3: карта = рельеф (кисть по тайлам) + объекты + спавны монстров + босс + старт,
 // плюс готовые ЧАСТИ-префабы, которые ставятся одним кликом и правятся дальше кистью.
 // ЛКМ — поставить (или штамп части), ПКМ — стереть, WASD/стрелки — сдвиг камеры,
-// колесо — размер кисти, G — сетка, Esc — выход в меню. Сохранение — в localStorage и файлом .json.
+// колесо — размер кисти, G — сетка, Ctrl+Z — отмена, Esc — выход в меню. Сохранение — localStorage/IndexedDB и файлом .json.
 const ed = {
   tool: 'tile', tile: 'grass', prop: 'tree', mon: 'zombie', part: 'camp', boss: 'madKing',
   showGrid: true, brush: 1, camX: 0, camY: 0, camInit: false, layer: 2,
-  hover: null, msg: '', msgT: 0, down: false, palPage: 0, pc: true
+  hover: null, msg: '', msgT: 0, down: false, palPage: 0, pc: true, undo: []
 };
 const ED_TOOLS = [
   ['tile', 'ТЕРРЕЙН'], ['prop', 'ОБЪЕКТЫ'], ['mon', 'МОНСТРЫ'],
@@ -39,6 +39,7 @@ function editorEnter() {
   ed.camInit = false;
   ed.pc = edIsPc();
   ed.palPage = 0;
+  ed.undo = [];
   ed.msg = 'ЛКМ — поставить · ПКМ — стереть · WASD/стрелки — камера · колесо — кисть';
   ed.msgT = 4.5;
   mapRebuild(rg.map);
@@ -73,10 +74,18 @@ function editorStep(dt) {
   if (ed.msgT > 0) ed.msgT -= dt;
 }
 
+// Снимок для отмены (Ctrl+Z): v3 — дельта-слой + объекты/спавны (без JSON всей карты)
+function editorSnap() {
+  if (!rg.map) return;
+  if (!ed.undo) ed.undo = [];
+  ed.undo.push(mapEditSnap(rg.map));
+  if (ed.undo.length > 24) ed.undo.shift();
+}
 // Поставить/стереть в тайле (erase — ПКМ)
 function editorApply(tx, ty, erase) {
   const map = rg.map;
   if (!map || !mapIn(map, tx, ty)) return;
+  editorSnap();
   if (erase) {
     if (ed.tool === 'tile') { mapSet(map, tx, ty, 'void'); mapRebuild(map); return; }
     let hit = false;
@@ -97,14 +106,14 @@ function editorApply(tx, ty, erase) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) mapSet(map, tx + dx, ty + dy, ed.tile);
     }
-    mapRebuild(map);
+    if (!map.chunked) mapRebuild(map);            // v3: mapTileSet сам гасит только задетые канвы чанков
   } else if (ed.tool === 'prop') {
     const def = RPG_PROPS[ed.prop];
     const dl = (def && def.layer) || 2;
     const o = { k: ed.prop, x: tx, y: ty };
     if (clamp(ed.layer | 0, 1, 3) !== dl) o.lay = clamp(ed.layer | 0, 1, 3);   // слой 1/2/3 (по умолчанию из описания)
-    map.objects.push(o);
-    mapRebuild(map);
+    if (map.chunked) mapPropAdd(map, o);          // v3: объект в дельту чанка (без пересборки всей карты)
+    else { map.objects.push(o); mapRebuild(map); }
   } else if (ed.tool === 'mon') {
     map.spawns.push({ t: ed.mon, x: tx, y: ty, n: 1 });
   } else if (ed.tool === 'boss') {
@@ -179,7 +188,7 @@ function editorImport() {
     const rd = new FileReader();
     rd.onload = function () {
       const m = editorParseMapText(String(rd.result));
-      if (m) { rg.map = m; mapRebuild(m); ed.palPage = 0; ed.msg = 'КАРТА ЗАГРУЖЕНА: ' + m.name; ed.msgT = 3; }
+      if (m) { rg.map = m; mapRebuild(m); ed.palPage = 0; ed.undo = []; ed.msg = 'КАРТА ЗАГРУЖЕНА: ' + m.name; ed.msgT = 3; }
       else { ed.msg = 'ЭТО НЕ ФАЙЛ КАРТЫ (НУЖЕН level1.js ИЛИ .json)'; ed.msgT = 3; }
     };
     rd.readAsText(f);
@@ -322,7 +331,7 @@ function drawEditorUI() {
   uiBtn(px + 8, py + 398, pw - 16, 20, 'ВЫХОД (Esc)', 'edExit', null, { size: 8 });
   text(map.name + '  ' + map.w + 'x' + map.h + ' · объектов ' + map.objects.length + ' · спавнов ' + map.spawns.length +
     ' · кисть ' + ed.brush + ' · сетка ' + (ed.showGrid ? 'вкл' : 'выкл'), 8, 40, 8, '#9fb3c8');
-  text('ЛКМ — поставить · ПКМ — стереть · WASD — камера · G — сетка · B — кисть · СЛОЙ 1/3 — псевдо-глубина (1 задний, 3 передний)', 8, RH - 14, 8, '#7f95ae');
+  text('ЛКМ — поставить · ПКМ — стереть · WASD — камера · G — сетка · B — кисть · Ctrl+Z — отмена · СЛОЙ 1/3 — псевдо-глубина (1 задний, 3 передний)', 8, RH - 14, 8, '#7f95ae');
   if (ed.msgT > 0 && ed.msg) text(ed.msg, RW / 2, 60, 12, '#ffe66a', 'center');
 }
 
@@ -345,7 +354,7 @@ function editorAct(b) {
   }
   if (a === 'edPage') { ed.palPage += (d | 0); rsfx.ui(); return; }
   if (a === 'edBrush') { ed.brush = ed.brush === 1 ? 3 : (ed.brush === 3 ? 5 : 1); rsfx.ui(); return; }
-  if (a === 'edSave') { mapSave(rg.map); ed.msg = 'КАРТА СОХРАНЕНА (localStorage)'; ed.msgT = 3; rsfx.craft(); return; }
+  if (a === 'edSave') { ed.msg = mapSaveMsg(mapSave(rg.map)); ed.msgT = 3; rsfx.craft(); return; }
   if (a === 'edExport') { editorExport(); return; }
   if (a === 'edCopyFile') { editorCopyFile(); return; }
   if (a === 'edImport') { editorImport(); return; }
@@ -380,8 +389,14 @@ function editorKey(code) {
   if (code === 'KeyG') { ed.showGrid = !ed.showGrid; rsfx.ui(); return; }
   if (code === 'KeyB') { editorAct({ act: 'edBrush' }); return; }
   if ((code === 'Delete' || code === 'Backspace') && ed.hover) { editorApply(ed.hover.x, ed.hover.y, true); rsfx.ui(); return; }
+  if (code === 'KeyZ' && (rg.keys['ControlLeft'] || rg.keys['ControlRight'])) {
+    const s = ed.undo && ed.undo.pop();
+    if (s && mapEditUndo(rg.map, s)) { ed.msg = 'ОТМЕНЕНО'; ed.msgT = 1.4; rsfx.ui(); }
+    else { ed.msg = 'ОТМЕНЯТЬ НЕЧЕГО'; ed.msgT = 1.4; }
+    return;
+  }
   if (code === 'KeyS' && (rg.keys['ControlLeft'] || rg.keys['ControlRight'])) {
-    mapSave(rg.map); ed.msg = 'КАРТА СОХРАНЕНА (localStorage)'; ed.msgT = 3; rsfx.craft();
+    ed.msg = mapSaveMsg(mapSave(rg.map)); ed.msgT = 3; rsfx.craft();
   }
 }
 

@@ -110,15 +110,15 @@ function bdPut(map, k, x, y, h) {
 }
 function builderSnapshot() {
   try {
-    bd.undo.push(JSON.stringify(mapToJSON(rg.map)));
+    bd.undo.push(mapEditSnap(rg.map));                 // v3: дельта-слой + списки объектов (без JSON всей карты)
     if (bd.undo.length > 24) bd.undo.shift();
   } catch (e) { /* нет памяти на снимок */ }
 }
 function builderUndo() {
   const s = bd.undo.pop();
   if (!s) { bd.msg = 'ОТМЕНЯТЬ НЕЧЕГО'; bd.msgT = 1.6; return; }
-  const m = mapFromJSON(JSON.parse(s));
-  if (m) { rg.map = m; mapRebuild(m); bd.msg = 'ОТМЕНЕНО'; bd.msgT = 1.4; rsfx.ui(); }
+  if (mapEditUndo(rg.map, s)) { bd.msg = 'ОТМЕНЕНО'; bd.msgT = 1.4; rsfx.ui(); }
+  else { bd.msg = 'ОТМЕНА НЕДОСТУПНА'; bd.msgT = 1.6; }
 }
 // ДВУСКАТНАЯ КРЫША над прямоугольником (x0..x1, y0..y1): конёк-гребень по всей длине крыши (ряд по центру,
 // вдоль оси X), скаты — в обе стороны от конька (mapRoofSlope/mapRoofPeak), торцы крыши — фронтоны.
@@ -290,7 +290,7 @@ function builderAct(b) {
     return;
   }
   if (a === 'bdUndo') { builderUndo(); return; }
-  if (a === 'bdSave') { mapSave(rg.map); bd.msg = 'КАРТА СОХРАНЕНА (localStorage)'; bd.msgT = 2.6; rsfx.craft(); return; }
+  if (a === 'bdSave') { bd.msg = mapSaveMsg(mapSave(rg.map)); bd.msgT = 2.6; rsfx.craft(); return; }
   if (a === 'bdPlay') {
     const s = rg.map.start;
     if (!s || cellBlocked(rg.map, s.x, s.y)) {
@@ -321,7 +321,7 @@ function builderKey(code) {
   if (code === 'KeyK') { builderAct({ act: 'bdRoofMat' }); return; }
   if (code === 'KeyM') { builderAct({ act: 'bdMon' }); return; }
   if (code === 'KeyS' && (rg.keys['ControlLeft'] || rg.keys['ControlRight'])) {
-    mapSave(rg.map); bd.msg = 'КАРТА СОХРАНЕНА (localStorage)'; bd.msgT = 2.6; rsfx.craft();
+    bd.msg = mapSaveMsg(mapSave(rg.map)); bd.msgT = 2.6; rsfx.craft();
   }
 }
 

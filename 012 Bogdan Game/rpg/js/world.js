@@ -909,6 +909,21 @@ function mapEnsureAround(map, x, y) {
   if ((map._ccN || 0) > MAP_CHUNK_KEEP) mapChunkPrune(map);
   if (map._rfcx !== cx || map._rfcy !== cy) { map._rfcx = cx; map._rfcy = cy; map._rf = null; }
 }
+// Погасить канвы ландшафта, задетые правкой тайла (x,y): только нужные чанки 16x16 — соседи ±5 тайлов
+// (переходные кромки ±1 и глубина горного силуэта ±5), остальные готовые канвы остаются в кэше.
+function mapChunksDrop(map, x, y) {
+  if (!map.chunks) return;
+  const N = MAP_CHUNK, c0 = Math.floor((x - 5) / N), c1 = Math.floor((x + 5) / N);
+  const r0 = Math.floor((y - 5) / N), r1 = Math.floor((y + 5) / N);
+  for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+    const key = cx * 1000 + cy, ch = map.chunks[key];
+    if (!ch) continue;
+    try { if (ch.c) ch.c.width = 0; } catch (e) { /* канва уже освобождена */ }
+    delete map.chunks[key];
+    if (map._chunkN) map._chunkN--;
+    if (map._cb && map._cb.key === key) map._cb = null;      // недостроенный чанк тоже гасим
+  }
+}
 // ---- ФАСАД ЧТЕНИЯ/ПРАВКИ КЛЕТОК (сплошные и чанковые карты одинаково) ----
 function mapTileAt(map, x, y) {
   const tx = Math.round(x), ty = Math.round(y);
@@ -927,7 +942,7 @@ function mapTileSet(map, x, y, id) {
   dl.t[(ty & 31) * N + (tx & 31)] = id;                      // дельта тайла — переживёт выгрузку чанка
   const rec = map._cc ? map._cc[key] : null;
   if (rec) { rec.tiles[ty & 31][tx & 31] = id; }
-  map.chunks = null;                                         // канва ландшафта перерисуется
+  mapChunksDrop(map, tx, ty);                                // канвы ландшафта: только задетые чанки
   map._rf = null; map._rfKey = -1;
   map.dirty = true;
 }
@@ -1141,19 +1156,102 @@ function mapFromJSON(data) {
 }
 function num(v, def) { const n = +v; return isFinite(n) ? n : def; }
 const RPG_MAP_KEY = 'rpg3_map';
+const RPG_MAP_BIG = 'rpg3_map_idb';              // метка: карта лежит в IndexedDB (в localStorage не влезла)
+const MAP_LS_MAX = 512 * 1024;                   // до этого размера — localStorage (квота ~5 МБ), больше — IndexedDB
+let mapSavedIdb = null;                          // большая карта, поднятая из IndexedDB (mapLoadIdb)
+function mapIdbAvail() {
+  try { return typeof indexedDB !== 'undefined' && !!indexedDB; } catch (e) { return false; }
+}
+// Один запрос к IndexedDB ('rpg3_maps', таблица 'm', ключ 'map'): fn(store) -> request; cb(результат | null)
+function mapIdbReq(mode, fn, cb) {
+  let idb = null;
+  try { idb = (typeof indexedDB !== 'undefined') ? indexedDB : null; } catch (e) { idb = null; }
+  if (!idb) { if (cb) cb(null); return; }
+  let pr = null;
+  try { pr = idb.open('rpg3_maps', 1); } catch (e) { if (cb) cb(null); return; }
+  pr.onupgradeneeded = function () { try { pr.result.createObjectStore('m'); } catch (e) { /* таблица уже есть */ } };
+  pr.onerror = function () { if (cb) cb(null); };
+  pr.onsuccess = function () {
+    try {
+      const db = pr.result, tx = db.transaction('m', mode), rq = fn(tx.objectStore('m'));
+      let res = null;
+      tx.oncomplete = function () { try { db.close(); } catch (e) { /* уже закрыт */ } if (cb) cb(res); };
+      tx.onerror = function () { try { db.close(); } catch (e) { /* уже закрыт */ } if (cb) cb(null); };
+      if (rq) rq.onsuccess = function () { res = rq.result; };
+    } catch (e) { if (cb) cb(null); }
+  };
+}
+// Сохранение карты: маленькая — localStorage (синхронная загрузка на старте), большая — IndexedDB.
+// Возвращает 'ls' | 'idb' | false (текст для интерфейса — mapSaveMsg).
 function mapSave(map) {
-  try { if (typeof localStorage !== 'undefined') localStorage.setItem(RPG_MAP_KEY, JSON.stringify(mapToJSON(map))); return true; } catch (e) { return false; }
+  const txt = JSON.stringify(mapToJSON(map));
+  const ls = (typeof localStorage !== 'undefined');
+  if (ls && (txt.length <= MAP_LS_MAX || !mapIdbAvail())) {
+    try {
+      localStorage.setItem(RPG_MAP_KEY, txt);
+      try { localStorage.removeItem(RPG_MAP_BIG); } catch (e) { /* метки не было */ }
+      return 'ls';
+    } catch (e) { /* не влезло (квота) — пробуем IndexedDB */ }
+  }
+  if (!mapIdbAvail()) return false;
+  mapIdbReq('readwrite', function (st) { return st.put(txt, 'map'); }, function (r) {
+    if (r === null) return;                                    // запись не удалась — старое сохранение цело
+    try { if (ls) { localStorage.removeItem(RPG_MAP_KEY); localStorage.setItem(RPG_MAP_BIG, '1'); } } catch (e) { /* метка не критична */ }
+  });
+  return 'idb';
+}
+function mapSaveMsg(r) {
+  if (r === 'idb') return 'КАРТА СОХРАНЕНА (IndexedDB)';
+  if (r === 'ls') return 'КАРТА СОХРАНЕНА (localStorage)';
+  return 'КАРТА НЕ СОХРАНЕНА — ХРАНИЛИЩЕ НЕДОСТУПНО';
 }
 function mapLoadSaved() {
   try {
     if (typeof localStorage === 'undefined') return null;
+    if (localStorage.getItem(RPG_MAP_BIG)) return mapSavedIdb;  // большая карта: её поднимает mapLoadIdb
     const s = localStorage.getItem(RPG_MAP_KEY);
     if (s) return mapFromJSON(JSON.parse(s));
   } catch (e) { /* битое сохранение — берём встроенную карту */ }
   return null;
 }
+// Большая карта из IndexedDB (асинхронно, после старта игры): cb(карта | null)
+function mapLoadIdb(cb) {
+  if (!mapIdbAvail()) { if (cb) cb(null); return; }
+  mapIdbReq('readonly', function (st) { return st.get('map'); }, function (txt) {
+    let m = null;
+    try { if (txt) m = mapFromJSON(JSON.parse(txt)); } catch (e) { m = null; }
+    if (m) mapSavedIdb = m;
+    if (cb) cb(m);
+  });
+}
 function mapClearSaved() {
-  try { if (typeof localStorage !== 'undefined') localStorage.removeItem(RPG_MAP_KEY); } catch (e) { /* нет хранилища */ }
+  try { if (typeof localStorage !== 'undefined') { localStorage.removeItem(RPG_MAP_KEY); localStorage.removeItem(RPG_MAP_BIG); } } catch (e) { /* нет хранилища */ }
+  mapSavedIdb = null;
+  mapIdbReq('readwrite', function (st) { return st.delete('map'); }, null);
+}
+// ---- Снимок правки карты для отмены в редакторах: v3 — дельта-слой + списки объектов/спавнов (без JSON всей
+// карты), сплошная — копии строк тайлов. Восстановление — mapEditUndo, на месте (та же карта, без mapFromJSON). ----
+function mapEditSnap(map) {
+  if (!map) return null;
+  const s = { o: map.objects.slice(), s: map.spawns.slice(), b: map.boss, st: { x: map.start.x, y: map.start.y } };
+  if (!map.chunked) { s.t = map.tiles.map(function (r) { return r.slice(); }); return s; }
+  const dl = {};
+  for (const k in (map.deltas || {})) {
+    const d = map.deltas[k];
+    if (!d) continue;
+    dl[k] = { t: d.t ? Object.assign({}, d.t) : null, gone: d.gone ? d.gone.slice() : null, add: d.add ? d.add.slice() : null };
+  }
+  s.d = dl;
+  return s;
+}
+function mapEditUndo(map, snap) {
+  if (!map || !snap) return false;
+  if (snap.t) map.tiles = snap.t;                      // сплошная карта: строки тайлов
+  else if (map.chunked) map.deltas = snap.d || {};     // v3: дельта-слой чанков
+  map.objects = snap.o; map.spawns = snap.s; map.boss = snap.b;
+  map.start = { x: snap.st.x, y: snap.st.y };
+  mapRebuild(map);                                     // чанки, индексы и канвы пересоберутся по требованию
+  return true;
 }
 // Разрушаемые объекты рядом с точкой (для урона по площади/конусу)
 function propsNear(map, x, y, r) {

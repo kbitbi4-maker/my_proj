@@ -268,7 +268,7 @@ MMO_PLAN.md             план ММО-масштабирования (9 кор
   `bdRoofRect(map,x0,y0,x1,y1,h)` — двускатная крыша над прямоугольником (конёк-гребень по центру вдоль X, скаты в обе
   стороны, плиты и на клетки стен — свес, высота берётся у стены); инструмент `КРЫША` строит её сразу по протяжке,
   `КОНЁК` — ручная линия гребня,
-  отмена `builderUndo` (снимок `mapToJSON` в `bd.undo`, Z), `bdSave/bdPlay/bdExit`, камера `bdPan`. Карта общая — `rg.map`; объекты рисует `drawMapObjects(map, t, bd.camX, bd.camY)`.
+  отмена `builderUndo` (снимок `mapEditSnap` в `bd.undo`, Z), `bdSave/bdPlay/bdExit`, камера `bdPan`. Карта общая — `rg.map`; объекты рисует `drawMapObjects(map, t, bd.camX, bd.camY)`.
 
 ### Модели (`rpg/models/`)
 - `RPGModel(id, {name, kind:'hero'|'mon'|'boss'|'prop', pal, scale, frames:{anim:[[строки…]]}, fps, …})`; спрайт — строки одной длины + палитра (общий `buildSprite`),
@@ -360,7 +360,14 @@ MMO_PLAN.md             план ММО-масштабирования (9 кор
   сплошные `tiles/solid/ocells` у чанковой карты не строятся (ленивые геттеры = совместимость `mapEnsureAll` для тестов);
   `map.objects` — общий плоский список объектов (индекс по чанкам `mapObjIndex`, индекс отрисовки — `mapChunkGrid`/`mapObjCellAt`;
   `mapObjGrid` — только для сплошных). Правки — в `map.deltas` по чанкам (`t/gone/add`), `mapRebuild` для chunked лишь сбрасывает чанки/индексы,
-  `mapToJSON` → `mapJSONChunked` (RLE из `map.cd` + дельта). Крыши v3: `mapRoofField` (окно 3×3 вокруг чанка героя) + `mapRoof*At`.
+  `mapToJSON` → `mapJSONChunked` (RLE из `map.cd` + дельта; RLE пересчитывается только у чанков с дельтой тайлов — карта войны
+  256 чанков / 221 КБ за 9,7 мс). `mapTileSet` гасит только задетые канвы ландшафта (`mapChunksDrop(map,x,y)` — чанки 16×16, соседи ±5 тайлов).
+  Отмена в редакторах по дельте: `mapEditSnap(map)` (v3 — копия `deltas` + `objects.slice()/spawns.slice()` + босс/старт; сплошная — копии строк тайлов)
+  и `mapEditUndo(map, snap)` (восстановление на месте, без `mapFromJSON`); замер — 0,04 мс против 7,8 мс полного JSON.
+  Хранилище карты: `mapSave` → `'ls'|'idb'|false` (JSON ≤ `MAP_LS_MAX`=512 КБ → localStorage; больше или по квоте → IndexedDB
+  `mapIdbReq/mapIdbAvail/mapLoadIdb`, база `rpg3_maps`/таблица `m`/ключ `map`, метка `rpg3_map_idb` в localStorage; `mapLoadIdb` зовётся в `rpgInit`
+  на титуле, `mapLoadSaved` после подъёма отдаёт `mapSavedIdb`), текст сообщения — `mapSaveMsg(r)`, `mapClearSaved` чистит оба хранилища.
+  Крыши v3: `mapRoofField` (окно 3×3 вокруг чанка героя) + `mapRoof*At`.
   `flowGet` (BFS) ограничен глубиной 40, `drawTerrainChunks` поле кадра 64 px, `mapChunkRow` берёт чанк данных один раз на канву 16×16.
 - Кэши отрисовки: `rpgShadowImg(alpha)` (тени — текстура-эллипс вместо path+ellipse), виньетка — offscreen-canvas `rpgVig` (один блит),
   в HUD-миникарте `fillStyle` меняется только при смене цвета; `propModelId` кэширует модель на объекте числами (`o._mk/_mkl/_mid`),
@@ -411,7 +418,8 @@ MMO_PLAN.md             план ММО-масштабирования (9 кор
 
 ### Редакторы
 - `ed` + `editorEnter/editorStep/editorApply/editorClick/editorKey`: кисть тайлов/объектов/спавнов/босса/старта, штампы частей, слой (`ed.layer`), палитра листается
-  (`ed.palPage`, `ED_PAL_N=11`), босс из всех `BOSSES` (`ed.boss`), сетка G, сохранение в localStorage. Файлы карты — только на ПК (`edIsPc()`, `ed.pc`):
+  (`ed.palPage`, `ED_PAL_N=11`), босс из всех `BOSSES` (`ed.boss`), сетка G, отмена Ctrl+Z (`ed.undo`, 24 снимка, `editorSnap` → `mapEditSnap/mapEditUndo`),
+  правка v3 через дельту (объекты — `mapPropAdd`, тайлы — `mapTileSet` без `mapRebuild`), сохранение `mapSave` + `mapSaveMsg` (localStorage/IndexedDB). Файлы карты — только на ПК (`edIsPc()`, `ed.pc`):
   «ФАЙЛ ↓» (`editorExport`/`editorMapJS`), «КОПИР. ФАЙЛ» (`editorCopyFile`), «ЗАГРУЗИТЬ ФАЙЛ» (`editorImport`/`editorParseMapText` — читает .json и .js с `mapFromJSON({...})`).
 - `ce` + `charEditEnter/ceAct/charEditClick`: статы героев/монстров/боссов (`TUNE_FIELDS.hero/.mon`, вкл. `size`/`body`),
   пикер варианта модели (`ceModelPrev/ceModelNext`, `rpgModelVariants`), превью анимации (`ce.t` — часы превью, `ce.pause` — стоп):
@@ -480,7 +488,9 @@ MMO_PLAN.md             план ММО-масштабирования (9 кор
 ### Вехи (критерии приёмки)
 M1 (сделано, этап 0) карта v3 + кромочные скалы: 6-я карта 221 КБ, 9 441 объект, `mapFromJSON` 4,5 мс, `warChunk` 0,12 мс, `test/rpg-check.js` зелёный.
 M2 (сделано, этап 1) чанковый фасад + дельта-слой + LRU: прогулка по 5120×5120 — 113 МБ, чанков ≤25, 0,14 сборки/кадр.
-M3 редактор на чанках (сохранение только изменённых чанков, IndexedDB/файл). M4 `common/mmod-bin.js` + протокол + юнит-тест размеров.
+M3 (сделано, этап 1) редакторы на чанках + хранилище: правки через дельту, `mapChunksDrop` (1 из 3 канв 16×16), отмена по дельте
+0,04 мс против 7,8 мс JSON, сохранение 221 КБ / 9,7 мс (RLE нетронутых чанков из `cd`), IndexedDB для больших карт, раздел 14 `test/rpg-check.js`.
+M4 `common/mmod-bin.js` + протокол + юнит-тест размеров.
 M5 `server/`: 1 королевство, ws, 20 Гц, AOI, SQLite. M6 150 ботов: ≤1,2 КБ/с на бота, тик ≤8 мс. M7 AI LOD + dead reckoning монстров.
 M8 экономика (1 Гц + timestamp) и рынок. M9 1000 ботов (9×111): ≤2 МБ/с суммарно, тик ≤33 мс, интернет-тест 3–5 клиентов.
 M10 9 шардов + шлюз, handoff героя, межкоролевский рынок. M11 деплой VPS (wss/TLS, бэкапы, мониторинг). M12 3000 ботов на VPS → задел на 5000.
