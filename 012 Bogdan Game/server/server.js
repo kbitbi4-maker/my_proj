@@ -23,7 +23,7 @@ const server = WS.wsListen({
   onConn: function (conn, req, url) {
     const q = url ? url.searchParams : { get: function () { return ''; } };
     const p = kdom.join({
-      id: q.get('id') || '', name: q.get('name') || '', cls: q.get('cls') || 'warrior',
+      id: q.get('id') || '', name: q.get('name') || '', cls: q.get('cls') || 'warrior', sk: q.get('sk') || '',
       send: conn.send, close: conn.close
     });
     conn.onData = p.onData;

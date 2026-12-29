@@ -2,12 +2,16 @@
 // Один шард-королевство: тик 20 Гц, карта из чанков 32×32 (server/rpg-map.js), сущности (герои + монстры карты
 // с ИИ и LOD — server/ai.js), AOI окном чанков (радиус 3, лимит 48 сущностей), спавн/деспавн 0x12/0x13, дельты 0x11 с LOD 10/5/2 Гц
 // (только изменившиеся, сдвиг int8 от прошлой позиции), своё подтверждение 0x10 (2 Гц), статика чанка 0x15 при
-// входе в чанк. Транспорт клиента — любой объект {send(u8)}: ws-сокет (server/ws.js) или in-process бот.
+// входе в чанк. Бой и прокачка (M8): герой игрока и его прогресс считаются функциями «Ролевой» из песочницы
+// (server/rpg-map.js fx: heroNew/heroRecalc/heroSkill/heroGainXp/giveReward/doCraft/questCheck); действия 0x05 —
+// умение/цель/F/крафт/очко характеристики/выбор умения; урон монстрам и героям, смерть/респавн монстров
+// (server/ai.js), опыт/золото/материалы/квесты — герою, события боя 0x14 в AOI, состояние героя/кошелька/квестов —
+// пакетами 0x16 (только изменившиеся записи). Транспорт клиента — любой объект {send(u8)}: ws-сокет или in-process бот.
 'use strict';
 const MMOD = require('../common/mmod-bin.js');
 const rpgMap = require('./rpg-map.js');
 const AI = require('./ai.js');
-const MM = MMOD.MM;
+const MM = MMOD.MM, MM_ACT = MMOD.MM_ACT, MM_EV = MMOD.MM_EV, MM_ST = MMOD.MM_ST, MM_ST_KIND = MMOD.MM_ST_KIND;
 
 const K_TICK = 20;             // Гц тика королевства
 const K_DT = 1 / K_TICK;
@@ -26,6 +30,10 @@ const K_HERO_R = 0.3;          // радиус тела героя (тайлы),
 const K_HYST = 225;            // гистерезис лимита AOI: новая сущность должна быть ближе на ~225 тайлов² (15 тайлов)
 const K_F_OWN = 1;             // флаги 0x12: сущность этого клиента (остальным — обычный спавн)
 const K_F_HERO = 2;            // флаги 0x12: герой (иначе монстр/босс)
+const K_HERO_DOWN = 10;        // с: павший герой встаёт (60% HP, 50% маны) — как heroDown «Ролевой»
+const K_PARTY_R = 8;           // радиус отряда: лечение/баффы/щит достаются героям рядом (тайлы)
+const K_IFRAMES = 0.32;        // с: неуязвимость героя после удара (как hurtHero «Ролевой»)
+const K_SLOTS = ['basic', 'q', 'e', 'r'];   // слоты умений героя: 0 — обычная атака, 1..3 — Q/E/R
 
 // ---- RLE чанка (легенда mapRunEnc) → проходимость 32×32 ----
 function kwWalkDecode(rle, walkCh) {
@@ -65,11 +73,24 @@ function kwDirOf(mx, my) {
   if (Math.abs(sx) >= Math.abs(sy)) return sx < 0 ? 2 : 3;
   return sy < 0 ? 1 : 0;
 }
+// Шаг по вектору (рывок героя): та же проверка проходимости тела, что в kwMove, но направление любое
+function kwStepVec(walkAt, x, y, ux, uy, dist) {
+  const nx = x + ux * dist, ny = y + uy * dist, r = K_HERO_R;
+  const ok = function (px, py) {
+    return walkAt(Math.round(px + r), Math.round(py)) && walkAt(Math.round(px - r), Math.round(py)) &&
+           walkAt(Math.round(px), Math.round(py + r)) && walkAt(Math.round(px), Math.round(py - r));
+  };
+  if (ok(nx, ny)) return { x: nx, y: ny };
+  if (ux && ok(nx, y)) return { x: nx, y: y };
+  if (uy && ok(x, ny)) return { x: x, y: ny };
+  return null;
+}
 
 function kingdomCreate(opt) {
   opt = opt || {};
   const t0 = Date.now();
   const M = rpgMap.rpgMapLoad(opt.map || 'war');
+  const FX = M.fx || {}, RG = M.RG || null, PROPS = M.props || {};
   const W = M.W, H = M.H, CW = (W + 31) >> 5, CH = (H + 31) >> 5;
   const cdata = new Map();          // key чанка -> {cx, cy, rle, objs, walk}
   for (let i = 0; i < M.chunks.length; i++) {
@@ -82,7 +103,8 @@ function kingdomCreate(opt) {
   const hooks = [];                 // хуки после тика (in-process боты)
   const tickMs = [];
   const store = opt.store || null;
-  const stat = { bytesOut: 0, pktsOut: 0, bytesIn: 0, pktsIn: 0, badPkts: 0, spawnN: 0, despawnN: 0, bytesCh: 0 };
+  const stat = { bytesOut: 0, pktsOut: 0, bytesIn: 0, pktsIn: 0, badPkts: 0, spawnN: 0, despawnN: 0, bytesCh: 0,
+                 castN: 0, hitN: 0, killN: 0, hurtN: 0, expN: 0 };
   const kIn = {}, kAct = {};
   let nextId = 0, nextPid = 0, tick = 0, time = 0, timer = null;
   let lodArr = K_LOD, maxEnt = K_MAX_ENT;              // текущий режим (стоп-кран может включить облегчённый)
@@ -141,11 +163,13 @@ function kingdomCreate(opt) {
     t.add(e);
   }
 
-  // ИИ монстров (веха M7): LOD active/simulated/dormant, агр, dead reckoning — server/ai.js
+  // ИИ монстров (M7/M8): LOD active/simulated/dormant, агр, dead reckoning, удары по героям — server/ai.js
   const monAi = AI.aiCreate({
     M: M, walkAt: walkAt, move: kwMove, dirOf: kwDirOf, chUpd: chUpd, ents: ents, players: players,
-    aoi: K_AOI, gov: function () { return govLvl; }
+    aoi: K_AOI, gov: function () { return govLvl; },
+    hit: function (e, pl, def) { hurtHero(pl, def.dmg || 5); }      // удар монстра: урон/смерть считает шард
   });
+  const mons = monAi.list();
 
   // Монстры карты — сущности у точек спавнов (kind 1, тип 16 + номер в MON_ORDER), ИИ и LOD — server/ai.js
   (M.spawns || []).forEach(function (s) {
@@ -167,28 +191,459 @@ function kingdomCreate(opt) {
   function saveHero(pl) {
     if (!store) return;
     try {
+      const h = pl.h;
       store.put({ id: pl.cid, name: pl.name, cls: pl.cls, x: Math.round(pl.ent.x * 4) / 4,
-        y: Math.round(pl.ent.y * 4) / 4, hp: pl.ent.hp | 0, lvl: pl.lvl | 0 });
+        y: Math.round(pl.ent.y * 4) / 4, hp: MMOD.mmHpPct(h.hp, h.maxHp), lvl: h.level | 0,
+        data: { cls: pl.cls, level: h.level | 0, xp: Math.floor(h.xp), xpNext: h.xpNext | 0, points: h.points | 0,
+          str: h.str, dex: h.dex, int: h.int, vit: h.vit, skills: h.skills, abilPts: h.abilPts | 0,
+          gear: h.gear, gold: pl.loot.gold | 0, mats: pl.loot.mats, kills: pl.kills | 0, questIdx: pl.questIdx | 0,
+          opened: Object.keys(pl.opened).slice(0, 64) } });
     } catch (e) { /* хранилище недоступно — не роняем тик */ }
   }
 
-  // Вход игрока: opts {id, name, cls, x?, y?, send(u8), close()}. Возвращает ручку {onData, onClose, player}
+  // ---- ГЕРОЙ ИГРОКА (логика «Ролевой» из песочницы): heroNew/heroRecalc/heroSkill/heroGainXp и др. ----
+  // На время вызова функций добычи/крафта/квестов (они читают rg песочницы) подставляем в RG героя игрока
+  function withRg(pl, fn) {
+    if (!RG) return fn();
+    RG.heroes = [pl.h]; RG.leader = 0; RG.loot = pl.loot; RG.killsTotal = pl.kills; RG.questIdx = pl.questIdx;
+    RG.bossDead = false; RG.msg = ''; RG.msgT = 0;
+    const r = fn(RG);
+    pl.kills = RG.killsTotal; pl.questIdx = RG.questIdx;
+    return r;
+  }
+  // Создать героя класса (heroNew «Ролевой») и поднять сохранённый прогресс (data из store)
+  function heroInit(pl, s, startId) {
+    const h = FX.heroNew(pl.cls, false, startId || '');
+    h.auto = false; h.isPlayer = true; h.buffs = []; h.shield = 0; h.shieldT = 0;
+    if (!h.cd) h.cd = { basic: 0, q: 0, e: 0, r: 0 };
+    pl.loot = { gold: 0, mats: {} };
+    pl.kills = 0; pl.questIdx = 0; pl.opened = {};
+    if (s && typeof s === 'object') {
+      if (s.level > 0) h.level = s.level | 0;
+      h.xp = Math.max(0, s.xp | 0); h.xpNext = s.xpNext > 0 ? s.xpNext | 0 : FX.xpNeed(h.level);
+      h.points = Math.max(0, s.points | 0);
+      const stf = ['str', 'dex', 'int', 'vit'];
+      for (let i = 0; i < 4; i++) if (s[stf[i]] > 0) h[stf[i]] = s[stf[i]] | 0;
+      if (Array.isArray(s.skills) && s.skills.length) {          // умения: только из пула класса, порядок слотов
+        const skl = [];
+        for (let i = 0; i < s.skills.length && skl.length < 3; i++) {
+          const q = s.skills[i];
+          if (q && FX.abilityDef(pl.cls, q.id) && skl.length === i)
+            skl.push({ id: q.id, rank: Math.max(1, Math.min(15, q.rank | 0)) });
+        }
+        if (skl.length) h.skills = skl;
+      }
+      h.abilPts = Math.max(0, s.abilPts | 0);
+      if (s.gear && typeof s.gear === 'object') {
+        const w = s.gear.weapon ? M.items[s.gear.weapon] : null, a = s.gear.armor ? M.items[s.gear.armor] : null;
+        if (w && w.type === 'weapon' && (!w.cls || w.cls === pl.cls)) h.gear.weapon = s.gear.weapon;
+        if (a && a.type === 'armor') h.gear.armor = s.gear.armor;
+      }
+      if (s.gold > 0) pl.loot.gold = s.gold | 0;
+      if (s.mats && typeof s.mats === 'object') {
+        for (const k in s.mats) if (M.mats.indexOf(k) >= 0 && s.mats[k] > 0) pl.loot.mats[k] = s.mats[k] | 0;
+      }
+      if (s.kills > 0) pl.kills = s.kills | 0;
+      if (s.questIdx > 0) pl.questIdx = Math.min(M.quests.length, s.questIdx | 0);
+      if (Array.isArray(s.opened)) for (let i = 0; i < s.opened.length && i < 64; i++) pl.opened[String(s.opened[i])] = 1;
+    }
+    FX.heroRecalc(h, true);                                     // полное здоровье/мана, производные статы
+    pl.h = h; pl.lvl = h.level | 0;
+  }
+
+  // ---- Пакеты 0x16: состояние героя / кошелька / квестов; шлём только изменившиеся записи ----
+  // Буферы записей переиспользуются (pl.bufH/bufL/bufQ), без замыканий; вызов — раз в 3 тика (≈7 Гц, разнос по pid)
+  const ITEM_IX = {};                                    // id предмета -> номер в ITEMS + 1 (0 — пусто)
+  for (let i = 0; i < M.itemIds.length; i++) ITEM_IX[M.itemIds[i]] = i + 1;
+  const AB_IX = {};                                      // класс -> { id умения: (номер в пуле класса + 1) << 4 }
+  const HD = M.heroDefs || {};
+  for (const cls in M.classes) {
+    const ab = (HD[cls] && HD[cls].abilities) || [], m = AB_IX[cls] = {};
+    for (let i = 0; i < ab.length; i++) m[ab[i].id] = (i + 1) << 4;
+  }
+  function stPut(buf, n, k, v) {                         // запись (тег, значение) в переиспользуемый буфер
+    const r = buf[n] || (buf[n] = {});
+    r.k = k; r.v = v < 0 ? 0 : Math.round(v);
+    return n + 1;
+  }
+  function diffSend(pl, kind, recs, n, prev) {           // отправить только изменившиеся записи (prev — прошлые значения)
+    const out = pl.bufD;
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const r = recs[i];
+      if (prev[r.k] === r.v) continue;
+      prev[r.k] = r.v;
+      const q = out[m] || (out[m] = {}); q.k = r.k; q.v = r.v; m++;
+    }
+    if (m) sendTo(pl, MMOD.mmStatsPack(kind, out, m));
+    return m;
+  }
+  function syncStats(pl) {
+    const h = pl.h, bh = pl.bufH;
+    let n = 0;
+    n = stPut(bh, n, MM_ST.LVL, h.level); n = stPut(bh, n, MM_ST.XP, Math.floor(h.xp)); n = stPut(bh, n, MM_ST.XPN, h.xpNext);
+    n = stPut(bh, n, MM_ST.HP, Math.floor(h.hp)); n = stPut(bh, n, MM_ST.MP, Math.floor(h.mp));
+    n = stPut(bh, n, MM_ST.MHP, h.maxHp); n = stPut(bh, n, MM_ST.MMP, h.maxMp);
+    n = stPut(bh, n, MM_ST.STR, h.str); n = stPut(bh, n, MM_ST.DEX, h.dex);
+    n = stPut(bh, n, MM_ST.INT, h.int); n = stPut(bh, n, MM_ST.VIT, h.vit);
+    n = stPut(bh, n, MM_ST.PTS, h.points); n = stPut(bh, n, MM_ST.ABIL, h.abilPts);
+    const ab = AB_IX[pl.cls] || {}, sk = h.skills || [];
+    for (let i = 0; i < 3; i++) {
+      const s = sk[i];
+      n = stPut(bh, n, MM_ST.SQ + i, s ? ((ab[s.id] || 0) | Math.min(15, s.rank | 0)) : 0);
+    }
+    const gear = h.gear || {};
+    n = stPut(bh, n, MM_ST.GW, ITEM_IX[gear.weapon] || 0); n = stPut(bh, n, MM_ST.GA, ITEM_IX[gear.armor] || 0);
+    n = stPut(bh, n, MM_ST.DEAD, h.dead ? 1 : 0); n = stPut(bh, n, MM_ST.DOWN, h.dead ? Math.ceil(h.downT || 0) : 0);
+    diffSend(pl, MM_ST_KIND.HERO, bh, n, pl.sentH);
+    const bl = pl.bufL, l = pl.loot, mats = l.mats || {};
+    n = stPut(bl, 0, 1, l.gold || 0);
+    for (let i = 0; i < M.mats.length; i++) n = stPut(bl, n, 2 + i, mats[M.mats[i]] || 0);
+    diffSend(pl, MM_ST_KIND.LOOT, bl, n, pl.sentL);
+    const bq = pl.bufQ;
+    n = stPut(bq, 0, 1, pl.questIdx || 0); n = stPut(bq, n, 2, pl.kills || 0);
+    diffSend(pl, MM_ST_KIND.QUEST, bq, n, pl.sentQ);
+  }
+
+  // ---- События 0x14: бой видят все игроки в AOI точки (evNear), личные — только адресату (evSelf) ----
+  function evNear(x, y, kind, id, val) {
+    const cx = Math.floor(x) >> 5, cy = Math.floor(y) >> 5;
+    for (const pl of players.values()) {
+      const e = pl.ent;
+      if (Math.abs((Math.floor(e.x) >> 5) - cx) > K_AOI || Math.abs((Math.floor(e.y) >> 5) - cy) > K_AOI) continue;
+      sendTo(pl, MMOD.mmEventPack(kind, id, val));
+    }
+  }
+  function evSelf(pl, kind, id, val) { sendTo(pl, MMOD.mmEventPack(kind, id, val)); }
+
+  // ---- Бой: урон монстру (как damageMonster «Ролевой»), смерть, награда герою ----
+  function hurtMonster(pl, m, dmg, sk, crit) {
+    if (!m || m.dead) return 0;
+    const def = monAi.defOf(m);
+    let d = dmg;
+    if (sk && sk.blest && def.undead) d *= 1.5;                // святой урон бьёт сильнее по нежити
+    if (crit) d *= 1.75;
+    const real = Math.max(1, Math.round(d));
+    m.hpCur -= real;
+    if (m.hpCur < 0) m.hpCur = 0;
+    m.hp = Math.round(m.hpCur * 100 / (m.mhp || 1));
+    if (sk && sk.slow) m.slow = Math.max(m.slow || 0, sk.slow);
+    if (sk && sk.stun) m.stun = Math.max(m.stun || 0, sk.stun);
+    m.tpl = pl; m.aggro = 1;                                   // монстр запоминает обидчика
+    stat.hitN++;
+    evNear(m.x, m.y, MM_EV.HIT, m.id, Math.min(65535, real));
+    if (m.hpCur <= 0) killMon(m, pl);
+    return real;
+  }
+  function killMon(m, pl) {
+    if (m.dead) return;
+    monAi.kill(m);                                             // таймер респавна у спавн-точки (20 с)
+    stat.killN++;
+    evNear(m.x, m.y, MM_EV.KILL, m.id, 0);
+    if (pl && pl.h) rewardKill(pl, m);
+  }
+  // Награда за убийство: опыт/золото/материалы/квесты — функциями «Ролевой» (giveReward/questCheck)
+  function rewardKill(pl, m) {
+    const def = monAi.defOf(m);
+    const lvl0 = pl.h.level, q0 = pl.questIdx;
+    withRg(pl, function () {
+      RG.killsTotal++;
+      FX.giveReward({ xp: def.xp || 0, gold: def.gold || 0, mats: def.loot || null });
+      FX.questCheck();
+    });
+    for (let q = q0; q < pl.questIdx; q++) evSelf(pl, MM_EV.QUEST, q, 0);
+    if (pl.h.level > lvl0) {
+      stat.expN++;
+      evSelf(pl, MM_EV.LVL, pl.ent.id, pl.h.level);
+    }
+    pl.lvl = pl.h.level | 0;
+  }
+  // ---- Бой: урон герою от монстра (броня/щит/неуязвимость — как hurtHero «Ролевой») ----
+  function hurtHero(pl, dmg) {
+    const h = pl.h;
+    if (!h || h.dead || pl.iframes > 0) return 0;
+    const real = Math.max(1, Math.round(FX.heroMitigate(h, dmg)));
+    let left = real;
+    if (h.shield > 0) {                                        // ЩИТ гасит урон первым
+      const abs = Math.min(h.shield, left);
+      h.shield -= abs; left -= abs;
+      if (h.shield <= 0) { h.shield = 0; h.shieldT = 0; }
+      if (left <= 0) { pl.iframes = K_IFRAMES; return 0; }
+    }
+    h.hp -= left;
+    if (h.hp < 0) h.hp = 0;
+    pl.iframes = K_IFRAMES;
+    pl.ent.hp = MMOD.mmHpPct(h.hp, h.maxHp);
+    stat.hurtN++;
+    evNear(pl.ent.x, pl.ent.y, MM_EV.HURT, pl.ent.id, Math.min(65535, real));
+    if (h.hp <= 0) heroDown(pl);
+    return left;
+  }
+  function heroDown(pl) {
+    const h = pl.h;
+    h.dead = true; h.downT = K_HERO_DOWN; h.shield = 0; h.shieldT = 0;
+    evNear(pl.ent.x, pl.ent.y, MM_EV.DOWN, pl.ent.id, 0);
+  }
+
+  // ---- Умения героя (0x05 вид CAST): таблица и формулы «Ролевой» (heroSkill/abilScale/heroStats) ----
+  const castBuf = [];
+  function nearMonsters(x, y, r, out) {                        // живые монстры в радиусе (с запасом на хитбокс)
+    out.length = 0;
+    for (let i = 0; i < mons.length; i++) {
+      const m = mons[i];
+      if (m.dead) continue;
+      const dx = m.x - x, dy = m.y - y, d = Math.sqrt(dx * dx + dy * dy);
+      if (d <= r + Math.max(0, FX.rpgHitR(monAi.defOf(m)) - 0.35)) out.push(m);
+    }
+    return out;
+  }
+  function dealTo(pl, m, sk) {                                 // урон одной цели (физ./магия, крит, благо, станы)
+    const st = pl.h.stats;
+    const base = sk.mag ? st.mag : st.phys;
+    const crit = Math.random() < st.crit;
+    return hurtMonster(pl, m, base * (sk.mult || 1), sk, crit);
+  }
+  // Ближний бой/рассекающий: конус перед героем (цель по клику — без проверки угла)
+  function castMelee(pl, sk, tgt) {
+    const h = pl.h, e = pl.ent;
+    const range = sk.range || h.def.range;
+    const arcDot = Math.cos((sk.arc || 1.15) / 2);
+    const maxT = sk.targets || 1;
+    let hits = 0;
+    nearMonsters(e.x, e.y, range + 0.9, castBuf);
+    for (let i = 0; i < castBuf.length && hits < maxT; i++) {
+      const m = castBuf[i];
+      const dx = m.x - e.x, dy = m.y - e.y, d = Math.hypot(dx, dy) || 0.001;
+      if (d > range + FX.rpgHitR(monAi.defOf(m))) continue;
+      if (m !== tgt && d > 0.7 && (dx * pl.faceX + dy * pl.faceY) / d < arcDot) continue;
+      dealTo(pl, m, sk); hits++;
+    }
+    return hits;
+  }
+  // Дальний бой: стрелы/болты/огненный шар (blast — взрыв вокруг цели, count/pierce — соседние враги рядом)
+  function castShoot(pl, sk, tgt) {
+    const e = pl.ent;
+    const range = sk.range || pl.h.def.range;
+    if (!tgt) {                                                // без цели — ближайший враг в радиусе (спереди лучше)
+      let best = null, bd = 1e9;
+      nearMonsters(e.x, e.y, range + 0.4, castBuf);
+      for (let i = 0; i < castBuf.length; i++) {
+        const m = castBuf[i], dx = m.x - e.x, dy = m.y - e.y, d = Math.hypot(dx, dy) || 0.001;
+        const sc = d + ((dx * pl.faceX + dy * pl.faceY) / d < 0 ? 6 : 0);
+        if (sc < bd) { bd = sc; best = m; }
+      }
+      tgt = best;
+    }
+    if (!tgt) return 0;
+    const d0 = Math.hypot(tgt.x - e.x, tgt.y - e.y);
+    if (d0 > range + 1.2) return 0;                            // вне дальности
+    let hits = 0;
+    dealTo(pl, tgt, sk); hits++;
+    if (sk.blast) {                                            // огненный шар/метеор: взрыв по площади у цели
+      nearMonsters(tgt.x, tgt.y, sk.blast, castBuf);
+      for (let i = 0; i < castBuf.length; i++) if (castBuf[i] !== tgt) { dealTo(pl, castBuf[i], sk); hits++; }
+    } else if ((sk.count || 1) > 1 || sk.pierce) {             // залп/пробивающая: ещё враги рядом с целью
+      nearMonsters(tgt.x, tgt.y, 1.6, castBuf);
+      const extra = Math.min(Math.max(0, castBuf.length - 1), (sk.count || 1) - 1 + (sk.pierce || 0));
+      for (let i = 0, n = 0; i < castBuf.length && n < extra; i++) {
+        if (castBuf[i] === tgt) continue;
+        dealTo(pl, castBuf[i], sk); hits++; n++;
+      }
+    }
+    return hits;
+  }
+  // Нова: урон (и замедление/оглушение из таблицы умения) по всем врагам в радиусе вокруг героя
+  function castNova(pl, sk) {
+    const e = pl.ent;
+    let hits = 0;
+    nearMonsters(e.x, e.y, sk.radius || 2, castBuf);
+    for (let i = 0; i < castBuf.length; i++) { dealTo(pl, castBuf[i], sk); hits++; }
+    return hits;
+  }
+  // Рывок: герой едет к цели (или по направлению прицела) и бьёт всех на пути
+  function castDash(pl, sk, tgt) {
+    const e = pl.ent;
+    let ux = pl.faceX, uy = pl.faceY, dist = sk.range || 4;
+    if (tgt) {
+      const dx = tgt.x - e.x, dy = tgt.y - e.y, d = Math.hypot(dx, dy) || 1;
+      ux = dx / d; uy = dy / d; dist = Math.min(dist, Math.max(0, d - 0.4));
+    }
+    const hitSet = [];
+    let left = dist;
+    while (left > 0.001) {
+      const s = Math.min(0.3, left);
+      const mv = kwStepVec(walkAt, e.x, e.y, ux, uy, s);
+      if (!mv) break;
+      e.x = mv.x; e.y = mv.y; left -= s;
+      nearMonsters(e.x, e.y, 0.85, castBuf);
+      for (let i = 0; i < castBuf.length; i++) {
+        const m = castBuf[i];
+        if (hitSet.indexOf(m) >= 0) continue;
+        hitSet.push(m); dealTo(pl, m, sk);
+      }
+    }
+    chUpd(e);
+    return hitSet.length;
+  }
+  // Отряд рядом (радиус K_PARTY_R): лечение/баффы/щит — как у «Ролевой» для всего отряда
+  function forParty(pl, fn) {
+    const e = pl.ent;
+    for (const o of players.values()) {
+      if (!o.h || o.h.dead) continue;
+      if (Math.hypot(o.ent.x - e.x, o.ent.y - e.y) > K_PARTY_R) continue;
+      fn(o);
+    }
+  }
+  function castHeal(pl, sk) {
+    forParty(pl, function (o) {
+      const add = o.h.maxHp * (sk.amount || 0.4);
+      o.h.hp = Math.min(o.h.maxHp, o.h.hp + add);
+      evNear(o.ent.x, o.ent.y, MM_EV.HEAL, o.ent.id, Math.round(add));
+    });
+  }
+  function castBuff(pl, sk) {
+    const b = sk.buff || {};
+    forParty(pl, function (o) { FX.heroBuffAdd(o.h, b, b.dur || 6); });
+  }
+  function castShield(pl, sk) {
+    const one = function (o) {
+      o.h.shield = Math.max(o.h.shield || 0, Math.round(o.h.maxHp * (sk.shield || 0.3)));
+      o.h.shieldT = Math.max(o.h.shieldT || 0, sk.dur || 8);
+    };
+    if (sk.party) forParty(pl, one); else one(pl);
+  }
+  // Применить умение/атаку (0x05 CAST): проверки КД/маны — как heroTryCast «Ролевой», эффект — сразу
+  function cast(pl, slotI, tgtId) {
+    const h = pl.h, slot = K_SLOTS[slotI | 0];
+    if (!h || h.dead || !slot || !FX.heroSkill) return false;
+    const sk = FX.heroSkill(h, slot);
+    if (!sk) { evSelf(pl, MM_EV.NOMANA, 0, slotI | 0); return false; }
+    if ((h.cd[slot] || 0) > 0) { evSelf(pl, MM_EV.NOMANA, 1, slotI | 0); return false; }
+    if (sk.mp && h.mp < sk.mp) { evSelf(pl, MM_EV.NOMANA, 2, slotI | 0); return false; }
+    if (sk.mp) h.mp -= sk.mp;
+    const kind = sk.kind;
+    const instant = kind === 'dash' || kind === 'nova' || kind === 'heal' || kind === 'buff' || kind === 'shield';
+    h.cd[slot] = (sk.cd || h.def.basic.cd) / (instant ? 1 : ((h.stats && h.stats.aspd) || 1));
+    const e = pl.ent;
+    let tgt = tgtId ? ents.get(tgtId) : null;
+    if (tgt && (tgt.kind !== 1 || tgt.dead)) tgt = null;
+    let fx = pl.faceX || 0, fy = pl.faceY || 1;
+    if (tgt) { const dx = tgt.x - e.x, dy = tgt.y - e.y, d = Math.hypot(dx, dy) || 1; fx = dx / d; fy = dy / d; }
+    else if (pl.aimAng != null) { fx = Math.cos(pl.aimAng); fy = Math.sin(pl.aimAng); }
+    pl.faceX = fx; pl.faceY = fy;
+    const dr = kwDirOf(fx, fy);
+    if (dr >= 0) e.dir = dr;
+    stat.castN++; pl.actCast++;
+    evNear(e.x, e.y, MM_EV.CAST, e.id, slotI | 0);
+    let hits = 0;
+    if (kind === 'melee' || kind === 'cleave') hits = castMelee(pl, sk, tgt);
+    else if (kind === 'dash') hits = castDash(pl, sk, tgt);
+    else if (kind === 'shot' || kind === 'bolt' || kind === 'volley' || kind === 'fireball') hits = castShoot(pl, sk, tgt);
+    else if (kind === 'nova') hits = castNova(pl, sk);
+    else if (kind === 'heal') castHeal(pl, sk);
+    else if (kind === 'buff') castBuff(pl, sk);
+    else if (kind === 'shield') castShield(pl, sk);
+    if (hits && sk.selfHeal) {                                 // само-лечение от умения (доля HP за попадание)
+      const add = h.maxHp * sk.selfHeal;
+      h.hp = Math.min(h.maxHp, h.hp + add);
+      evSelf(pl, MM_EV.HEAL, e.id, Math.round(add));
+    }
+    return true;
+  }
+
+  // ---- Взаимодействие F (0x05 USE): объекты чанка рядом с героем — костёр/кузница/сундук ----
+  function nearProp(x, y, act, maxD) {
+    const tx = Math.round(x), ty = Math.round(y), cx = tx >> 5, cy = ty >> 5;
+    let best = null, bd = maxD || 2.2;
+    for (let ccy = cy - 1; ccy <= cy + 1; ccy++) for (let ccx = cx - 1; ccx <= cx + 1; ccx++) {
+      const c = cdata.get(ccx * 4096 + ccy);
+      if (!c) continue;
+      const objs = c.objs || [];
+      for (let i = 0; i < objs.length; i++) {
+        const o = objs[i], arr = Array.isArray(o);
+        const k = arr ? o[0] : o.k, ox = arr ? o[1] : o.x, oy = arr ? o[2] : o.y;
+        const def = PROPS[k];
+        if (!def || def.act !== act) continue;
+        const d = Math.hypot(ox - x, oy - y);
+        if (d < bd) { bd = d; best = { k: k, x: ox, y: oy }; }
+      }
+    }
+    return best;
+  }
+  function interact(pl) {
+    const e = pl.ent, h = pl.h;
+    const fire = nearProp(e.x, e.y, 'rest', 2.2);
+    if (fire) {                                                // костёр — отдых: полное здоровье и мана
+      h.hp = h.maxHp; h.mp = h.maxMp; h.dead = false; h.downT = 0;
+      pl.ent.hp = 100;
+      evSelf(pl, MM_EV.REST, 0, 0);
+      evNear(fire.x, fire.y, MM_EV.HEAL, e.id, Math.round(h.maxHp * 0.4));
+      return;
+    }
+    const forge = nearProp(e.x, e.y, 'craft', 2.2);
+    if (forge) { evSelf(pl, MM_EV.FORGE, 0, 0); return; }      // кузница — клиент открывает панель крафта
+    const chest = nearProp(e.x, e.y, 'chest', 2.0);
+    if (chest) {
+      const key = Math.round(chest.x) + ',' + Math.round(chest.y);
+      if (pl.opened[key]) { evSelf(pl, MM_EV.CHEST, 0, 0); return; }
+      pl.opened[key] = 1;
+      const gold = 25 + Math.floor(Math.random() * 35);
+      const m1 = M.mats[Math.floor(Math.random() * M.mats.length) % M.mats.length] || 'iron';
+      const cnt = 1 + Math.floor(Math.random() * 2);
+      withRg(pl, function () {
+        RG.loot.gold += gold;
+        RG.loot.mats[m1] = (RG.loot.mats[m1] || 0) + cnt;
+      });
+      evSelf(pl, MM_EV.CHEST, 1, gold);
+      return;
+    }
+    evSelf(pl, MM_EV.CHEST, 0, 0);                              // рядом нечего взаимодействовать
+  }
+  // Действия клиента 0x05: умение/цель/F/крафт/очко характеристики/выбор умения
+  function doAct(pl, kind, slot, id) {
+    const h = pl.h;
+    if (!h) return;
+    if (kind === MM_ACT.CAST) cast(pl, slot, id);
+    else if (kind === MM_ACT.TARGET) pl.aimEnt = id | 0;
+    else if (kind === MM_ACT.USE) interact(pl);
+    else if (kind === MM_ACT.STAT) {
+      const st = M.statOrder[slot | 0];
+      if (st && FX.heroSpend(h, st)) pl.actUse++;
+    } else if (kind === MM_ACT.ABIL) {
+      const ab = (h.def && h.def.abilities) || [];
+      const a = ab[(id | 0) - 1];
+      if (a && FX.applyAbilityPick(h, a.id, !!slot)) pl.actUse++;
+    } else if (kind === MM_ACT.CRAFT) {
+      const rec = M.recipes[slot | 0];                           // номер рецепта — в поле slot
+      if (!rec) return;
+      let okc = false;
+      withRg(pl, function () { okc = FX.doCraft(rec); });
+      if (okc) { pl.actUse++; evSelf(pl, MM_EV.CRAFT, slot | 0, 0); }
+    }
+  }
+
+  // Вход игрока: opts {id, name, cls, sk?, x?, y?, send(u8), close()}. Возвращает ручку {onData, onClose, player}
   function join(o) {
     o = o || {};
     const pid = ++nextPid;
     const cls = (o.cls && M.classes[o.cls]) ? o.cls : 'warrior';
-    let hero = null, x = o.x, y = o.y, hp = 100, lvl = 1;
+    let hero = null, x = o.x, y = o.y;
     if (!(x >= 0) && store && o.id) { try { hero = store.get(o.id); } catch (e) { hero = null; } }
-    if (hero && !(x >= 0)) { x = hero.x; y = hero.y; hp = hero.hp == null ? 100 : hero.hp; lvl = hero.lvl | 0 || 1; }
+    if (hero && !(x >= 0)) { x = hero.x; y = hero.y; }
     if (!(x >= 0) || !freeSpot(x, y)) { const sp = nearestWalk(M.start.x, M.start.y, 8); x = sp.x; y = sp.y; }
-    const ent = addEnt({ kind: 0, type: M.clsIndex[cls], x: x, y: y, dir: 0, hp: hp, owner: pid });
+    const ent = addEnt({ kind: 0, type: M.clsIndex[cls], x: x, y: y, dir: 0, hp: 100, owner: pid });
     const pl = {
       pid: pid, cid: String(o.id || ('p' + pid)).slice(0, 32), name: String(o.name || ('Герой-' + pid)).slice(0, 24),
-      cls: cls, lvl: lvl, ent: ent, send: o.send || function () {}, close: o.close || function () {},
-      mask: 0, seq: 0, inN: 0, actN: 0, msg: 0,
-      vis: new Map(), sentCh: new Map(), cand: [], buf: [], ownSent: false, chcx: -1, chcy: -1, winB: 0
+      cls: cls, lvl: 1, ent: ent, send: o.send || function () {}, close: o.close || function () {},
+      mask: 0, seq: 0, inN: 0, actN: 0, actCast: 0, actUse: 0, msg: 0, aimAng: null, aimEnt: 0,
+      vis: new Map(), sentCh: new Map(), cand: [], buf: [], ownSent: false, chcx: -1, chcy: -1, winB: 0,
+      h: null, loot: null, kills: 0, questIdx: 0, opened: {}, iframes: 0, faceX: 0, faceY: 1,
+      sentH: [], sentL: [], sentQ: [], bufH: [], bufL: [], bufQ: [], bufD: []
     };
+    heroInit(pl, (hero && hero.data && hero.data.cls === cls) ? hero.data : null, o.sk);
+    ent.hp = MMOD.mmHpPct(pl.h.hp, pl.h.maxHp);
     players.set(pid, pl);
+    syncStats(pl);                                             // полное состояние героя/кошелька/квестов (0x16)
     return {
       id: pl.cid, entId: ent.id, player: pl,
       onData: function (u8) { onData(pl, u8); },
@@ -199,7 +654,7 @@ function kingdomCreate(opt) {
     if (!players.has(pl.pid)) return;
     saveHero(pl);
     players.delete(pl.pid);
-    delEnt(pl.ent);                              // остальные получат 0x13 на ближайшем тике (AOI)
+    delEnt(pl.ent);                                            // остальные получат 0x13 на ближайшем тике (AOI)
     try { pl.close(); } catch (e) { /* уже закрыт */ }
   }
   function onData(pl, u8) {
@@ -211,14 +666,17 @@ function kingdomCreate(opt) {
         const o = MMOD.mmInputUnpack(u8, kIn);
         if (!o) return;
         pl.mask = o.mask; pl.seq = o.seq; pl.inN++;
+        pl.aimAng = o.aim >= 255 ? null : o.aimAng;            // прицел (радианы в осях тайлов) или авто-цель
       } else if (t === MM.ACT) {
         const o = MMOD.mmActUnpack(u8, kAct);
-        if (o) pl.actN++;                        // умения/цель/взять — боевая логика в вехе M8
+        if (!o) return;
+        pl.actN++;
+        doAct(pl, o.kind, o.slot, o.id);                       // умение/цель/F/крафт/очко/выбор умения (M8)
       }
     } catch (e) { stat.badPkts++; }
   }
 
-  // AOI одного клиента: статика чанков (окно 3×3), спавн/деспавн, дельты с LOD, своё подтверждение
+  // AOI одного клиента: статика чанков (окно 3×3), спавн/деспавн, дельты с LOD, своё подтверждение, статы 0x16
   function aoiStep(pl) {
     const e = pl.ent, pcx = Math.floor(e.x) >> 5, pcy = Math.floor(e.y) >> 5;
     // 1. Статика 0x15: чанки окна 3×3 вокруг героя (пришли один раз; вне кольца 2 — забываем и пришлём снова)
@@ -244,7 +702,8 @@ function kingdomCreate(opt) {
       pl.ownSent = true;
       sendTo(pl, MMOD.mmSpawnPack(e.id, e.type, e.x, e.y, e.hp, K_F_OWN | K_F_HERO));
     }
-    // 2. Видимое окно: сущности чанков радиуса K_AOI, ближние первыми, лимит K_MAX_ENT (с гистерезисом)
+    // 2. Видимое окно: сущности чанков радиуса K_AOI, ближние первыми, лимит K_MAX_ENT (с гистерезисом);
+    //    павшие монстры из окна убираются (деспавн), при респавне придут заново спавном
     const cand = pl.cand; cand.length = 0;
     for (let cy = pcy - K_AOI; cy <= pcy + K_AOI; cy++) {
       if (cy < 0 || cy >= CH) continue;
@@ -255,6 +714,7 @@ function kingdomCreate(opt) {
         const ring = Math.max(Math.abs(cx - pcx), Math.abs(cy - pcy));
         for (const o of set) {
           if (o.owner === pl.pid) continue;      // свой герой — только через 0x10
+          if (o.kind === 1 && o.dead) continue;  // павший монстр скрыт до респавна
           const dx = o.x - e.x, dy = o.y - e.y, d2 = dx * dx + dy * dy;
           cand.push({ e: o, ring: ring, sc: pl.vis.has(o.id) ? d2 : d2 + K_HYST });
         }
@@ -292,17 +752,48 @@ function kingdomCreate(opt) {
       s.x = qx; s.y = qy; s.dir = o.dir; s.hp = o.hp;
     }
     if (bn) sendTo(pl, MMOD.mmDeltaPack(pl.buf, bn));
-    // 4. Подтверждение своего героя 0x10 (2 Гц): по нему клиент сверяет предсказание
+    // 4. Подтверждение своего героя 0x10 (2 Гц): по нему клиент сверяет предсказание; res — мана %
     if (tick % K_SELF_T === 0) {
-      sendTo(pl, MMOD.mmSelfPack(pl.seq & 255, e.x, e.y, e.hp | 0, 100, e.dir, (pl.mask & 15) ? 1 : 0));
+      sendTo(pl, MMOD.mmSelfPack(pl.seq & 255, e.x, e.y, e.hp | 0,
+        MMOD.mmHpPct(pl.h.mp, pl.h.maxMp), e.dir, (pl.mask & 15) ? 1 : 0));
     }
+    // 5. Статы 0x16: только изменившиеся записи (герой / кошелёк / квесты)
+    if ((tick + pl.pid) % 3 === 0) syncStats(pl);             // ≈7 Гц, разнос по тикам между игроками
   }
 
   function step(dt) {
     const t0 = process.hrtime.bigint();
     dt = dt || K_DT;
     tick++; time += dt;
-    // 1. Движение героев по маске ввода: одинаковый dt — клиент предсказывает своё положение так же
+    // 1. Таймеры героев: неуязвимость, КД умений, баффы/щит, падение и регенерация (как updateHeroes «Ролевой»)
+    for (const pl of players.values()) {
+      const h = pl.h, e = pl.ent;
+      if (pl.iframes > 0) pl.iframes -= dt;
+      for (let i = 0; i < K_SLOTS.length; i++) { const sl = K_SLOTS[i]; if (h.cd[sl] > 0) h.cd[sl] -= dt; }
+      if (h.buffs && h.buffs.length) {
+        let gone = false;
+        for (let i = h.buffs.length - 1; i >= 0; i--) {
+          h.buffs[i].t -= dt;
+          if (h.buffs[i].t <= 0) { h.buffs.splice(i, 1); gone = true; }
+        }
+        if (gone) FX.heroRecalc(h, false);                     // бафф кончился — броня/урон/реген пересчитаны
+      }
+      if (h.shieldT > 0) { h.shieldT -= dt; if (h.shieldT <= 0) { h.shieldT = 0; h.shield = 0; } }
+      if (h.dead) {                                            // павший герой встаёт через K_HERO_DOWN (60% HP)
+        h.downT -= dt;
+        if (h.downT <= 0) {
+          h.dead = false; h.hp = Math.round(h.maxHp * 0.6); h.mp = Math.round(h.maxMp * 0.5);
+          pl.iframes = 1;
+          evNear(e.x, e.y, MM_EV.UP, e.id, 0);
+        }
+      } else {
+        const regenMp = 1.1 + (pl.cls === 'mage' ? 1.4 : pl.cls === 'cleric' ? 1.0 : 0);
+        h.mp = Math.min(h.maxMp, h.mp + regenMp * dt);
+        h.hp = Math.min(h.maxHp, h.hp + (0.35 + ((h.stats && h.stats.regen) || 0)) * dt);
+      }
+      e.hp = MMOD.mmHpPct(h.hp, h.maxHp);
+    }
+    // 2. Движение героев по маске ввода: одинаковый dt — клиент предсказывает своё положение так же
     for (const pl of players.values()) {
       if (!(pl.mask & 15)) continue;
       const e = pl.ent, mv = kwMove(walkAt, e.x, e.y, pl.mask, M.classes[pl.cls].speed, dt);
@@ -310,20 +801,22 @@ function kingdomCreate(opt) {
       e.x = mv.x; e.y = mv.y;
       const d = kwDirOf(mv.mx, mv.my);
       if (d >= 0) e.dir = d;
+      const l = Math.hypot(mv.mx, mv.my) || 1;
+      pl.faceX = mv.mx / l; pl.faceY = mv.my / l;
       chUpd(e);
     }
-    // 1b. Монстры: LOD (active/simulated/dormant), агр, dead reckoning — до AOI, чтобы дельты ушли с новой позицией
+    // 3. Монстры: LOD (active/simulated/dormant), агр, dead reckoning и удары по героям — до AOI
     monAi.step(dt, tick);
-    // 2. AOI, спавн/деспавн, дельты, своё подтверждение
+    // 4. AOI, спавн/деспавн, дельты, своё подтверждение, статы 0x16
     for (const pl of players.values()) aoiStep(pl);
-    // 3. Сохранение героев (5 с)
+    // 5. Сохранение героев (5 с)
     if (store && tick % K_SAVE_T === 0) for (const pl of players.values()) saveHero(pl);
-    // 4. Метрики тика
+    // 6. Метрики тика
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     tickMs.push(ms); if (tickMs.length > 1200) tickMs.shift();
-    // 5. Стоп-краны: раз в секунду сверяем трафик на бота и средний тик
+    // 7. Стоп-краны: раз в секунду сверяем трафик на бота и средний тик
     govStep();
-    // 6. Хуки после тика (in-process боты: разбирают пакеты и шлют ввод на следующий тик)
+    // 8. Хуки после тика (in-process боты: разбирают пакеты и шлют ввод на следующий тик)
     for (let i = 0; i < hooks.length; i++) hooks[i](dt);
     return ms;
   }
@@ -377,7 +870,8 @@ function kingdomCreate(opt) {
       bpsBot: (np && time > 0) ? stat.bytesOut / time / np : 0, pktBot: (np && time > 0) ? stat.pktsOut / time / np : 0,
       gov: govLvl, govBps: govBps, govTick: govTick, lod: lodArr.slice(), lodMon: lodMon.slice(), maxEnt: maxEnt,
       monN: monAi.count(), monActive: ms.active, monSim: ms.sim, monDorm: ms.dorm,
-      monMoves: ms.moves, monRepick: ms.repick, monResp: ms.resp,
+      monMoves: ms.moves, monRepick: ms.repick, monResp: ms.resp, monWind: ms.wind, monHits: ms.hits,
+      casts: stat.castN, hits: stat.hitN, kills: stat.killN, hurts: stat.hurtN, levels: stat.expN,
       heapMB: Math.round(mu.heapUsed / 10485.76) / 100, rssMB: Math.round(mu.rss / 10485.76) / 100
     };
   }
@@ -395,6 +889,6 @@ function kingdomCreate(opt) {
 module.exports = {
   kingdomCreate: kingdomCreate, kwMove: kwMove, kwDirOf: kwDirOf, kwWalkDecode: kwWalkDecode,
   K_TICK: K_TICK, K_DT: K_DT, K_AOI: K_AOI, K_MAX_ENT: K_MAX_ENT, K_LOD: K_LOD, K_F_OWN: K_F_OWN, K_F_HERO: K_F_HERO,
-  K_LOD_LIGHT: K_LOD_LIGHT, K_LOD_MON: K_LOD_MON, K_LOD_MON_LIGHT: K_LOD_MON_LIGHT,
-  K_MAX_ENT_LIGHT: K_MAX_ENT_LIGHT, K_GOV_BPS: K_GOV_BPS, K_GOV_TICK: K_GOV_TICK
+  K_LOD_LIGHT: K_LOD_LIGHT, K_LOD_MON: K_LOD_MON, K_LOD_MON_LIGHT: K_LOD_MON_LIGHT, K_HERO_DOWN: K_HERO_DOWN,
+  K_PARTY_R: K_PARTY_R, K_MAX_ENT_LIGHT: K_MAX_ENT_LIGHT, K_GOV_BPS: K_GOV_BPS, K_GOV_TICK: K_GOV_TICK
 };

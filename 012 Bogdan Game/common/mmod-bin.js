@@ -15,6 +15,40 @@ const MM_POS_K = 4;                              // квант позиции: 1
 const MM_POS_MAX = 65535 / MM_POS_K;             // предел координаты в тайлах (~16 383)
 const MM_D_HP = 0x01;                            // флаг записи дельты: есть hp (uint8, %)
 const MM_D_INST = 0x80;                          // флаг записи дельты: позиция — int8-сдвиг от прошлой (lx/ly)
+// C→S 0x05: вид действия (slot — номер слота/рецепта/характеристики, id — цель/вид умения)
+const MM_ACT = {
+  CAST: 1,                                       // умение: slot 0 basic / 1 Q / 2 E / 3 R, id — цель (0 = по прицелу/ближайший)
+  TARGET: 2,                                     // захват цели: id сущности (0 — снять)
+  USE: 3,                                        // действие F (костёр — отдых, кузница, сундук)
+  CRAFT: 4,                                      // крафт: slot — номер рецепта в RECIPES
+  STAT: 5,                                       // очко характеристики: slot — номер в RPG_STATS (str/dex/int/vit)
+  ABIL: 6                                        // выбор умения: slot 0 — выучить / 1 — усилить, id — номер в пуле класса + 1
+};
+// S→C 0x14: события боя и мира (id — сущность/номер, val — величина)
+const MM_EV = {
+  HIT: 1,                                        // удар по монстру: id монстра, val — урон
+  KILL: 2,                                       // монстр убит: id монстра
+  HURT: 3,                                       // урон герою: id героя, val — урон
+  DOWN: 4,                                       // герой пал: id героя
+  UP: 5,                                         // герой встал: id героя
+  LVL: 6,                                        // новый уровень: id героя, val — уровень
+  CAST: 7,                                       // применение умения: id сущности, val — слот 0..3
+  HEAL: 8,                                       // лечение: id героя, val — сколько HP
+  CRAFT: 9,                                      // рецепт создан: id — номер рецепта
+  NOMANA: 10,                                    // отказ умения: id — причина (0 нет слота/1 КД/2 мана), val — слот
+  REST: 11,                                      // отдых у костра: здоровье и мана полные
+  QUEST: 12,                                     // квест выполнен: id — номер квеста
+  CHEST: 13,                                     // сундук: id 1 — открыт (val — золото), id 0 — пуст/нечего
+  FORGE: 14                                      // рядом кузница — открыть панель крафта
+};
+// S→C 0x16: вид пакета статов и теги записей (k — тег, v — значение)
+const MM_ST_KIND = { HERO: 1, LOOT: 2, QUEST: 3 };
+const MM_ST = {
+  LVL: 1, XP: 2, XPN: 3, HP: 4, MP: 5, MHP: 6, MMP: 7, STR: 8, DEX: 9, INT: 10, VIT: 11, PTS: 12, ABIL: 13,
+  SQ: 14, SE: 15, SR: 16,                         // умения слотов Q/E/R: (номер в пуле класса + 1) << 4 | ранг (0 — пусто)
+  GW: 17, GA: 18,                                 // экипировка: оружие/броня — номер в ITEMS + 1 (0 — нет)
+  DEAD: 19, DOWN: 20                              // пал (0/1), секунд до возврата
+};
 function mmCl(v, a, b) { return v < a ? a : v > b ? b : v; }
 
 // ---- UTF-8 без аллокаций (текст чата, RLE-строка чанка) ----
@@ -365,7 +399,8 @@ function mmSquadUnpack(buf, out) {
 // ---- Node (сервер/тесты): те же функции через require ----
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    MMOD_PROTO: MMOD_PROTO, MM: MM, MM_POS_K: MM_POS_K, MM_POS_MAX: MM_POS_MAX, MM_D_HP: MM_D_HP, MM_D_INST: MM_D_INST,
+    MMOD_PROTO: MMOD_PROTO, MM: MM, MM_ACT: MM_ACT, MM_EV: MM_EV, MM_ST: MM_ST, MM_ST_KIND: MM_ST_KIND,
+    MM_POS_K: MM_POS_K, MM_POS_MAX: MM_POS_MAX, MM_D_HP: MM_D_HP, MM_D_INST: MM_D_INST,
     mmW: mmW, mmR: mmR, mmWOut: mmWOut, mmPropIdx: mmPropIdx,
     mmPosEnc: mmPosEnc, mmPosDec: mmPosDec, mmAngEnc: mmAngEnc, mmAngDec: mmAngDec, mmHpPct: mmHpPct, mmHpNib: mmHpNib,
     mmInputPack: mmInputPack, mmInputUnpack: mmInputUnpack, mmActPack: mmActPack, mmActUnpack: mmActUnpack,

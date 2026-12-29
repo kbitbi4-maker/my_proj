@@ -1,7 +1,10 @@
 /* ===================== ЗАГРУЗКА МИРА «РОЛЕВОЙ» ДЛЯ СЕРВЕРА (server/rpg-map.js) ===================== */
 // Сервер переиспользует клиентскую логику «Ролевой»: скрипты rpg/index.html выполняются в песочнице Node
 // (как в test/rpg-check.js), из неё берутся карта (mapToJSON v3: чанки 32×32, спавны, старт), проходимость
-// тайлов (TILE_LEGEND + tileWalk) и таблицы (RPG_PROPS, HERO_CLASSES, MON_ORDER).
+// тайлов (TILE_LEGEND + tileWalk), таблицы (RPG_PROPS, HERO_CLASSES, MONSTERS, ITEMS, RECIPES, QUESTS,
+// MATERIALS, RPG_PROGRESS) и функции боя/прогресса (fx: heroNew/heroRecalc/heroGainXp/giveReward/doCraft/
+// questCheck/heroSkill/abilScale/rpgHitR…). Функции героя чистые (работают с объектом героя), функции
+// добычи/крафта/квестов читают rg песочницы — шард на время вызова подставляет в RG героя игрока (kingdom.js).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -80,20 +83,33 @@ function rpgMapLoad(mapName) {
   const hc = E('HERO_CLASSES'), classes = {}, clsIndex = {};
   let ci = 0;
   for (const id in hc) { classes[id] = { name: hc[id].name, speed: hc[id].speed || 5.8 }; clsIndex[id] = ci++; }
-  // Типы монстров: 16 + номер в MON_ORDER; таблица MONSTERS — HP/урон/скорость/дальность/вид для ИИ шарда
+  // Типы монстров: 16 + номер в MON_ORDER; таблица MONSTERS «Ролевой» целиком (hp/dmg/speed/range/keep/kind/
+  // atkCd/windup/xp/gold/loot/undead/proj/pspeed/raise) — её читают ИИ шарда и бой (server/ai.js, kingdom.js)
   const mo = E('MON_ORDER'), monType = {}, MON = E('MONSTERS'), monsters = {};
   for (let i = 0; i < mo.length; i++) {
     monType[mo[i]] = 16 + i;
-    const d = MON[mo[i]] || {};
-    monsters[mo[i]] = { name: d.name || mo[i], hp: d.hp || 40, dmg: d.dmg || 5, speed: d.speed || 3,
-      range: d.range || 1.25, keep: d.keep || 4.2, kind: d.kind || 'melee', atkCd: d.atkCd || 1.5 };
+    const d = MON[mo[i]];
+    monsters[mo[i]] = d || { name: mo[i], hp: 40, dmg: 5, speed: 3, range: 1.25, keep: 4.2, kind: 'melee', atkCd: 1.5 };
   }
+  // Таблицы и функции боя/прогресса «Ролевой» (M8: бой, опыт/уровни, умения, крафт, квесты на шарде)
+  const items = E('ITEMS'), recipes = E('RECIPES'), quests = E('QUESTS'), mats = E('MATERIALS');
+  const fx = {
+    xpNeed: E('xpNeed'), heroNew: E('heroNew'), heroStats: E('heroStats'), heroRecalc: E('heroRecalc'),
+    heroGainXp: E('heroGainXp'), heroSpend: E('heroSpend'), heroEquip: E('heroEquip'), heroMitigate: E('heroMitigate'),
+    heroSkill: E('heroSkill'), heroBuffAdd: E('heroBuffAdd'), heroBuffSum: E('heroBuffSum'),
+    abilityDef: E('abilityDef'), abilScale: E('abilScale'), abilChoices: E('abilChoices'),
+    applyAbilityPick: E('applyAbilityPick'), giveReward: E('giveReward'), doCraft: E('doCraft'),
+    questCheck: E('questCheck'), lootCan: E('lootCan'), recipeHero: E('recipeHero'), rpgHitR: E('rpgHitR')
+  };
   return {
     name: json.name || mapName, W: json.w, H: json.h, chunks: json.chunks,
     spawns: json.spawns || [], start: json.start || { x: 1, y: 1 },
-    propIds: Object.keys(E('RPG_PROPS')),
-    walkCh: walkCh, classes: classes, clsIndex: clsIndex, monType: monType,
+    propIds: Object.keys(E('RPG_PROPS')), props: E('RPG_PROPS'),
+    walkCh: walkCh, classes: classes, clsIndex: clsIndex, monType: monType, heroDefs: hc,
     monsters: monsters, monOrder: mo.slice(),
+    items: items, itemIds: Object.keys(items), recipes: recipes, quests: quests, mats: Object.keys(mats),
+    progress: E('RPG_PROGRESS'), statOrder: E('RPG_STATS').map(function (s) { return s.id; }),
+    slots: E('ABIL_SLOTS'), fx: fx, RG: E('rg'),
     loadMs: Date.now() - t0
   };
 }

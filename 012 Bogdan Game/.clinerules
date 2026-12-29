@@ -25,6 +25,8 @@ common/               ОБЩЕЕ для обоих режимов (имена г
                       publish с флагом retain, его использует объявление адреса шарда),
                       проба LAN-IP, разбор ICE-кандидатов, утилиты диагностики
   mmod-bin.js         БИНАРНЫЙ ПРОТОКОЛ ММО (этап 2, `MMOD_PROTO=1`): `MM` (коды 0x01/0x05 клиент→сервер, 0x10..0x18 сервер→клиент),
+                      `MM_ACT` (CAST/TARGET/USE/CRAFT/STAT/ABIL — виды 0x05), `MM_EV` (HIT/KILL/HURT/DOWN/UP/LVL/CAST/HEAL/CRAFT/NOMANA/REST/QUEST/CHEST/FORGE — виды 0x14),
+                      `MM_ST` (теги 0x16: LVL..DOWN, SQ/SE/SR — умения, GW/GA — экипировка), `MM_ST_KIND` (HERO/LOOT/QUEST),
                       `MM_POS_K=4` (позиция uint16 в 1/4 тайла), varint LEB128, UTF-8 без аллокаций; `mmInputPack/Unpack`,
                       `mmActPack/Unpack`, `mmSelfPack/Unpack`, `mmDeltaPack/Unpack`, `mmSpawnPack/Unpack`, `mmDespawnPack/Unpack`,
                       `mmEventPack/Unpack`, `mmChunkPack/Unpack`, `mmStatsPack/Unpack`, `mmChatPack/Unpack`, `mmSquadPack/Unpack`,
@@ -71,18 +73,32 @@ models/hero_enemy.js blueSword/blueArcher — те же кадры воина/л
   models/mon_*.js     11 монстров (14x16…18x20, scale 2; necromancer поднимает зомби/скелетов) + mon_skeleton_hd.js (56x64, scale 0.5)
   models/boss_*.js    4 босса (20x24, scale 3)
 mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ (страница шарда; работает по file:// и с GitHub Pages)
-  index.html          лобби (имя, герой-класс, карта; строка «ШАРД» #mmUrlRow скрыта, пока адрес подставлен) + canvas 800x450; скрипты: common/*, mmod-bin.js,
-                      rpg/js/core.js, модели «Ролевой» (terrain/props/hero/mon/boss), rpg/js/data.js, preset.js,
-                      world.js, render.js, затем js/client.js, js/render.js, js/main.js
-  js/client.js        MMO_VERSION, MMO_IN_T=1/15, MMO_HERO_R=0.3, MMO_SNAP_ERR=1.25, MMO_DIRS, MMO_MAPS (war 512², level2 256²):
-                      mmo (состояние), mmoConnect({url,id,name,cls,map})/mmoClose/mmoSend/mmoAct, mmoRecv (0x10/0x11/0x12/0x13/0x15),
-                      mmoMapReset/mmoChunkIn (чанк 0x15 → map.cd+map.objects ленивой карты v3 + проходимость mmoWalkAt),
-                      mmoWalkDecode/mmoMove/mmoDirOf (копии kwWalkDecode/kwMove/kwDirOf шарда), mmoStep (ввод 15 Гц, предсказание,
-                      интерполяция чужих, метрики), mmoEntDef/mmoEntNew (тип 0..3 = герой по mmoClsList, 16+i = MON_ORDER[i]),
-                      mmoSyncSelf (сверка с 0x10 по истории своей позиции с поправкой на rtt/2)
+  index.html          лобби (имя, герой-класс, стартовое умение #mmoSk, карта; строка «ШАРД» #mmUrlRow скрыта, пока адрес подставлен) + canvas 800x450; скрипты: common/{util,sprite,ui,audio,net-transport,mmod-bin}.js,
+                      rpg/js/core.js, модели «Ролевой» (terrain/props/hero/mon/boss), rpg/js/{data,preset,party,world,render}.js,
+                      затем js/client.js, js/touch.js, js/ui.js, js/render.js, js/main.js
+  js/client.js        MMO_VERSION, MMO_IN_T=1/15, MMO_HERO_R=0.3, MMO_SNAP_ERR=1.25, MMO_DIRS, MMO_SLOTS/MMO_SLOT_KEYS,
+                      MMO_SLOT_BINDS/MMO_BIND_NAME (назначение ЛКМ/ПКМ), MMO_MAPS (war 512², level2 256²), MMO_HERO_DOWN=10:
+                      mmo (состояние: hero/loot/quest/target/aim/held/mouse/mouseBind/touch/menu/btns/fx/floats/near), mmoConnect({url,id,name,cls,sk,map})/mmoClose/mmoSend/mmoAct,
+                      mmoRecv (0x10/0x11/0x12/0x13/0x14/0x15/0x16), mmoMapReset/mmoChunkIn (чанк 0x15 → map.cd+map.objects ленивой карты v3 + проходимость mmoWalkAt + миникарта mmoMiniChunk/mmoMiniInit),
+                      mmoWalkDecode/mmoMove/mmoDirOf (копии шарда), mmoScreenDir/mmoMouseTile (экран ↔ тайлы), mmoStep (прицел, ввод 15 Гц
+                      маской в осях тайлов, предсказание, автоатака/умения по удержанию mmoAutoCast, интерполяция чужих, подсказка F mmoNearAct, метрики),
+                      mmoEntDef/mmoEntNew (тип 0..3 = герой по mmoClsList, 16+i = MON_ORDER[i]), mmoSyncSelf (сверка с 0x10 по истории позиции),
+                      герой/прогресс: mmoHeroMake (heroNew «Ролевой»), mmoHeroApply/mmoLootApply/mmoQuestApply (0x16: уровень, опыт, HP/мана, статы,
+                      очки, умения, экипировка, кошелёк, квесты), mmoSkill (умение слота с рангом), события 0x14 → mmoEv (цифры урона mmoFloat,
+                      кольца mmoFx, сообщения mmoSay, звук rsfx), действия: mmoCast (КД/мана предсказываются локально),
+                      mmoSelect/mmoTargetEnt/mmoNearestMonster, mmoInteract (F), mmoSpend, mmoCraft, mmoPickAbil, mmoMoveMask
+  js/touch.js         сенсорное управление как в «Ролевой»: MMO_TOUCH (mv 124/322, aim 694/322, 8 кнопок: Q E R УД F ГЕ УМ II),
+                      mmoTouchDown/Move/Up, mmoTouchStick/Vec, mmoTouchBtnAct/State, mmoTouchReset (mmo.touch.on включается касанием,
+                      гаснет при движении мыши)
+  js/ui.js            HUD и панели (кнопки в mmo.btns, клик → mmoUiAct): mmoDrawHud (герой+HP/мана/опыт, умения ПРОБЕЛ/Q/E/R с КД,
+                      кошелёк, квест, сообщения, подсказка F, счётчики мира, миникарта с точками), панели mmoDrawPanelChar (C — статы с «+»),
+                      mmoDrawPanelAbil (T — выбор умения/ранг, горячие клавиши 1–4), mmoDrawPanelCraft (V — 18 рецептов, чужой класс/нехватка),
+                      mmoDrawPanelQuests (J), mmoDrawPanelPause (Esc), mmoDrawPanelMouse (назначение ЛКМ/ПКМ), mmoDrawPanelSettings
+                      (полный экран/звук), mmoDrawMenus, mmoUiAct, mmoDrawTouchUI/mmoDrawTouchStick
   js/render.js        mmoRender (drawTerrain/mapQueryObjs/propGeom+drawPropGeom/propModelId «Ролевой»; сущности — drawSpriteEnt
-                      в общем списке rpgDrawBuf по rpgObjCmp; кольцо своего героя, полосы HP, крыша своей группы скрывается),
-                      mmoDrawHud, mmoDrawWait, mmoDrawTitle, mmoCamUpdate
+                      в общем списке rpgDrawBuf по rpgObjCmp: кадр удара, вспышка, кольцо своего героя и цели mmoTargetRing, полосы HP,
+                      крыша группы героя скрывается), mmoDrawFx (кольца и цифры урона), вспышка урона по краям, mmoDrawHud → панели → тач,
+                      mmoDrawWait, mmoDrawTitle, mmoCamUpdate, mmoLeadRing, mmoHpBar
   js/main.js          mmoInit/mmoFrame (цикл), адрес шарда клиент находит сам: MMO_SHARD_DEF (`wss://bogdanmmo.serveousercontent.com` — так serveo выдаёт зарегистрированный поддомен bogdanmmo,
                       `wss://bogdanmmo.serveo.net` запасной) → объявление живого туннеля в мини-MQTT (MMO_SHARD_TOPIC `mmo3/shard/bogdanmmo`,
                       пишет server/pub.js: `{url,map,t}`; старше MMO_SHARD_AGE=120 с отбрасывается; работает и для случайного
@@ -91,8 +107,11 @@ mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ (страница ш
                       автоповтор круга через MMO_SHARD_POLL=15 с, строка «ШАРД» при этом открыта), mmoShardMqStart/mmoShardAddr
                       (подписка на объявление, адрес пробуется сразу), mmoShardOpt — обрыв сокета в бою → панель
                       «переподключение…» и новый круг через 2,5 с (Esc/выход в лобби — mmoShardOpt=null, без автоповтора),
-                      лобби: mmoLobbyBuild/mmoPickCls/mmoLobbyOpen/mmoGo (localStorage mmo_name/mmo_cls/mmo_map/mmo_id — постоянный
-                      id героя для хранилища шарда), ввод: mmoKeyDown/mmoKeyUp (WASD/стрелки = маска 1/2/4/8, Esc — выход к лобби)
+                      лобби: mmoLobbyBuild/mmoSkSync/mmoPickCls/mmoLobbyOpen/mmoGo (localStorage mmo_name/mmo_cls/mmo_map/mmo_id/mmo_sk_<cls>,
+                      полный экран mmoFullscreenOn/mmoFsToggle, назначение мыши mmoBindLoad/mmoBindCycle + localStorage mmo_mousebind),
+                      ввод: mmoKeyDown/mmoKeyUp (WASD/стрелки — экранные оси → маска, ПРОБЕЛ — атака, Q/E/R — умения, C/T/V/J — панели,
+                      F — действие, Esc — меню/закрыть, M — звук), mmoPointerDown/Move/Up (клик по кнопке панели, по врагу — цель+удар,
+                      мышь — прицел, тач → mmoTouch*), mmoPickMonster, mmoCanvasPos, mmoMenuToggle, mmoKeysClear
 test/headless-check.js  автопроверки логики «ДИНО» в Node (заглушки canvas)
 test/net-check.js       сетевая «петля» «ДИНО»: 2 экземпляра с фальшивым DataChannel
 test/balance-sim.js     бот-симулятор баланса «ДИНО» (3 профиля реакции)
@@ -102,25 +121,49 @@ test/mmod-check.js      протокол ММО (M4): размеры пакет�
 test/server-check.js    шард ММО (M5): 10 ботов in-process, 0 рассинхронов, трафик/тик, AOI, хранилище, живой WebSocket
 test/server-load.js     нагрузка шарда ММО (M6): 150 ботов 30 с — трафик ≤1,2 КБ/с, тик ≤8 мс, 0 рассинхронов, стоп-краны
 test/server-ai.js       ИИ монстров шарда (M7): таблица MONSTERS, LOD active/simulated/dormant, агр, dead reckoning, респавн, 150 ботов + монстры
+test/server-fight.js    бой и прокачка шарда (M8): герой «Ролевой» на сервере, урон/смерть/награда, квесты, уровни, очки,
+                        выбор умений, крафт, умение Q, F (костёр/сундук), падение героя, респавн монстра, хранилище, боты
+test/mmod-client.js     БРАУЗЕРНЫЙ MMO-клиент без браузера: скрипты mmod/index.html в песочнице + фальшивый WebSocket к шарду
+                        in-process — вход/0x16, движение с предсказанием, бой по ПРОБЕЛУ, уровень, панели, тач-джойстик
 test/lib/load-dino.js   загрузчик скриптов «ДИНО» по dino/index.html
 server/                 ШАРД ММО на Node.js (без npm-зависимостей; сервер шлёт бинарные пакеты common/mmod-bin.js)
   rpg-map.js          rpgMapLoad('war'|'level2'): песочница Node со скриптами rpg/index.html → карта mapToJSON v3
-                      (чанки 32×32, spawns, start), walkCh (символ легенды → проходимость), propIds, classes, clsIndex, monType,
-                      monsters/monOrder (таблица MONSTERS: hp/dmg/speed/range/keep/kind/atkCd)
+                      (чанки 32×32, spawns, start), walkCh (символ легенды → проходимость), propIds/props (RPG_PROPS с act),
+                      classes/heroDefs (HERO_CLASSES), clsIndex, monType, monsters/monOrder (таблица MONSTERS целиком),
+                      items/itemIds, recipes, quests, mats (порядок MATERIALS), progress (RPG_PROGRESS), statOrder (RPG_STATS),
+                      slots (ABIL_SLOTS), RG (объект rg песочницы) и fx — функции «Ролевой»: xpNeed, heroNew, heroStats, heroRecalc,
+                      heroGainXp, heroSpend, heroEquip, heroMitigate, heroSkill, heroBuffAdd/Sum, abilityDef, abilScale, abilChoices,
+                      applyAbilityPick, giveReward, doCraft, questCheck, lootCan, recipeHero, rpgHitR
   kingdom.js          kingdomCreate({map, store}) → join/step/start/stop/stats/onStep/players/ents/mon/walkAt; 20 Гц; kwMove/kwDirOf/
-                      kwWalkDecode; константы K_AOI=3, K_MAX_ENT=48, K_LOD=[2,5,12] (10/4/1,7 Гц), K_LOD_MON=[5,8,12] (дельты
+                      kwWalkDecode/kwStepVec; константы K_AOI=3, K_MAX_ENT=48, K_LOD=[2,5,12] (10/4/1,7 Гц), K_LOD_MON=[5,8,12] (дельты
                       монстров 4/2,5/1,7 Гц; в стоп-кране K_LOD_MON_LIGHT=[5,10,15]), K_HYST=225, K_SELF_T=10, K_SAVE_T=100,
-                      K_F_OWN/K_F_HERO; стоп-краны: K_LOD_LIGHT=[3,5,10], K_MAX_ENT_LIGHT=32, K_GOV_BPS=1536, K_GOV_TICK=8 (govStep раз в с:
+                      K_F_OWN/K_F_HERO, K_HERO_DOWN=10 (падение героя), K_PARTY_R=8 (отряд: лечение/баффы/щит рядом), K_IFRAMES=0.32,
+                      K_SLOTS=['basic','q','e','r']; стоп-краны: K_LOD_LIGHT=[3,5,10], K_MAX_ENT_LIGHT=32, K_GOV_BPS=1536, K_GOV_TICK=8 (govStep раз в с:
                       худший клиент > 1,5 КБ/с без чанков или тик > 8 мс → gov=1; возврат после 3 спокойных секунд);
+                      БОЙ И ПРОКАЧКА (M8): герой игрока — heroNew «Ролевой» (heroInit/heroRecalc, прогресс из data хранилища),
+                      действия 0x05 doAct: CAST (cast → castMelee/castShoot/castNova/castDash/castHeal/castBuff/castShield по таблице умений,
+                      КД/мана как heroTryCast), TARGET (запоминается aimEnt), USE (interact: nearProp — костёр 'rest' полное HP/мана,
+                      кузница 'craft' → событие FORGE, сундук 'chest' — золото+материал раз на игрока, pl.opened), CRAFT (doCraft),
+                      STAT (heroSpend), ABIL (applyAbilityPick); hurtMonster (благо ×1.5 по нежити, крит ×1.75, stun/slow),
+                      killMon → ai.kill + rewardKill (withRg: RG.heroes/RG.loot игрока → giveReward/questCheck), hurtHero
+                      (heroMitigate, щит, i-frames) → heroDown; таймеры героя в step: КД, баффы, щит, падение 10 с → 60% HP,
+                      реген маны/HP как в «Ролевой»; события 0x14 evNear/evSelf; пакеты 0x16 syncStats (раз в 3 тика, разнос по pid,
+                      только изменившиеся записи: kind HERO — LVL/XP/XPN/HP/MP/MHP/MMP/STR/DEX/INT/VIT/PTS/ABIL/SQ/SE/SR/GW/GA/DEAD/DOWN,
+                      LOOT — золото + материалы, QUEST — номер квеста и убийства); павшие монстры скрыты из AOI до респавна;
+                      saveHero — прогресс в data (JSON: уровень, опыт, статы, умения, экипировка, золото, материалы, квесты, сундуки);
                       stats(): spawns/despawns/aoiAvg/bpsBot/pktBot/gov/govBps/govTick/lod/lodMon/maxEnt/monN/monActive/monSim/monDorm/
-                      monMoves/monRepick/monResp/heapMB/rssMB
-  ai.js               aiCreate({M, walkAt, move, dirOf, chUpd, ents, players, aoi, gov()}) → add/step/kill/defOf/count/list/table/stats —
-                      ИИ монстров шарда (M7): LOD active (игрок ≤ K_AOI чанков: 20 Гц, агр K_MON_AGGRO=14, шаг kwMove) / simulated
+                      monMoves/monRepick/monResp/monWind/monHits/casts/hits/kills/hurts/levels/heapMB/rssMB
+  ai.js               aiCreate({M, walkAt, move, dirOf, chUpd, ents, players, aoi, gov(), hit(e, pl, def)}) → add/step/kill/defOf/count/list/table/stats —
+                      ИИ монстров шарда (M7/M8): LOD active (игрок ≤ K_AOI чанков: 20 Гц, агр K_MON_AGGRO=14, шаг kwMove,
+                      удар: замах windup → strike → opt.hit → rec 0.3 с, КД atkCd; оглушение e.stun, замедление e.slow ×0.5) / simulated
                       (≤ K_MON_SIM_R=6 чанков: 2 Гц, K_MON_SIM_T=10 тиков, в стоп-кране 1 Гц, блуждание K_MON_WANDER=4.5 у спавн-точки) /
                       dormant (стоит на спавн-точке, таймер респавна K_MON_RESPAWN=20 с); поводок K_MON_LEASH=26; dead reckoning:
-                      цель раз в K_MON_TGT=20 тиков, при застревании K_MON_STUCK=0.6 с — пересчёт сразу
+                      цель раз в K_MON_TGT=20 тиков (павший герой — не цель, e.tpl — игрок-цель), при застревании K_MON_STUCK=0.6 с —
+                      пересчёт сразу; e.hpCur — настоящее HP (e.hp — процент для пакетов)
   ws.js               wsListen({port, host, onConn(conn, req, url), status}) — свой RFC 6455 (http+crypto), /status
-  store.js            storeOpen(file) → {kind:'sqlite'|'json', get, put, count, close}; герой {id,name,cls,x,y,hp,lvl}
+  store.js            storeOpen(file) → {kind:'sqlite'|'json', get, put, count, close}; герой {id,name,cls,x,y,hp (%),lvl,
+                      data:{cls,level,xp,xpNext,points,str,dex,int,vit,skills,abilPts,gear,gold,mats,kills,questIdx,opened}}
+                      (sqlite: колонка data TEXT с JSON, ALTER TABLE для старых баз)
   bot.js              botCreate(kdom, {id,name,cls,x,y,r,ang}) + botNetCreate({url, map, ...}) + botStop(b) — in-process и сетевой
                       (WebSocket) клиент: круг, предсказание kwMove, сверка 0x10 (в сети — подтяжка), RTT по эху seq (b.ping),
                       байты по типам (b.byT); botWalkOf(M)/botSpots(M, walkAt, n, cluster) — проходимость и точки старта ботов
@@ -583,19 +626,31 @@ M7 (сделано, этап 3) ИИ монстров `server/ai.js` + `test/ser
 (цель раз в 1 с, коррекция при застревании), респавн по таймеру; дельты монстров своим LOD `K_LOD_MON` = 4/2,5/1,7 Гц.
 150 ботов 30 с + 55 монстров: трафик 1115 Б/с (без чанков 908, худший 1117), тик 1,72 мс (p95 3,21), 0 рассинхронов,
 AOI 31,8 из 32, монстров active 55, шагов 25 374; `server-check` 861 Б/с, `server-load` 1011 Б/с / 2,40 мс / 0 рассинхронов.
-M8 бой на шарде (0x05/0x14, урон/смерть через `ai.kill`, опыт/добыча) + экономика (1 Гц + timestamp) и рынок.
+M8 (сделано, этап 3) бой и прокачка на шарде + `test/server-fight.js`/`test/mmod-client.js`: герой игрока — функции
+«Ролевой» из песочницы (heroNew/heroRecalc/heroSkill/heroGainXp/giveReward/doCraft/questCheck через withRg), действия 0x05
+(CAST/TARGET/USE/CRAFT/STAT/ABIL), урон монстрам/героям, смерть/респавн монстров (`ai.kill`), падение героя 10 с → 60% HP,
+опыт/золото/материалы/квесты, уровни и очки характеристик, выбор умений с рангами, крафт экипировки, костёр/кузница/сундук (F),
+события боя 0x14, пакеты статов 0x16 (только изменившиеся записи), прогресс в хранилище (data JSON); проверено: 45 убийств →
+квесты 1–2, уровень 6, 2 выбора умений, крафт меча и доспеха, Q-умение по нескольким врагам, 0 рассинхронов ботов, тик 0,05 мс,
+трафик ≤770 Б/с; headless-клиент: бой по ПРОБЕЛУ, уровень 2, очко в СИЛУ из панели, Q-умение (мана/КД), все панели, тач-джойстик.
+Экономика (1 Гц + timestamp) и рынок — не сделаны.
 M9 1000 ботов (9×111): ≤2 МБ/с суммарно, тик ≤33 мс, интернет-тест 3–5 клиентов.
 M10 9 шардов + шлюз, handoff героя, межкоролевский рынок. M11 деплой VPS (wss/TLS, бэкапы, мониторинг). M12 3000 ботов на VPS → задел на 5000.
-БРАУЗЕРНЫЙ MMO-КЛИЕНТ (сделано): `mmod/` — лобби (выбор героя, имя, карта шарда; адрес шарда клиент находит сам:
-`MMO_SHARD_DEF` → объявление мини-MQTT `mmo3/shard/bogdanmmo` (его пишет `server/pub.js`, годится и для случайного
-туннеля) → локальный `ws://localhost:8088/ws`; `?s=<хост>`/поле «ШАРД» — первым; шард молчит — автоповтор раз в 15 с,
-обрыв в бою — переподключение через 2,5 с) → WebSocket
-`ws(s)://host/ws?id=&name=&cls=`; `js/client.js` (протокол `common/mmod-bin.js`: ввод 0x01 15 Гц, 0x10/0x11/0x12/0x13/0x15;
-предсказание `kwMove`, сверка 0x10 по истории позиции с поправкой на rtt/2; чанк 0x15 → ленивая карта v3 «Ролевой»),
-`js/render.js` (движок «Ролевой»: drawTerrain/объекты по индексу/спрайты drawSpriteEnt, HUD), `js/main.js` (лобби, ввод, цикл).
-Проверено headless-прогоном (шард in-process + фейковый WebSocket, 60 Гц кадры против 20 Гц тика): 9 стартовых чанков, расхождение
-предсказания ≤0,43 тайла, 0 телепортов, ввод = 90 Б/с (6 Б × 15 Гц), приём ≈460 Б/с, все объекты чанков и сущности находят
-модели; карта шарда задаётся в лобби (`MMO_MAPS`, должна совпадать с KM_MAP сервера — размер карты в пакетах не передаётся).
+БРАУЗЕРНЫЙ MMO-КЛИЕНТ (сделано, M8): `mmod/` — лобби (выбор героя, имя, стартовое умение #mmoSk, карта шарда; адрес шарда
+клиент находит сам: `MMO_SHARD_DEF` → объявление мини-MQTT `mmo3/shard/bogdanmmo` (его пишет `server/pub.js`, годится и для
+случайного туннеля) → локальный `ws://localhost:8088/ws`; `?s=<хост>`/поле «ШАРД» — первым; шард молчит — автоповтор раз в 15 с,
+обрыв в бою — переподключение через 2,5 с) → WebSocket `ws(s)://host/ws?id=&name=&cls=(&sk=)`. Полное управление как в «Ролевой»:
+WASD/стрелки (экранные оси → маска тайлов), ПРОБЕЛ/ЛКМ — автоатака (по цели кликом → по прицелу → по ближайшему), Q/E/R — умения
+с КД и маной (предсказание локально, отказ шарда — событие NOMANA), клик по врагу — цель (кольцо под целью), F — костёр/кузница/сундук
+(подсказка [F] рядом), C — герой (статы, «+» очков, экипировка), T — умения (выбор/ранг, клавиши 1–4), V — кузница (18 рецептов),
+J — квесты, Esc — меню (пауза/мышь/настройки/выход), M — звук; панель «МЫШЬ» — назначение ЛКМ/ПКМ (localStorage mmo_mousebind);
+сенсор — джойстик бега, 8 кнопок (Q E R УД F ГЕ УМ II), джойстик прицела/атаки. Герой и прогресс — те же таблицы и формулы
+«Ролевой» (rpg/js/party.js: heroNew/heroStats/abilityDef/abilScale/xpNeed) + rsfx-звуки; состояние героя/кошелька/квестов —
+пакетами 0x16, события боя 0x14 → цифры урона, кольца, сообщения. Миникарта — своя канва 2 px/тайл (mmoMiniChunk по чанкам).
+Проверено headless-прогоном (`test/mmod-client.js`: шард in-process + фейковый WebSocket, 60 Гц кадры против 20 Гц тика):
+вход/0x16, предсказание ≤0,35 тайла, 0 телепортов, бой по ПРОБЕЛУ (4 убийства → уровень 2, очко в СИЛУ из панели, мана/КД
+совпадают с шардом), все панели рисуются, тач-джойстик двигает героя; карта шарда задаётся в лобби (`MMO_MAPS`, должна
+совпадать с KM_MAP сервера — размер карты в пакетах не передаётся).
 GitHub Pages — статика по https, поэтому со страницы GitHub клиент подключается только к `wss://` (туннель serveo от
 `server/pub.js`; TLS на шарде — M11).
 ВНЕШНИЙ ДОСТУП (сделано): `server/pub.js` — шард + ssh-туннель serveo.net → `wss://<поддомен>.serveo.net` (постоянный
@@ -638,6 +693,8 @@ GitHub Pages пинг не добавляет
   `node test/server-check.js` — шард ММО (ждём «Все проверки сервера ММО пройдены», exit 0; ~2 с, поднимает порт для WS-проверки);
   `node test/server-load.js` — нагрузка шарда ММО (ждём «Все проверки нагрузки шарда ММО пройдены», exit 0; ~5 с, 150 ботов);
   `node test/server-ai.js` — ИИ монстров шарда ММО (ждём «Все проверки ИИ монстров шарда ММО пройдены», exit 0; ~5 с, 150 ботов + монстры);
+  `node test/server-fight.js` — бой/прокачка шарда ММО (ждём «Все проверки боя и прокачки шарда ММО пройдены», exit 0; ~10 с);
+  `node test/mmod-client.js` — браузерный MMO-клиент без браузера (ждём «Все проверки MMO-клиента (headless) пройдены», exit 0; ~4 с);
   ручной прогон — `node server/botrun.js --bots=150 --sec=30 [--url=ws://host:8088] [--cluster]`. Тесты «ДИНО» грузят скрипты через `test/lib/load-dino.js`.
 - Правки комментариев, текстов UI без логики, README и этого файла `.clinerules` — вообще без запусков.
 - Не запускать повторные/дополнительные проверки «на всякий случай», не тестировать то, что не менялось, не добавлять новые тесты в `test/headless-check.js` без прямой просьбы.

@@ -1,48 +1,71 @@
 /* ===================== MMO-КЛИЕНТ: СВЯЗЬ С ШАРДОМ И СОСТОЯНИЕ МИРА (mmod/js/client.js) ===================== */
-// Браузерный клиент шарда (server/ + протокол common/mmod-bin.js): WebSocket → ввод 0x01 (15 Гц, ~90 Б/с);
-// от шарда: свой герой 0x10 (подтверждение 2 Гц), дельты 0x11, спавн 0x12, деспавн 0x13, чанк статики 0x15.
-// Мир — та же ленивая карта v3, что в «Ролевой» (rpg/js/world.js): чанк 0x15 кладётся в map.cd и map.objects,
-// землю и объекты рисует её движок (rpg/js/render.js), сущности — её спрайты. Свой герой предсказывается тем же
-// движением, что считает сервер (mmoMove = kwMove шарда: маска ввода 1/2/4/8 = W/S/A/D, скольжение по осям),
-// расхождение сверяется с подтверждением 0x10 (с поправкой на задержку — по истории своей позиции).
+// Браузерный клиент шарда (server/ + протокол common/mmod-bin.js): WebSocket → ввод 0x01 (15 Гц: маска WASD,
+// прицел, seq) и действия 0x05 (умение/цель/действие F/крафт/очко характеристики/выбор умения); от шарда:
+// свой герой 0x10 (2 Гц), дельты 0x11, спавн 0x12, деспавн 0x13, события боя 0x14, чанк статики 0x15,
+// статы героя/кошелька/квестов 0x16 (только изменившиеся записи). Мир — та же ленивая карта v3 «Ролевой»
+// (rpg/js/world.js), герой и прокачка — те же таблицы и формулы «Ролевой» (rpg/js/party.js: heroNew, heroStats,
+// abilityDef/abilScale, xpNeed). Свой герой предсказывается тем же движением, что считает сервер (mmoMove =
+// kwMove шарда: маска ввода 1/2/4/8 = W/S/A/D в осях тайлов, скольжение по осям), расхождение сверяется
+// с подтверждением 0x10 (с поправкой на задержку — по истории своей позиции).
 'use strict';
-const MMO_VERSION = '0.1.2';
+const MMO_VERSION = '0.2.0';
 const MMO_IN_T = 1 / 15;               // период отправки ввода (как у бота; ~90 Б/с на игрока)
 const MMO_HERO_R = 0.3;                // радиус тела героя — как K_HERO_R шарда
 const MMO_SNAP_ERR = 1.25;             // ошибка предсказания (тайлы), после которой герой встаёт на позицию сервера
 const MMO_F_OWN = 1, MMO_F_HERO = 2;   // флаги 0x12: своя сущность / герой (иначе монстр)
 const MMO_DIRS = ['down', 'up', 'left', 'right'];   // ракурсы: 0 вниз, 1 вверх, 2 влево, 3 вправо (kwDirOf)
+const MMO_SLOTS = ['basic', 'q', 'e', 'r'];         // слоты умений: 0 — обычная атака, 1..3 — Q/E/R
+const MMO_SLOT_KEYS = ['ПРОБЕЛ', 'Q', 'E', 'R'];
+const MMO_SLOT_BINDS = ['basic', 'q', 'e', 'r'];    // что можно назначить на ЛКМ/ПКМ (панель «МЫШЬ»)
+const MMO_BIND_NAME = { basic: 'АВТОАТАКА', q: 'УМЕНИЕ Q', e: 'УМЕНИЕ E', r: 'УМЕНИЕ R' };
+const MMO_HERO_DOWN = 10;              // с: павший герой встаёт (как K_HERO_DOWN шарда)
 const MMO_MAPS = {                     // размеры карт шарда (в пакетах размер не передаётся — смотреть KM_MAP сервера)
   war: { w: 512, h: 512, name: 'ВОЙНА КОРОЛЕВСТВ' },
   level2: { w: 256, h: 256, name: 'КОРОЛЕВСТВО' }
 };
 const MMO_MAP_DEF = 'war';
 let mmo = mmoNew();
-let MMO_CLS = null, MMO_PROPS = null, MMO_WALKCH = null;
+let MMO_CLS = null, MMO_PROPS = null, MMO_WALKCH = null, MMO_ITEMIDS = null;
 
 function mmoNowMs() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); }
 
 function mmoNew() {
   return {
     phase: 'lobby',                    // 'lobby' (выбор шарда) | 'conn' (подключение) | 'play' (в мире)
-    url: '', id: '', name: '', cls: 'warrior', mapName: MMO_MAP_DEF,
+    url: '', id: '', name: '', cls: 'warrior', sk: '', mapName: MMO_MAP_DEF,
     ws: null, open: false, err: '',
     map: null,                         // ленивая карта v3 (rpg/js/world.js) — собирается из чанков 0x15
     chunks: new Map(),                 // ключ чанка 32×32 -> Uint8Array(1024) проходимости
+    mini: null,                        // канва миникарты (2 px на тайл), чанки дорисовываются по 0x15
     self: { id: 0, ready: false, x: 0, y: 0, dir: 0, hp: 100, mask: 0, seq: 0, speed: 5.8,
-            anim: 'idle', animT: 0, movT: 0, flip: false },
+            anim: 'idle', animT: 0, movT: 0, flip: false, atkT: 0, flash: 0 },
+    hero: null,                        // герой игрока — объект «Ролевой» (уровень, статы, умения, экипировка)
+    loot: { gold: 0, mats: {} },       // кошелёк: золото и материалы (0x16 kind LOOT)
+    quest: { idx: 0, kills: 0 },       // квесты (0x16 kind QUEST)
+    target: 0,                         // захваченная цель (id сущности) — клик по врагу
+    aim: null, aimOn: false,           // прицел (радианы в осях тайлов) и признак «прицел задан»
     ents: new Map(),                   // чужие сущности по id (герои и монстры шарда)
     prev: {},                          // прошлые позиции для mmDeltaUnpack (int8-сдвиги)
     hist: [],                          // история своей позиции [{t,x,y}] — сверка с 0x10 с учётом задержки
     keys: { up: false, down: false, left: false, right: false },
+    held: { atk: false, q: false, e: false, r: false },      // удержание атаки/умений (клавиши, тач)
+    mouse: { x: 400, y: 225, live: false, lmb: false, rmb: false },
+    mouseBind: { lmb: 'basic', rmb: 'q' },                   // назначение ЛКМ/ПКМ (как в «Ролевой»: basic/q/e/r)
+    touch: { on: false, mv: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, aimActive: false, atk: false, atkBtn: false,
+             q: false, e: false, r: false, ptrs: {} },       // сенсорное управление (mmod/js/touch.js)
+    menu: '',                          // открытая панель: '' | char | abil | craft | quests | pause | mouse | settings
+    btns: [],                          // кнопки панелей (клик/тап — по ним)
+    msg: '', msgT: 0, hurtT: 0,        // сообщение по центру и вспышка урона
+    fx: [], floats: [],                // эффекты и цифры урона (из событий 0x14)
+    near: '',                          // подсказка F: костёр / кузница / сундук рядом
     sentAt: {},                        // seq&255 -> время отправки (замер задержки по эху seq в 0x10)
     inAcc: 0, sendN: 0, actN: 0,
     t: 0, camX: 0, camY: 0, camSet: false, fps: 0,
     rtt: 0, rttMin: 0, rttN: 0,
     bytesIn: 0, bytesOut: 0, pktIn: 0, pktOut: 0, bps: 0, _b0: 0, _sec: 0,
     syncN: 0, syncErr: 0, syncMax: 0, syncSnap: 0,
-    saw: { self: 0, delta: 0, spawn: 0, despawn: 0, chunk: 0, event: 0 },
-    oSelf: {}, oDel: {}, oSp: {}, oDe: {}, oCh: {}, oEv: {}, oIn: {}
+    saw: { self: 0, delta: 0, spawn: 0, despawn: 0, chunk: 0, event: 0, stats: 0 },
+    oSelf: {}, oDel: {}, oSp: {}, oDe: {}, oCh: {}, oEv: {}, oIn: {}, oSt: {}
   };
 }
 
@@ -54,6 +77,10 @@ function mmoClsList() {                 // индекс вида героя (0..
 function mmoPropIds() {                 // индекс вида объекта в чанке 0x15 = порядок RPG_PROPS (propIds сервера)
   if (!MMO_PROPS) MMO_PROPS = Object.keys(RPG_PROPS);
   return MMO_PROPS;
+}
+function mmoItemIds() {                 // порядок ITEMS — общий с шардом (номера экипировки в 0x16)
+  if (!MMO_ITEMIDS) MMO_ITEMIDS = Object.keys(ITEMS);
+  return MMO_ITEMIDS;
 }
 function mmoWalkCh() {                  // символ легенды RLE -> проходимость (как walkCh шарда)
   if (!MMO_WALKCH) {
@@ -103,6 +130,17 @@ function mmoDirOf(mx, my) {             // ракурс по вектору в �
   if (Math.abs(sx) >= Math.abs(sy)) return sx < 0 ? 2 : 3;
   return sy < 0 ? 1 : 0;
 }
+// Экранное направление (sx вправо, sy вниз) -> единичный вектор в осях тайлов (как screenDirToTile «Ролевой»)
+function mmoScreenDir(sx, sy) {
+  const tx = sy + sx, ty = sy - sx, l = Math.hypot(tx, ty) || 1;
+  return { x: tx / l, y: ty / l };
+}
+// Экранные 800×450 -> тайл под курсором мыши (для прицела и клика по врагу)
+function mmoMouseTile() {
+  const Z = RPG_ZOOM;
+  const wx = (mmo.mouse.x - RW / 2) / Z + mmo.camX, wy = (mmo.mouse.y - RH / 2) / Z + mmo.camY;
+  return isoToTile(wx, wy);
+}
 
 // ---- карта мира: чанки 0x15 кладутся в ленивую карту v3 (map.cd + map.objects) и в проходимость ----
 function mmoMapReset(mapName) {
@@ -111,6 +149,7 @@ function mmoMapReset(mapName) {
   mmo.map = mapFromJSON3({ v: 3, name: 'MMO', w: d.w, h: d.h, chunks: [] });
   mmo.map.cacheKey = 1;
   mmo.chunks.clear();
+  mmo.mini = null;
 }
 // Погасить готовую канву чанка 16×16 (как mapChunksDrop в world.js)
 function mmoDropCanvas(map, cx, cy) {
@@ -121,6 +160,35 @@ function mmoDropCanvas(map, cx, cy) {
   delete map.chunks[key];
   if (map._chunkN) map._chunkN--;
   if (map._cb && map._cb.key === key) map._cb = null;
+}
+// Миникарта шарда: канва 2 px на тайл, чанки дорисовываются по мере прихода 0x15 (mmoMiniInit — лениво в HUD)
+function mmoMiniChunk(cx, cy, rle) {
+  const c = mmo.mini;
+  if (!c) return;
+  const g = c.getContext('2d');
+  let i = 0, q = 0;
+  const x0 = cx * 32, y0 = cy * 32;
+  while (i < rle.length && q < 1024) {
+    const ch = rle.charAt(i++);
+    let n = 0;
+    while (i < rle.length) { const cc = rle.charCodeAt(i); if (cc < 48 || cc > 57) break; n = n * 10 + cc - 48; i++; }
+    if (!n) n = 1;
+    const t = RPG_TILES[TILE_LEGEND[ch] || 'void'];
+    g.fillStyle = (t && t.col) || '#0a0d11';
+    for (let j = 0; j < n && q < 1024; j++, q++) g.fillRect((x0 + (q & 31)) * 2, (y0 + (q >> 5)) * 2, 2, 2);
+  }
+}
+function mmoMiniInit() {
+  if (mmo.mini) return mmo.mini;
+  const d = MMO_MAPS[mmo.mapName] || MMO_MAPS[MMO_MAP_DEF];
+  const c = document.createElement('canvas');
+  c.width = d.w * 2; c.height = d.h * 2;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0a0d11'; g.fillRect(0, 0, c.width, c.height);
+  mmo.mini = c;
+  const cd = mmo.map && mmo.map.cd;
+  if (cd) for (const k in cd) mmoMiniChunk(cd[k].cx, cd[k].cy, cd[k].rle);   // уже принятые чанки
+  return c;
 }
 // Чанк статики 0x15 -> карта «Ролевой» (тайлы в map.cd, объекты в map.objects) + проходимость для предсказания
 function mmoChunkIn(o) {
@@ -141,19 +209,173 @@ function mmoChunkIn(o) {
   for (let rcy = cy * 2 - 1; rcy <= cy * 2 + 2; rcy++)
     for (let rcx = cx * 2 - 1; rcx <= cx * 2 + 2; rcx++) mmoDropCanvas(map, rcx, rcy);
   map._rf = null; map._rfKey = -1;
+  mmoMiniChunk(cx, cy, o.rle || '');
   mmo.saw.chunk++;
 }
 
 // ---- сущности ----
 function mmoEntNew(o) {
   return { id: o.id, type: o.mtype, hero: !!(o.flags & MMO_F_HERO), x: o.x, y: o.y, tx: o.x, ty: o.y,
-           dir: 0, hp: o.hp, movT: 0, anim: 'idle', animT: 0, flip: false };
+           dir: 0, hp: o.hp, movT: 0, anim: 'idle', animT: 0, flip: false, flash: 0, atk: 0 };
 }
 function mmoSelfDef() { return (typeof HERO_CLASSES === 'object' && HERO_CLASSES[mmo.cls]) || null; }
 function mmoEntDef(e) {                // строка таблицы «Ролевой» по типу сущности шарда (для спрайта)
   if (e.hero) return HERO_CLASSES[mmoClsList()[e.type]] || null;
   const id = (typeof MON_ORDER !== 'undefined') ? MON_ORDER[e.type - 16] : '';
   return (id && MONSTERS[id]) || null;
+}
+
+// ---- ГЕРОЙ ИГРОКА: прогресс приходит с шарда (0x16), формулы/таблицы — «Ролевой» (rpg/js/party.js) ----
+function mmoHeroMake() {                 // заготовка героя класса (heroNew «Ролевой»); значения придут в 0x16
+  const cls = mmo.cls;
+  if (typeof heroNew !== 'function' || !HERO_CLASSES[cls]) return null;
+  const h = heroNew(cls, false, mmo.sk || '');
+  h.auto = false; h.isPlayer = true; h.buffs = []; h.shield = 0; h.shieldT = 0;
+  if (!h.cd) h.cd = { basic: 0, q: 0, e: 0, r: 0 };
+  mmo.hero = h;
+  return h;
+}
+function mmoSkill(h, slot) {             // умение героя в слоте с учётом ранга (как heroSkill «Ролевой»)
+  if (!h || !h.def) return null;
+  if (slot === 'basic') return h.def.basic;
+  const i = slot === 'q' ? 0 : (slot === 'e' ? 1 : (slot === 'r' ? 2 : -1));
+  if (i < 0) return null;
+  const own = h.skills && h.skills[i];
+  if (!own) return null;
+  const def = abilityDef(h.cls, own.id);
+  return def ? abilScale(def, own.rank) : null;
+}
+function mmoHeroApply(o) {               // пакет 0x16 kind HERO: применяем только пришедшие поля
+  const h = mmo.hero || mmoHeroMake();
+  if (!h) return;
+  const ab = (h.def && h.def.abilities) || [];
+  const sk = [-1, -1, -1];
+  let hp = -1, mp = -1, gw = -1, ga = -1;
+  for (let i = 0; i < o.n; i++) {
+    const r = o.recs[i], v = r.v;
+    switch (r.k) {
+      case MM_ST.LVL: h.level = v; break;
+      case MM_ST.XP: h.xp = v; break;
+      case MM_ST.XPN: h.xpNext = v || 1; break;
+      case MM_ST.HP: hp = v; break;
+      case MM_ST.MP: mp = v; break;
+      case MM_ST.MHP: h._mhp = v; break;
+      case MM_ST.MMP: h._mmp = v; break;
+      case MM_ST.STR: h.str = v; break;
+      case MM_ST.DEX: h.dex = v; break;
+      case MM_ST.INT: h.int = v; break;
+      case MM_ST.VIT: h.vit = v; break;
+      case MM_ST.PTS: h.points = v; break;
+      case MM_ST.ABIL: h.abilPts = v; break;
+      case MM_ST.SQ: sk[0] = v; break;
+      case MM_ST.SE: sk[1] = v; break;
+      case MM_ST.SR: sk[2] = v; break;
+      case MM_ST.GW: gw = v; break;
+      case MM_ST.GA: ga = v; break;
+      case MM_ST.DEAD: h.dead = !!v; break;
+      case MM_ST.DOWN: h.downT = v; break;
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    const v = sk[i];
+    if (v < 0) continue;
+    if (!v) { if (h.skills[i]) h.skills.splice(i, 1); continue; }
+    const a = ab[((v >> 4) & 15) - 1];
+    if (!a) continue;
+    if (h.skills[i]) { h.skills[i].id = a.id; h.skills[i].rank = v & 15; }
+    else h.skills[i] = { id: a.id, rank: v & 15 };
+  }
+  if (gw >= 0) { const ids = mmoItemIds(); h.gear.weapon = gw ? (ids[gw - 1] || null) : null; }
+  if (ga >= 0) { const ids = mmoItemIds(); h.gear.armor = ga ? (ids[ga - 1] || null) : null; }
+  h.stats = heroStats(h);                // производные по формулам «Ролевой»
+  if (h._mhp > 0) { h.maxHp = h._mhp; h.stats.maxHp = h._mhp; }
+  if (h._mmp > 0) { h.maxMp = h._mmp; h.stats.maxMp = h._mmp; }
+  h.hp = hp >= 0 ? Math.min(hp, h.maxHp) : Math.min(h.hp, h.maxHp);
+  h.mp = mp >= 0 ? Math.min(mp, h.maxMp) : Math.min(h.mp, h.maxMp);
+  if (!h.dead) h.downT = 0;
+}
+function mmoLootApply(o) {               // пакет 0x16 kind LOOT: золото (k=1), материалы (k=2+i по порядку MATERIALS)
+  const ids = Object.keys(MATERIALS);
+  for (let i = 0; i < o.n; i++) {
+    const r = o.recs[i];
+    if (r.k === 1) mmo.loot.gold = r.v;
+    else if (r.k >= 2) { const id = ids[r.k - 2]; if (id) mmo.loot.mats[id] = r.v; }
+  }
+}
+function mmoQuestApply(o) {              // пакет 0x16 kind QUEST: номер квеста (k=1), убито монстров (k=2)
+  for (let i = 0; i < o.n; i++) {
+    const r = o.recs[i];
+    if (r.k === 1) mmo.quest.idx = r.v;
+    else if (r.k === 2) mmo.quest.kills = r.v;
+  }
+}
+
+// ---- события боя 0x14: цифры урона, вспышки, эффекты, звук (rsfx «Ролевой») ----
+function mmoSay(txt, t) { mmo.msg = txt; mmo.msgT = t || 2.4; }
+function mmoFloat(x, y, txt, col) {
+  mmo.floats.push({ x: x, y: y, txt: txt, col: col || '#ffffff', head: 56, t: 0, dur: 0.9 });
+  if (mmo.floats.length > 60) mmo.floats.shift();
+}
+function mmoFx(o) { o.t = 0; mmo.fx.push(o); if (mmo.fx.length > 40) mmo.fx.shift(); }
+function mmoEv(o) {
+  const k = o.kind, id = o.id, v = o.val, s = mmo.self;
+  const e = mmo.ents.get(id), own = id === s.id;
+  if (k === MM_EV.HIT) {                     // удар по монстру
+    if (e) {
+      e.flash = 0.14;
+      const d = Math.hypot(e.x - s.x, e.y - s.y);
+      if (d < 14) mmoFloat(e.x, e.y, String(v), '#ffffff', e.hero ? 0.6 : 0.7);
+      if (d < 10) rsfx.hit();
+    }
+  } else if (k === MM_EV.KILL) {             // монстр убит
+    if (e) {
+      mmoFx({ kind: 'ring', x: e.x, y: e.y, r: 0.9, dur: 0.4, col: '#ffd24a' });
+      mmo.ents.delete(id); delete mmo.prev[id];
+      if (mmo.target === id) mmo.target = 0;
+    }
+    rsfx.die();
+  } else if (k === MM_EV.HURT) {             // урон герою
+    if (own) { mmo.hurtT = 0.34; mmoFloat(s.x, s.y, '-' + v, '#ff6a5a', 0.7); rsfx.hurt(); }
+    else if (e) { e.flash = 0.16; mmoFloat(e.x, e.y, '-' + v, '#ff6a5a', 0.7); }
+  } else if (k === MM_EV.DOWN) {
+    if (own) { mmoSay('ВЫ ПАЛИ! ВЕРНЁТЕСЬ ЧЕРЕЗ ' + MMO_HERO_DOWN + ' С'); rsfx.die(); }
+    else if (e) mmoFloat(e.x, e.y, 'ПАЛ', '#ff6a5a', 0.8);
+  } else if (k === MM_EV.UP) {
+    if (own) { mmoSay('ВЫ ВЕРНУЛИСЬ В БОЙ'); rsfx.heal(); mmoFx({ kind: 'ring', x: s.x, y: s.y, r: 1.1, dur: 0.5, col: '#8fe6a0' }); }
+    else if (e) mmoFloat(e.x, e.y, 'В БОЙ', '#8fe6a0', 0.8);
+  } else if (k === MM_EV.LVL) {              // новый уровень
+    if (own || !id) {
+      mmoSay('НОВЫЙ УРОВЕНЬ ' + v + '! +' + (RPG_PROGRESS.points || 3) + ' ОЧКОВ ХАРАКТЕРИСТИК (C)');
+      rsfx.levelup();
+      mmoFx({ kind: 'ring', x: s.x, y: s.y, r: 1.6, dur: 0.6, col: '#ffe66a' });
+    }
+  } else if (k === MM_EV.CAST) {             // применение умения: анимация удара
+    if (own) { s.anim = 'attack'; s.animT = 0; s.atkT = 0.28; }
+    else if (e) e.atk = 0.28;
+  } else if (k === MM_EV.HEAL) {             // лечение
+    if (own) mmoFloat(s.x, s.y, '+' + v, '#8fe6a0', 0.7);
+    else if (e) mmoFloat(e.x, e.y, '+' + v, '#8fe6a0', 0.7);
+    if (v > 0) rsfx.heal();
+  } else if (k === MM_EV.CRAFT) {            // рецепт создан
+    const rec = RECIPES[id];
+    if (rec && ITEMS[rec.item]) mmoSay('СОЗДАНО: ' + ITEMS[rec.item].name, 2.4);
+    rsfx.craft();
+  } else if (k === MM_EV.NOMANA) {           // отказ умения (нет слота / КД / мана)
+    const h = mmo.hero, slot = MMO_SLOTS[v];
+    if (h && slot && id === 1) h.cd[slot] = 0;      // КД разошёлся с шардом — сброс предсказания
+    if (id === 2) { mmoSay('НЕ ХВАТАЕТ МАНЫ', 1.0); rsfx.alert(); }
+  } else if (k === MM_EV.REST) {             // отдых у костра
+    mmoSay('ОТДЫХ У КОСТРА: ЗДОРОВЬЕ И МАНА ВОССТАНОВЛЕНЫ'); rsfx.heal();
+    mmoFx({ kind: 'ring', x: s.x, y: s.y, r: 2.2, dur: 0.6, col: '#ffd24a' });
+  } else if (k === MM_EV.QUEST) {            // квест выполнен
+    const q = QUESTS[id];
+    mmoSay('КВЕСТ ВЫПОЛНЕН: ' + (q ? q.title : '') + ' — НАГРАДА ПОЛУЧЕНА', 3.2); rsfx.quest();
+  } else if (k === MM_EV.CHEST) {            // сундук
+    if (id === 1) { mmoSay('СУНДУК: +' + v + ' ЗОЛОТА', 2.6); rsfx.coin(); mmoFx({ kind: 'ring', x: s.x, y: s.y, r: 1.0, dur: 0.4, col: '#ffd24a' }); }
+    else mmoSay('СУНДУК ПУСТ / РЯДОМ НЕЧЕГО', 1.6);
+  } else if (k === MM_EV.FORGE) {            // рядом кузница — панель крафта
+    mmo.menu = 'craft'; rsfx.ui();
+  }
 }
 
 // ---- подтверждение своего героя 0x10: сверка предсказания ----
@@ -172,7 +394,7 @@ function mmoSyncSelf(o) {
   mmo.syncErr = err;
   if (err > mmo.syncMax) mmo.syncMax = err;
   if (err < 0.06) return;                                       // расхождение в пределах кванта 1/4 тайла
-  if (err > MMO_SNAP_ERR) {                                     // застряли на препятствии — встаём на позицию сервера
+  if (err > MMO_SNAP_ERR) {                                     // застряли/рывок умения — встаём на позицию сервера
     s.x = o.x; s.y = o.y; mmo.syncSnap++; mmo.hist.length = 0;
     return;
   }
@@ -211,6 +433,7 @@ function mmoRecv(u8) {
     if (o.flags & MMO_F_OWN) {                      // своя сущность: сервер сообщает id и стартовую позицию
       s.id = o.id; s.x = o.x; s.y = o.y; s.hp = o.hp; s.ready = true; s.dir = o.dir | 0;
       mmo.hist.length = 0; mmo.camSet = false;
+      if (!mmo.hero) mmoHeroMake();                 // прогресс (0x16) мог прийти раньше или позже
       if (mmo.phase === 'conn') mmo.phase = 'play';
     } else {
       mmo.ents.set(o.id, mmoEntNew(o));
@@ -221,6 +444,7 @@ function mmoRecv(u8) {
     if (!o) return;
     mmo.saw.despawn++;
     mmo.ents.delete(o.id); delete mmo.prev[o.id];
+    if (mmo.target === o.id) mmo.target = 0;
   } else if (t === MM.DELTA) {
     const o = mmDeltaUnpack(u8, mmo.oDel, mmo.prev);
     if (!o) return;
@@ -235,9 +459,136 @@ function mmoRecv(u8) {
       if (d.hp >= 0) e.hp = d.hp;
     }
   } else if (t === MM.EVENT) {
+    const o = mmEventUnpack(u8, mmo.oEv);
+    if (!o) return;
     mmo.saw.event++;
+    mmoEv(o);
+  } else if (t === MM.STATS) {
+    const o = mmStatsUnpack(u8, mmo.oSt);
+    if (!o) return;
+    mmo.saw.stats++;
+    if (o.kind === MM_ST_KIND.HERO) mmoHeroApply(o);
+    else if (o.kind === MM_ST_KIND.LOOT) mmoLootApply(o);
+    else if (o.kind === MM_ST_KIND.QUEST) mmoQuestApply(o);
   }
 }
+
+// ---- действия 0x05: умение/атака, цель, F, крафт, очко характеристики, выбор умения ----
+function mmoTargetEnt() {                // захваченная кликом цель (живой монстр не дальше 11 тайлов)
+  const id = mmo.target;
+  if (!id) return null;
+  const e = mmo.ents.get(id), s = mmo.self;
+  if (!e || e.hero || Math.hypot(e.x - s.x, e.y - s.y) > 11) { mmo.target = 0; return null; }
+  return e;
+}
+function mmoNearestMonster(range) {      // ближайший монстр в радиусе (для авто-цели умений)
+  const s = mmo.self;
+  let best = null, bd = range;
+  for (const e of mmo.ents.values()) {
+    if (e.hero) continue;
+    const d = Math.hypot(e.x - s.x, e.y - s.y);
+    if (d <= bd) { bd = d; best = e; }
+  }
+  return best;
+}
+// Применить умение (slotI: 0 basic, 1 Q, 2 E, 3 R) по цели/цели кликом/прицелу; КД и мана предсказываются локально
+function mmoCast(slotI, tgtId) {
+  const h = mmo.hero, s = mmo.self;
+  if (!h || h.dead || mmo.menu || !s.ready) return false;
+  const slot = MMO_SLOTS[slotI];
+  const sk = mmoSkill(h, slot);
+  if (!sk) return false;
+  if ((h.cd[slot] || 0) > 0) return false;
+  if (sk.mp && h.mp < sk.mp) return false;
+  let t = tgtId | 0;
+  if (!t) { const tc = mmoTargetEnt(); if (tc) t = tc.id; }
+  if (!mmoAct(MM_ACT.CAST, slotI, t)) return false;
+  if (sk.mp) h.mp = Math.max(0, h.mp - sk.mp);
+  const instant = sk.kind === 'dash' || sk.kind === 'nova' || sk.kind === 'heal' || sk.kind === 'buff' || sk.kind === 'shield';
+  h.cd[slot] = (sk.cd || h.def.basic.cd) / (instant ? 1 : ((h.stats && h.stats.aspd) || 1));
+  s.anim = 'attack'; s.animT = 0; s.atkT = 0.28;
+  return true;
+}
+function mmoSelect(id) {                 // захват цели кликом по врагу / снятие (id = 0)
+  id = id | 0;
+  if (mmo.target === id) return;
+  mmo.target = id;
+  if (mmo.self.ready) mmoAct(MM_ACT.TARGET, 0, id);
+}
+function mmoInteract() { if (mmo.self.ready) mmoAct(MM_ACT.USE, 0, 0); }
+function mmoSpend(statIx) { if (mmo.self.ready) mmoAct(MM_ACT.STAT, statIx | 0, 0); }
+function mmoCraft(recIx) { if (mmo.self.ready) mmoAct(MM_ACT.CRAFT, recIx | 0, 0); }
+function mmoPickAbil(id, up) {           // id — умение класса (строка), up — усилить изученное (иначе выучить)
+  const h = mmo.hero;
+  if (!h || !mmo.self.ready) return;
+  const ab = (h.def && h.def.abilities) || [];
+  let ix = -1;
+  for (let i = 0; i < ab.length; i++) if (ab[i].id === id) { ix = i; break; }
+  if (ix < 0) return;
+  mmoAct(MM_ACT.ABIL, up ? 1 : 0, ix + 1);
+}
+// Направление движения: экранное направление (клавиши + джойстик бега) -> маска 1/2/4/8 в осях тайлов
+function mmoMoveMask() {
+  const k = mmo.keys, tch = mmo.touch;
+  let sx = (k.right ? 1 : 0) - (k.left ? 1 : 0), sy = (k.down ? 1 : 0) - (k.up ? 1 : 0);
+  if (!sx && !sy && tch.on && (tch.mv.x || tch.mv.y)) { sx = tch.mv.x; sy = tch.mv.y; }
+  if (!sx && !sy) return 0;
+  const d = mmoScreenDir(sx, sy);
+  let m = 0;
+  if (d.y < -0.36) m |= 1; else if (d.y > 0.36) m |= 2;
+  if (d.x < -0.36) m |= 4; else if (d.x > 0.36) m |= 8;
+  return m;
+}
+// Подсказка F: объект с действием рядом с героем (костёр / кузница / сундук) — по объектовым клеткам карты
+function mmoNearAct(x, y) {
+  const map = mmo.map;
+  if (!map) return '';
+  const tx = Math.round(x), ty = Math.round(y);
+  for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+    const cell = mapCellObjs(map, tx + i, ty + j);
+    if (!cell) continue;
+    for (let k = 0; k < cell.length; k++) {
+      const o = cell[k], def = RPG_PROPS[o.k];
+      if (!def || !def.act) continue;
+      if (Math.hypot(o.x - x, o.y - y) > (def.act === 'chest' ? 2.0 : 2.2)) continue;
+      if (def.act === 'rest') return 'ОТДОХНУТЬ У КОСТРА';
+      if (def.act === 'craft') return 'КУЗНИЦА (КРАФТ)';
+      if (def.act === 'chest') return 'ОТКРЫТЬ СУНДУК';
+    }
+  }
+  return '';
+}
+// Удержание атаки/умений (клавиши, мышь по назначению ЛКМ/ПКМ, сенсор): по цели → по прицелу → по ближайшему
+function mmoAutoCast() {
+  const h = mmo.hero, s = mmo.self, mb = mmo.mouse, tch = mmo.touch;
+  const hold = function (slot) {
+    if (slot === 'basic')
+      return mmo.held.atk || tch.atk || tch.atkBtn || (mb.lmb && mmo.mouseBind.lmb === 'basic') ||
+             (mb.rmb && mmo.mouseBind.rmb === 'basic');
+    return mmo.held[slot] || (tch.on && tch[slot]) || (mb.lmb && mmo.mouseBind.lmb === slot) ||
+           (mb.rmb && mmo.mouseBind.rmb === slot);
+  };
+  const tgt = mmoTargetEnt();
+  const range0 = h.def.basic.range || h.def.range;
+  if (hold('basic')) {
+    if (tgt && Math.hypot(tgt.x - s.x, tgt.y - s.y) <= range0 + 0.8) mmoCast(0, tgt.id);
+    else if (!mmo.aimOn) { const n = mmoNearestMonster(range0 + 0.6); if (n) mmoCast(0, n.id); }
+    else mmoCast(0, 0);
+  }
+  for (let i = 1; i < MMO_SLOTS.length; i++) {
+    const slot = MMO_SLOTS[i];
+    if (!hold(slot)) continue;
+    const sk = mmoSkill(h, slot);
+    if (!sk) continue;
+    const inst = sk.kind === 'nova' || sk.kind === 'heal' || sk.kind === 'buff' || sk.kind === 'shield';
+    const rg = sk.range || range0;
+    let id = 0;
+    if (tgt && Math.hypot(tgt.x - s.x, tgt.y - s.y) <= rg + 0.8) id = tgt.id;
+    else if (!mmo.aimOn && !inst) { const n = mmoNearestMonster(rg + 0.5); if (!n) continue; id = n.id; }
+    mmoCast(i, id);
+  }
+}
+function mmoMenuOpen() { return !!mmo.menu; }
 
 // ---- подключение ----
 function mmoUrlNorm(u) {                // «хост» → ws(s)://хост/ws (для https-страницы схема wss)
@@ -250,7 +601,7 @@ function mmoUrlNorm(u) {                // «хост» → ws(s)://хост/ws 
   if (!/\/ws(\?|$)/i.test(u)) u = u.replace(/[\/?#]+$/, '') + '/ws';
   return u;
 }
-// opt: {url, name, cls, map, id?}; адрес — ws://host:8088/ws или wss://<туннель> (server/pub.js)
+// opt: {url, name, cls, sk?, map, id?}; адрес — ws://host:8088/ws или wss://<туннель> (server/pub.js)
 function mmoConnect(opt) {
   opt = opt || {};
   mmoClose();
@@ -259,11 +610,14 @@ function mmoConnect(opt) {
   mmo.id = String(opt.id || ('web' + Math.random().toString(36).slice(2, 8)));
   mmo.name = String(opt.name || 'Герой').slice(0, 24);
   mmo.cls = opt.cls || 'warrior';
+  mmo.sk = String(opt.sk || '');
   const info = (typeof HERO_CLASSES === 'object' && HERO_CLASSES[mmo.cls]) ? HERO_CLASSES[mmo.cls] : null;
   mmo.self.speed = (info && info.speed) || 5.8;
+  mmoHeroMake();                                        // заготовка героя класса: прогресс придёт в 0x16
   mmoMapReset(opt.map || MMO_MAP_DEF);
   if (!mmo.url) { mmo.err = 'не задан адрес шарда'; mmo.phase = 'lobby'; return false; }
-  const q = 'id=' + encodeURIComponent(mmo.id) + '&name=' + encodeURIComponent(mmo.name) + '&cls=' + encodeURIComponent(mmo.cls);
+  const q = 'id=' + encodeURIComponent(mmo.id) + '&name=' + encodeURIComponent(mmo.name) +
+    '&cls=' + encodeURIComponent(mmo.cls) + (mmo.sk ? '&sk=' + encodeURIComponent(mmo.sk) : '');
   let ws;
   try { ws = new WebSocket(mmo.url + (mmo.url.indexOf('?') >= 0 ? '&' : '?') + q); }
   catch (e) { mmo.err = 'адрес шарда не принят: ' + mmo.url; mmo.phase = 'lobby'; return false; }
@@ -294,35 +648,57 @@ function mmoSend(u8) {
   if (!ws || !mmo.open) return false;
   try { ws.send(u8); mmo.bytesOut += u8.length; mmo.pktOut++; return true; } catch (e) { return false; }
 }
-function mmoAct(kind, slot, id) {       // действие 0x05 (умение/цель/взять) — боевая логика шарда впереди (M8)
+function mmoAct(kind, slot, id) {       // действие 0x05 (умение/цель/F/крафт/очко/умение)
   if (!mmo.self.ready || !mmoSend(mmActPack(kind, slot || 0, id || 0))) return false;
   mmo.actN++;
   return true;
 }
 
-// ---- кадр клиента: ввод 15 Гц, предсказание своего героя, интерполяция чужих, метрики ----
+// ---- эффекты и цифры урона (из событий 0x14) ----
+function mmoUpdateFx(dt) {
+  for (let i = mmo.fx.length - 1; i >= 0; i--) { const f = mmo.fx[i]; f.t += dt; if (f.t >= f.dur) mmo.fx.splice(i, 1); }
+  for (let i = mmo.floats.length - 1; i >= 0; i--) { const f = mmo.floats[i]; f.t += dt; if (f.t >= f.dur) mmo.floats.splice(i, 1); }
+  for (const e of mmo.ents.values()) {
+    if (e.flash > 0) e.flash = Math.max(0, e.flash - dt);
+    if (e.atk > 0) e.atk = Math.max(0, e.atk - dt);
+  }
+}
+// ---- кадр клиента: прицел, ввод 15 Гц, предсказание своего героя, атака/умения, интерполяция чужих ----
 function mmoStep(dt) {
   if (!(dt > 0)) return;
   mmo.t += dt;
+  if (mmo.msgT > 0) mmo.msgT -= dt;
+  if (mmo.hurtT > 0) mmo.hurtT -= dt;
+  mmoUpdateFx(dt);
   const s = mmo.self;
   if (mmo.phase !== 'play' || !s.ready) return;
-  // 1. Ввод: маска меняется ТОЛЬКО в момент отправки (сервер применяет последнюю присланную маску на каждом тике,
+  const h = mmo.hero;
+  // 0. Таймеры героя: предсказанные КД умений и анимация удара
+  if (h) for (let i = 0; i < MMO_SLOTS.length; i++) { const sl = MMO_SLOTS[i]; if (h.cd[sl] > 0) h.cd[sl] = Math.max(0, h.cd[sl] - dt); }
+  if (s.atkT > 0) { s.atkT = Math.max(0, s.atkT - dt); if (s.atkT <= 0 && s.anim === 'attack') s.anim = 'idle'; }
+  if (s.flash > 0) s.flash = Math.max(0, s.flash - dt);
+  // 1. Прицел: джойстик прицела (тач) → курсор мыши (если двигалась) → нет (авто-цель)
+  const tch = mmo.touch;
+  let aimA = null;
+  if (tch.on && tch.aimActive && (tch.aim.x || tch.aim.y)) {
+    const d = mmoScreenDir(tch.aim.x, tch.aim.y);
+    aimA = Math.atan2(d.y, d.x);
+  } else if (!tch.on && mmo.mouse.live) {
+    const m = mmoMouseTile(), dx = m.x - s.x, dy = m.y - s.y;
+    if (Math.hypot(dx, dy) > 0.5) aimA = Math.atan2(dy, dx);
+  }
+  mmo.aim = aimA; mmo.aimOn = aimA != null;
+  // 2. Ввод: маска меняется ТОЛЬКО в момент отправки (сервер применяет последнюю присланную маску на каждом тике,
   // поэтому предсказание ниже считается по той же маске — иначе расхождение на пропущенных тиках).
   mmo.inAcc += dt;
   if (mmo.inAcc >= MMO_IN_T) {
     mmo.inAcc = mmo.inAcc % MMO_IN_T;
-    const k = mmo.keys;
-    let mask = 0;
-    if (k.up) mask |= 1;
-    if (k.down) mask |= 2;
-    if (k.left) mask |= 4;
-    if (k.right) mask |= 8;
-    s.mask = mask;
+    s.mask = mmo.menu ? 0 : mmoMoveMask();          // при открытой панели герой стоит
     s.seq = (s.seq + 1) & 65535;
     mmo.sentAt[s.seq & 255] = mmoNowMs();
-    if (mmoSend(mmInputPack(mask, null, 0, s.seq))) mmo.sendN++;
+    if (mmoSend(mmInputPack(s.mask, aimA, 0, s.seq))) mmo.sendN++;
   }
-  // 2. Предсказание своего героя тем же движением, что считает сервер (маска — последняя отправленная)
+  // 3. Предсказание своего героя тем же движением, что считает сервер (маска — последняя отправленная)
   if (s.mask & 15) {
     const mv = mmoMove(s.x, s.y, s.mask, s.speed, dt);
     if (mv) {
@@ -333,21 +709,26 @@ function mmoStep(dt) {
     }
   }
   if (s.movT > 0) s.movT = Math.max(0, s.movT - dt);
-  s.anim = s.movT > 0 ? 'walk' : 'idle';
+  if (s.atkT <= 0) s.anim = s.movT > 0 ? 'walk' : 'idle';
   s.animT += dt;
   s.flip = s.dir === 2;
   mmo.hist.push({ t: mmo.t, x: s.x, y: s.y });
   if (mmo.hist.length > 120) mmo.hist.shift();
-  // 3. Чужие сущности: плавно к присланной позиции (дельты идут с LOD 1,7–10 Гц)
+  // 4. Атака и умения по удержанию (ПРОБЕЛ / мышь / тач): по цели → по прицелу → по ближайшему
+  if (h && !h.dead && !mmo.menu) mmoAutoCast();
+  // 5. Чужие сущности: плавно к присланной позиции (дельты идут с LOD 1,7–10 Гц)
   const kk = 1 - Math.exp(-dt * 14);
   for (const e of mmo.ents.values()) {
     e.x += (e.tx - e.x) * kk; e.y += (e.ty - e.y) * kk;
     if (e.movT > 0) e.movT = Math.max(0, e.movT - dt);
-    e.anim = e.movT > 0 ? 'walk' : 'idle';
+    e.anim = e.atk > 0 ? 'attack' : (e.movT > 0 ? 'walk' : 'idle');
     e.animT += dt;
     e.flip = e.dir === 2;
   }
-  // 4. Метрики трафика (окно 1 с)
+  // 6. Подсказка F (объект с действием рядом) — 4 раза в секунду
+  if (!(mmo.nearT > 0)) { mmo.nearT = 0.25; mmo.near = h && !h.dead ? mmoNearAct(s.x, s.y) : ''; }
+  else mmo.nearT -= dt;
+  // 7. Метрики трафика (окно 1 с)
   mmo._sec += dt;
   if (mmo._sec >= 1) { mmo.bps = mmo.bytesIn - mmo._b0; mmo._b0 = mmo.bytesIn; mmo._sec -= 1; }
 }

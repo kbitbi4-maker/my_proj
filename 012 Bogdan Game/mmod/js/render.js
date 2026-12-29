@@ -1,8 +1,10 @@
-/* ===================== MMO-КЛИЕНТ: ОТРИСОВКА МИРА И HUD (mmod/js/render.js) ===================== */
+/* ===================== MMO-КЛИЕНТ: ОТРИСОВКА МИРА (mmod/js/render.js) ===================== */
 // Рисует тем же движком, что «Ролевая»: земля — drawTerrain (канвы чанков 16×16 по принятым чанкам 0x15),
 // объекты — из пространственного индекса (mapQueryObjs) с их геометрией (propGeom/drawPropGeom), сущности
-// шарда (герои и монстры) — спрайтами «Ролевой» (drawSpriteEnt) в общем списке глубины (слой, Y, z).
-// Свой герой — с кольцом ведомого; крыша здания, внутри которого герой, скрывается (как в renderPlay).
+// шарда (герои и монстры) — спрайтами «Ролевой» (drawSpriteEnt) в общем списке глубины (слой, Y, z):
+// вспышка при попадании, кадр удара, кольцо под своей целью, полосы HP, кольцо ведомого. Эффекты и цифры
+// урона — из событий 0x14 (mmo.fx/mmo.floats). Крыша здания, внутри которого герой, скрывается (как renderPlay).
+// После мира — HUD и панели (mmod/js/ui.js) и сенсорные контролы (mmod/js/touch.js).
 const MMO_CAM_LIFT = 26;               // камера смотрит чуть выше ног героя (виден рост)
 
 function mmoCamUpdate(dt) {
@@ -13,12 +15,18 @@ function mmoCamUpdate(dt) {
   const k = 1 - Math.exp(-dt * 9);
   mmo.camX += (tx - mmo.camX) * k; mmo.camY += (ty - mmo.camY) * k;
 }
-
 // Кольцо под своим героем (как drawLeadRing в rpg/js/render.js)
 function mmoLeadRing(sx, sy, def) {
   const b = rpgSprBox(def);
   ctx.strokeStyle = '#ffd24a';
   ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(sx, sy + 3, Math.max(14, b.h * 0.55), Math.max(7, b.h * 0.25), 0, 0, Math.PI * 2); ctx.stroke();
+}
+// Кольцо под целью (клик по врагу) — куда бьём
+function mmoTargetRing(sx, sy, def) {
+  const b = rpgSprBox(def);
+  ctx.strokeStyle = '#ff6a5a';
+  ctx.lineWidth = 2;
   ctx.beginPath(); ctx.ellipse(sx, sy + 3, Math.max(14, b.h * 0.55), Math.max(7, b.h * 0.25), 0, 0, Math.PI * 2); ctx.stroke();
 }
 // Полоса HP над чужой сущностью (hp — проценты 0..100 из пакетов шарда)
@@ -33,7 +41,6 @@ function mmoHpBar(sx, sy, def, hp) {
   ctx.fillStyle = k > 0.5 ? '#c8483a' : '#e8a03a';
   ctx.fillRect(sx - w / 2, y, w * k, h);
 }
-
 // Экран ожидания (подключение / первый спавн и чанки)
 function mmoDrawWait() {
   text('ПОДКЛЮЧЕНИЕ К ШАРДУ…', RW / 2, RH / 2 - 34, 14, '#9fb3c8', 'center');
@@ -44,11 +51,32 @@ function mmoDrawWait() {
 // Задник лобби (панель выбора шарда — HTML поверх канвы)
 function mmoDrawTitle() {
   text('MMO: ПРОКЛЯТИЕ БЕЗУМНОГО КОРОЛЯ', RW / 2, 26, 16, '#ffe66a', 'center');
-  text('онлайн-мир на шарде Node.js · v' + MMO_VERSION, RW / 2, 50, 10, '#7f95ae', 'center');
+  text('онлайн-мир на шарде Node.js · v' + MMO_VERSION +
+    (mmo.cls && HERO_CLASSES[mmo.cls] ? ' · ' + HERO_CLASSES[mmo.cls].name : ''), RW / 2, 50, 10, '#7f95ae', 'center');
+}
+// Эффекты (кольца) и цифры урона — в мировых координатах (transform камеры уже применён)
+function mmoDrawFx() {
+  for (let i = 0; i < mmo.fx.length; i++) {
+    const f = mmo.fx[i], k = Math.min(1, f.t / f.dur), sx = entSX(f), sy = entSY(f);
+    ctx.globalAlpha = 1 - k;
+    ctx.strokeStyle = f.col || '#ffffff';
+    ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.ellipse(sx, sy, isoRx(f.r) * (0.35 + 0.65 * k), isoRy(f.r) * (0.35 + 0.65 * k), 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  for (let i = 0; i < mmo.floats.length; i++) {
+    const f = mmo.floats[i];
+    const sx = entSX(f), sy = entSY(f) - (f.head || 56) - f.t * 60;
+    ctx.globalAlpha = Math.max(0, 1 - (f.t / f.dur) * (f.t / f.dur));
+    text(f.txt, sx, sy, 24, f.col, 'center');
+    ctx.globalAlpha = 1;
+  }
 }
 
 // ---- кадр мира: земля + объекты + сущности в одном списке глубины (как renderPlay «Ролевой») ----
 function mmoRender(dt) {
+  mmo.btns.length = 0;
   ctx.fillStyle = '#070a0d';
   ctx.fillRect(0, 0, RW, RH);
   if (mmo.phase === 'lobby') { mmoDrawTitle(); return; }
@@ -94,6 +122,7 @@ function mmoRender(dt) {
   let hidRoofG = 0;                              // герой внутри здания — крыша этого здания не рисуется
   const ltx = Math.round(s.x), lty = Math.round(s.y);
   if (mapIn(map, ltx, lty)) hidRoofG = mapRoofGroupAt(map, ltx, lty) || 0;
+  const tgtId = mmo.target;
   for (let i = 0; i < list.length; i++) {
     const it = list[i];
     if (it.type === 'prop') {
@@ -122,33 +151,23 @@ function mmoRender(dt) {
       const e = it.e, def = it.self ? selfDef : mmoEntDef(e);
       if (!def) continue;
       if (it.self) mmoLeadRing(it.sx, it.sy, def);
-      drawSpriteEnt(def, e.anim, e.animT, it.sx, it.sy, e.flip, false, MMO_DIRS[e.dir | 0] || 'down');
+      else if (tgtId && e.id === tgtId) mmoTargetRing(it.sx, it.sy, def);
+      const flash = it.self ? s.flash > 0 : e.flash > 0;
+      drawSpriteEnt(def, e.anim, e.animT, it.sx, it.sy, e.flip, flash, MMO_DIRS[e.dir | 0] || 'down');
       if (!it.self && e.hp < 100) mmoHpBar(it.sx, it.sy, def, e.hp);
     }
   }
+  mmoDrawFx();
   ctx.restore();
   drawVignette();
+  if (mmo.hurtT > 0) {                           // вспышка урона по своему герою (по краям экрана)
+    ctx.fillStyle = 'rgba(200,40,30,' + (0.28 * Math.min(1, mmo.hurtT / 0.34)).toFixed(3) + ')';
+    ctx.fillRect(0, 0, RW, 46);
+    ctx.fillRect(0, RH - 46, RW, 46);
+    ctx.fillRect(0, 46, 34, RH - 92);
+    ctx.fillRect(RW - 34, 46, 34, RH - 92);
+  }
   mmoDrawHud();
-}
-
-// ---- HUD: герой и HP, координаты и карта, счётчики игроков/монстров, задержка и трафик ----
-function mmoDrawHud() {
-  const s = mmo.self, info = mmoSelfDef();
-  ctx.fillStyle = 'rgba(8,14,22,0.72)';
-  ctx.fillRect(8, 8, 300, 64);
-  ctx.fillRect(RW - 160, 8, 152, 86);
-  text((mmo.name || 'ГЕРОЙ') + ' · ' + ((info && info.name) || mmo.cls), 16, 14, 11, '#ffe66a');
-  drawBar(16, 34, 160, 9, s.hp / 100, '#4fd457');
-  text('HP ' + (s.hp | 0), 184, 32, 10, '#cfe0ee');
-  const md = MMO_MAPS[mmo.mapName] || {};
-  text('тайл ' + Math.round(s.x) + ':' + Math.round(s.y) + ' · ' + (md.name || '') + ' ' + md.w + '×' + md.h, 16, 52, 10, '#9fb3c8');
-  let heroes = 1, mons = 0;
-  for (const e of mmo.ents.values()) { if (e.hero) heroes++; else mons++; }
-  const rx = RW - 152;
-  text('игроков: ' + heroes, rx, 14, 10, '#cfe0ee');
-  text('монстров: ' + mons, rx, 28, 10, '#cfe0ee');
-  text('задержка: ' + (mmo.rttN ? Math.round(mmo.rttMin) + ' мс' : '—'), rx, 42, 10, '#cfe0ee');
-  text('трафик: ' + Math.round(mmo.bps) + ' Б/с', rx, 56, 10, '#cfe0ee');
-  text('кадры: ' + Math.round(mmo.fps), rx, 70, 10, '#cfe0ee');
-  text('WASD / стрелки — ходьба · Esc — к выбору шарда', RW / 2, RH - 18, 10, '#7f95ae', 'center');
+  if (mmo.menu) mmoDrawMenus();
+  if (typeof mmoDrawTouchUI === 'function') mmoDrawTouchUI();
 }

@@ -86,6 +86,7 @@
       <input id="mmName" maxlength="24" spellcheck="false" autocomplete="off"></label>
     <label class="row">ГЕРОЙ</label>
     <div id="mmCls"></div>
+    <label class="row">СТАРТОВОЕ УМЕНИЕ (СЛОТ Q) <select id="mmoSk"></select></label>
     <label class="row">КАРТА ШАРДА <select id="mmMap"></select></label>
     <button id="mmGo" type="button">ИГРАТЬ</button>
     <div id="mmMsg"></div>
@@ -93,13 +94,18 @@
       <b>MMO_SHARD_DEF</b>, затем объявление живого туннеля в мини-MQTT (<b>MMO_SHARD_TOPIC</b>, его пишет <b>server/pub.js</b>).
       Шард молчит — клиент сам повторяет поиск каждые 15 с (обрыв связи в бою — переподключение через 2,5 с).<br>
       Свой шард: <b>node server/pub.js</b> — шард + туннель serveo; локально <b>node server/server.js</b> → <b>ws://localhost:8088/ws</b>.<br>
-      Другой адрес — ссылкой: <b>?s=хост</b> или в поле «ШАРД». В игре: <b>WASD / стрелки</b> — ходьба, <b>Esc</b> — к выбору героя. Карта шарда должна совпадать с его KM_MAP.</div>
+      Другой адрес — ссылкой: <b>?s=хост</b> или в поле «ШАРД». Прогресс героя (уровень, статы, умения, экипировка,
+      золото, квесты) хранится на шарде. Карта шарда должна совпадать с его KM_MAP.<br>
+      В игре: <b>WASD/стрелки</b> — идти, <b>ПРОБЕЛ</b> — атака, <b>Q/E/R</b> — умения, клик по врагу — цель,
+      <b>F</b> — костёр/кузница/сундук, <b>C</b> — герой, <b>T</b> — умения, <b>V</b> — кузница, <b>J</b> — квесты,
+      <b>Esc</b> — меню, <b>M</b> — звук; на телефоне — джойстики и кнопки на экране.</div>
   </div>
 </div>
-<!-- общие модули: утилиты, спрайты, UI, бинарный протокол ММО -->
+<!-- общие модули: утилиты, спрайты, UI, звук, бинарный протокол ММО -->
 <script src="../common/util.js"></script>
 <script src="../common/sprite.js"></script>
 <script src="../common/ui.js"></script>
+<script src="../common/audio.js"></script>
 <script src="../common/net-transport.js"></script>
 <script src="../common/mmod-bin.js"></script>
 <!-- ядро «Ролевой» (модели, изометрия) + её модели: тем же движком рисуется мир MMO -->
@@ -164,10 +170,13 @@
 <!-- таблицы и карта «Ролевой» (та же ленивая карта v3 собирается из чанков шарда) + её отрисовка -->
 <script src="../rpg/js/data.js"></script>
 <script src="../rpg/js/preset.js"></script>
+<script src="../rpg/js/party.js"></script>
 <script src="../rpg/js/world.js"></script>
 <script src="../rpg/js/render.js"></script>
-<!-- сам MMO-клиент: связь и мир, отрисовка, запуск и ввод -->
+<!-- сам MMO-клиент: связь и мир, сенсор, HUD и панели, отрисовка, запуск и ввод -->
 <script src="js/client.js"></script>
+<script src="js/touch.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/render.js"></script>
 <script src="js/main.js"></script>
 </body>

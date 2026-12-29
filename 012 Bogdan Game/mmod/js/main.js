@@ -1,8 +1,12 @@
 /* ===================== MMO-КЛИЕНТ: ЗАПУСК, ЛОББИ И ВВОД (mmod/js/main.js) ===================== */
-// Лобби — HTML-панель над канвой (имя, класс-герой, карта шарда; адрес шарда подставляется сам); в мире — клавиатура WASD/стрелки.
-// Цикл кадров: mmoStep (ввод 15 Гц + предсказание) → mmoRender (движок «Ролевой»). Esc — выйти к выбору шарда.
+// Лобби — HTML-панель над канвой (имя, класс-герой и стартовое умение, карта шарда; адрес шарда подставляется сам).
+// В мире — управление как в «Ролевой»: WASD/стрелки — идти, ПРОБЕЛ — атака, Q/E/R — умения, клик по врагу — цель,
+// ЛКМ/ПКМ — назначенные действия (панель «МЫШЬ»), F — действие (костёр/кузница/сундук), C/T/V/J — панели
+// (герой / умения / кузница / квесты), Esc — меню, M — звук; на сенсоре — джойстики и кнопки (mmod/js/touch.js).
+// Цикл кадров: mmoStep (ввод 15 Гц + предсказание + атака/умения) → mmoRender (движок «Ролевой» + HUD/панели).
 'use strict';
 let mmoLastTs = 0, mmoFpsN = 0, mmoFpsT = 0;
+const MMO_BIND_KEY = 'mmo_mousebind';
 
 function mmoStoreGet(k, def) { try { const v = localStorage.getItem(k); return v == null ? def : v; } catch (e) { return def; } }
 function mmoStoreSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* приватный режим */ } }
@@ -105,7 +109,7 @@ function mmoShardNext() {
   const u = mmoUrlNorm(t.list[t.i]);
   t.i++;
   msgEl.textContent = 'подключение к ' + u + ' …';
-  if (!mmoConnect({ url: u, id: t.opt.id, name: t.opt.name, cls: t.opt.cls, map: t.opt.map })) {
+  if (!mmoConnect({ url: u, id: t.opt.id, name: t.opt.name, cls: t.opt.cls, sk: t.opt.sk, map: t.opt.map })) {
     t.err = mmo.err || ('адрес не принят: ' + u);
     mmoShardNext();
     return;
@@ -120,7 +124,27 @@ function mmoShardNext() {
   }, MMO_SHARD_T * 1000);
 }
 
-// Классы (из HERO_CLASSES «Ролевой») и карты шарда (MMO_MAPS) — кнопками в панели лобби
+// Классы (HERO_CLASSES «Ролевой»), стартовое умение класса и карты шарда (MMO_MAPS) — кнопками/списками лобби
+function mmoSkList(cls) {                // умения пула класса для выбора стартового (слот Q)
+  const c = HERO_CLASSES[cls];
+  return (c && c.abilities) ? c.abilities : [];
+}
+function mmoSkSync(cls, keep) {          // список «СТАРТОВОЕ УМЕНИЕ» по выбранному классу
+  const sel = mmoEl('mmoSk');
+  if (!sel) return;
+  const list = mmoSkList(cls);
+  const want = keep || mmoStoreGet('mmo_sk_' + cls, '');
+  sel.innerHTML = '';
+  for (let i = 0; i < list.length; i++) {
+    const o = document.createElement('option');
+    o.value = list[i].id; o.textContent = list[i].name;
+    sel.appendChild(o);
+  }
+  let has = false;
+  for (let i = 0; i < list.length; i++) if (list[i].id === want) has = true;
+  if (has) sel.value = want;
+  else if (list.length) sel.value = list[0].id;
+}
 function mmoLobbyBuild() {
   const box = mmoEl('mmCls');
   if (box && !box.firstChild) {
@@ -149,16 +173,19 @@ function mmoLobbyBuild() {
   const nm = mmoEl('mmName');
   if (nm && !nm.value) nm.value = mmoStoreGet('mmo_name', 'Герой');
   if (mapSel) { const m = mmoStoreGet('mmo_map', MMO_MAP_DEF); if (MMO_MAPS[m]) mapSel.value = m; }
+  mmoSkSync(mmo.cls, null);
 }
 function mmoPickCls(id) {
   mmo.cls = id;
   const box = mmoEl('mmCls');
-  if (!box) return;
-  const btns = box.children;
-  for (let i = 0; i < btns.length; i++) {
-    const on = btns[i].getAttribute('data-cls') === id;
-    if (on) btns[i].classList.add('sel'); else btns[i].classList.remove('sel');
+  if (box) {
+    const btns = box.children;
+    for (let i = 0; i < btns.length; i++) {
+      const on = btns[i].getAttribute('data-cls') === id;
+      if (on) btns[i].classList.add('sel'); else btns[i].classList.remove('sel');
+    }
   }
+  mmoSkSync(id, null);
 }
 // Показать лобби (и закрыть соединение, если было)
 function mmoLobbyOpen(msg) {
@@ -167,42 +194,185 @@ function mmoLobbyOpen(msg) {
   mmoClose();
   mmo = mmoNew();
   mmo.phase = 'lobby';
+  mmoBindLoad();
   mmoLobbyBuild();
   mmoPickCls(mmoStoreGet('mmo_cls', 'warrior'));
   mmoEl('lobby').style.display = 'flex';
   mmoEl('mmMsg').textContent = msg || '';
+  mmoTouchReset();
 }
 function mmoGo() {
   const nm = (mmoEl('mmName').value || '').trim() || 'Герой';
   const mapSel = mmoEl('mmMap');
   const mapName = mapSel ? mapSel.value : MMO_MAP_DEF;
   const cls = mmo.cls || 'warrior';
+  const skSel = mmoEl('mmoSk');
+  const sk = skSel ? skSel.value : '';
   mmoStoreSet('mmo_name', nm); mmoStoreSet('mmo_map', mapName); mmoStoreSet('mmo_cls', cls);
-  // id героя постоянный: шард хранит героя (sqlite) и возвращает его на прежнее место
+  if (sk) mmoStoreSet('mmo_sk_' + cls, sk);
+  // id героя постоянный: шард хранит героя и его прогресс (sqlite) и возвращает его на прежнее место
   let cid = mmoStoreGet('mmo_id', '');
   if (!cid) { cid = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); mmoStoreSet('mmo_id', cid); }
-  mmoShardGo({ id: cid, name: nm, cls: cls, map: mapName });
+  mmoShardGo({ id: cid, name: nm, cls: cls, sk: sk, map: mapName });
 }
 
-// Клавиши движения: биты маски 1/2/4/8 = W/S/A/D (как kwMove шарда)
+// ---- Мышь (назначение ЛКМ/ПКМ — как в «Ролевой»), полный экран, переключение панелей ----
+function mmoBindLoad() {
+  try {
+    const v = JSON.parse(mmoStoreGet(MMO_BIND_KEY, 'null'));
+    if (v && MMO_SLOT_BINDS.indexOf(v.lmb) >= 0 && MMO_SLOT_BINDS.indexOf(v.rmb) >= 0)
+      mmo.mouseBind = { lmb: v.lmb, rmb: v.rmb };
+  } catch (e) { /* по умолчанию */ }
+}
+function mmoBindCycle(key, d) {
+  const i = MMO_SLOT_BINDS.indexOf(mmo.mouseBind[key] || 'basic');
+  mmo.mouseBind[key] = MMO_SLOT_BINDS[(i + (d | 0) + MMO_SLOT_BINDS.length) % MMO_SLOT_BINDS.length];
+  mmoStoreSet(MMO_BIND_KEY, JSON.stringify(mmo.mouseBind));
+}
+function mmoFullscreenEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+function mmoFullscreenOn() { return !!mmoFullscreenEl(); }
+function mmoFsToggle() {
+  if (mmoFullscreenOn()) {
+    const f = document.exitFullscreen || document.webkitExitFullscreen;
+    if (f) try { f.call(document); } catch (e) { /* нет API */ }
+  } else {
+    const el = document.documentElement, f = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (f) try { f.call(el); } catch (e) { /* нет API */ }
+  }
+}
+function mmoMenuToggle(name) {             // открыть/закрыть панель по горячей клавише
+  mmo.menu = mmo.menu === name ? '' : name;
+  rsfx.ui();
+}
+
+// ---- Клавиатура: движение WASD/стрелки, атака ПРОБЕЛ, умения Q/E/R, панели C/T/V/J, действие F ----
 function mmoKeyMove(e, down) {
   switch (e.code) {
     case 'KeyW': case 'ArrowUp': mmo.keys.up = down; return true;
     case 'KeyS': case 'ArrowDown': mmo.keys.down = down; return true;
     case 'KeyA': case 'ArrowLeft': mmo.keys.left = down; return true;
     case 'KeyD': case 'ArrowRight': mmo.keys.right = down; return true;
+    case 'Space': mmo.held.atk = down; return true;
+    case 'KeyQ': mmo.held.q = down; return true;
+    case 'KeyE': mmo.held.e = down; return true;
+    case 'KeyR': mmo.held.r = down; return true;
   }
   return false;
 }
+function mmoKeysClear() {
+  const k = mmo.keys; k.up = k.down = k.left = k.right = false;
+  const h = mmo.held; h.atk = h.q = h.e = h.r = false;
+  mmo.mouse.lmb = mmo.mouse.rmb = false;
+  mmoTouchReset();
+}
 function mmoKeyDown(e) {
   if (mmo.phase === 'lobby') return;             // в лобби печатают в полях — клавиши не перехватываем
-  if (e.code === 'Escape') { mmoLobbyOpen(''); return; }
-  if (mmo.phase === 'play' && mmoKeyMove(e, true) && e.preventDefault) e.preventDefault();
+  const c = e.code;
+  if (c === 'Escape') {
+    if (mmo.menu) { mmo.menu = ''; rsfx.ui(); }
+    else if (mmo.phase === 'play') { mmo.menu = 'pause'; rsfx.ui(); }
+    else mmoLobbyOpen('');
+    if (e.preventDefault) e.preventDefault();
+    return;
+  }
+  if (mmo.phase !== 'play') return;
+  if (c === 'KeyM') { AudioCore.toggle(); return; }
+  if (mmo.menu) {                                // в открытой панели — только панельные клавиши
+    if (mmo.menu === 'abil' && (c === 'Digit1' || c === 'Digit2' || c === 'Digit3' || c === 'Digit4')) {
+      const h = mmo.hero, ch = h ? abilChoices(h) : [];
+      const q = ch[+c.slice(5) - 1];
+      if (q) mmoUiAct({ act: 'pickAbil', data: { id: q.id, up: q.kind === 'up' } });
+      return;
+    }
+    if (c === 'KeyC') mmoMenuToggle('char');
+    else if (c === 'KeyT') mmoMenuToggle('abil');
+    else if (c === 'KeyV') mmoMenuToggle('craft');
+    else if (c === 'KeyJ') mmoMenuToggle('quests');
+    return;
+  }
+  if (c === 'KeyC') { mmoMenuToggle('char'); return; }
+  if (c === 'KeyT') { mmoMenuToggle('abil'); return; }
+  if (c === 'KeyV') { mmoMenuToggle('craft'); return; }
+  if (c === 'KeyJ') { mmoMenuToggle('quests'); return; }
+  if (c === 'KeyF') { mmoInteract(); return; }
+  if (mmoKeyMove(e, true) && e.preventDefault) e.preventDefault();
 }
 function mmoKeyUp(e) {
   if (mmoKeyMove(e, false) && e.preventDefault) e.preventDefault();
 }
-function mmoKeysClear() { const k = mmo.keys; k.up = k.down = k.left = k.right = false; }
+
+// ---- Указатель (мышь и касания): кнопки панелей, клик по врагу (цель и удар), прицел по курсору ----
+function mmoCanvasPos(e) {
+  const r = (typeof canvas !== 'undefined' && canvas && canvas.getBoundingClientRect)
+    ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: RW, height: RH };
+  return {
+    x: clamp((e.clientX - r.left) * (RW / (r.width || RW)), 0, RW),
+    y: clamp((e.clientY - r.top) * (RH / (r.height || RH)), 0, RH)
+  };
+}
+// Враг под точкой экрана (по спрайту сущности) — id или 0
+function mmoPickMonster(x, y) {
+  const Z = RPG_ZOOM;
+  let best = 0, bd = 1e9;
+  for (const e of mmo.ents.values()) {
+    if (e.hero) continue;
+    const def = mmoEntDef(e), b = def ? rpgSprBox(def) : { w: 40, h: 48 };
+    const sx = (entSX(e) - mmo.camX) * Z + RW / 2, sy = (entSY(e) - mmo.camY) * Z + RH / 2;
+    const hw = Math.max(16, b.w * Z), hh = Math.max(22, b.h * Z);
+    if (x < sx - hw || x > sx + hw || y < sy - hh || y > sy + 16) continue;
+    const d = Math.hypot(x - sx, y - sy);
+    if (d < bd) { bd = d; best = e.id; }
+  }
+  return best;
+}
+function mmoClickBtn(pt) {               // кнопка панели под точкой (обычные — в приоритете перед «горячими» зонами карточек)
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = mmo.btns.length - 1; i >= 0; i--) {
+      const b = mmo.btns[i];
+      if (!!b.hot !== (pass === 1)) continue;
+      if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) return b;
+    }
+  }
+  return null;
+}
+function mmoPointerDown(e) {
+  const pt = mmoCanvasPos(e);
+  mmo.mouse.x = pt.x; mmo.mouse.y = pt.y;
+  const isTouch = (e.pointerType === 'touch' || e.pointerType === 'pen');
+  mmo.touch.on = isTouch;                        // касание включает сенсорные контролы, мышь — выключает
+  if (mmo.phase !== 'play' || !mmo.self.ready) return;
+  if (mmo.menu) {                                // панель открыта — работают только кнопки
+    const b = mmoClickBtn(pt);
+    if (b) mmoUiAct(b);
+    if (e.preventDefault) e.preventDefault();
+    return;
+  }
+  if (isTouch && mmoTouchDown(e.pointerId, pt)) { if (e.preventDefault) e.preventDefault(); return; }
+  if (!isTouch && e.button === 0) mmo.mouse.lmb = true;
+  if (!isTouch && e.button === 2) mmo.mouse.rmb = true;
+  const id = mmoPickMonster(pt.x, pt.y);
+  if (id) {                                      // клик по врагу — цель и удар (как в «Ролевой»)
+    mmoSelect(id);
+    mmoCast(0, id);
+  } else if (!isTouch) {
+    mmo.mouse.live = true;                       // прицел по курсору: удар/каст — по назначению ЛКМ/ПКМ
+  }
+  if (e.preventDefault) e.preventDefault();
+}
+function mmoPointerMove(e) {
+  const pt = mmoCanvasPos(e);
+  mmo.mouse.x = pt.x; mmo.mouse.y = pt.y;
+  const isTouch = (e.pointerType === 'touch' || e.pointerType === 'pen');
+  if (isTouch) { if (mmoTouchMove(e.pointerId, pt)) { if (e.preventDefault) e.preventDefault(); } return; }
+  mmo.mouse.live = true;                         // мышь двигали — прицел берётся от курсора
+  if (mmo.touch.on) { mmo.touch.on = false; mmoTouchReset(); }
+}
+function mmoPointerUp(e) {
+  const isTouch = (e.pointerType === 'touch' || e.pointerType === 'pen');
+  if (isTouch) { mmoTouchUp(e.pointerId); return; }
+  if (e.button === 0) mmo.mouse.lmb = false;
+  if (e.button === 2) mmo.mouse.rmb = false;
+}
 
 function mmoFrame(ts) {
   const now = ts || 0;
@@ -236,6 +406,7 @@ function mmoFrame(ts) {
 function mmoInit() {
   canvas = mmoEl('game');
   ctx = canvas.getContext('2d');
+  mmoBindLoad();
   mmoLobbyOpen('');
   mmoEl('mmGo').addEventListener('click', mmoGo);
   const fields = [mmoEl('mmUrl'), mmoEl('mmName')];
@@ -245,6 +416,11 @@ function mmoInit() {
   window.addEventListener('keydown', mmoKeyDown);
   window.addEventListener('keyup', mmoKeyUp);
   window.addEventListener('blur', mmoKeysClear);
+  canvas.addEventListener('pointerdown', mmoPointerDown);
+  canvas.addEventListener('pointermove', mmoPointerMove);
+  window.addEventListener('pointerup', mmoPointerUp);
+  window.addEventListener('pointercancel', mmoPointerUp);
+  canvas.addEventListener('contextmenu', function (e) { if (e.preventDefault) e.preventDefault(); });
   window.requestAnimationFrame(mmoFrame);
 }
 if (typeof document !== 'undefined') {
