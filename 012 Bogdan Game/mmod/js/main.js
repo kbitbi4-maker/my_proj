@@ -24,6 +24,8 @@ const MMO_SHARD_T = 4;                   // сколько ждать ответ
 const MMO_SHARD_POLL = 15;               // пауза до нового круга поиска, с (шард подняли позже — подключимся сами)
 const MMO_SHARD_AGE = 120000;            // объявление адреса старше — шард уже не там
 const MMO_LOCAL_URL = 'ws://localhost:8088/ws';   // шард на этом же ПК: прямое подключение, без туннеля и задержки
+const MMO_DIRECT_WIN = 'mmoDirectWin';   // окно игры, страницу которого отдаёт сам шард (прямое подключение, задержка по петле)
+let mmoDirectSt = { ok: false, ver: '', port: 0, rtt: -1, at: 0 };   // последняя проба локального шарда (GET /status)
 let mmoShardT = 0, mmoShardPoll = 0, mmoShardTry = null, mmoShardMq = null, mmoShardOpt = null, mmoShardFound = '';
 function mmoShardParam() { try { return (new URLSearchParams(location.search).get('s') || '').trim(); } catch (e) { return ''; } }
 // ПРЯМОЕ ПОДКЛЮЧЕНИЕ (галочка в лобби, localStorage mmo_local): локальный шард пробуется ПЕРВЫМ — и на https-странице
@@ -35,24 +37,86 @@ function mmoPageOriginWs() {             // страницу отдал сам �
   if (typeof location === 'undefined' || location.protocol !== 'http:' || !location.host) return '';
   return 'ws://' + location.host + '/ws';
 }
-function mmoLocalPage() { return MMO_LOCAL_URL.replace(/^ws/, 'http').replace(/\/ws$/, '/mmod/index.html'); }
-// Проба локального шарда (GET /status: CORS *): строка #mmLocalSt в лобби + ссылка «открыть игру прямо с шарда»
+function mmoLocalStatusUrl() { return 'http://localhost:' + (mmoDirectSt.port || 8088) + '/status'; }
+function mmoLocalPage() { return 'http://localhost:' + (mmoDirectSt.port || 8088) + '/mmod/index.html'; }
+// Прямое окно: страницу игры отдал сам шард по локальному адресу (http://localhost:8088/mmod/index.html), а не
+// https-страница/GitHub Pages и не файл с диска — соединение идёт на ws://localhost:8088/ws по петле (0 мс).
+function mmoDirectOn() {
+  const ws = mmoPageOriginWs();
+  return !!ws && mmoUrlLocal(ws);
+}
+function mmoDirectSync() {               // кнопка «⚡ ОКНО ИГРЫ ПРЯМО С ШАРДА» в лобби: видна, пока игра идёт не в окне шарда
+  const b = mmoEl('mmDirect');
+  if (b) b.style.display = mmoDirectOn() ? 'none' : 'block';
+}
+// Проба локального шарда (GET /status: CORS *): строка #mmLocalSt в лобби, кнопка прямого окна и её состояние
 function mmoLocalProbe() {
-  const el = mmoEl('mmLocalSt'), lnk = mmoEl('mmLocalOpen');
+  const el = mmoEl('mmLocalSt');
+  mmoDirectSync();
   if (!el) return;
-  if (lnk) lnk.style.display = 'none';
   el.className = '';
   el.textContent = 'проверяю локальный шард…';
   if (typeof fetch !== 'function') { el.textContent = 'локальный шард: проверка недоступна'; return; }
-  const url = MMO_LOCAL_URL.replace(/^ws/, 'http').replace(/\/ws$/, '/status');
-  fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+  const t0 = mmoNowMs();
+  fetch(mmoLocalStatusUrl(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
     if (!j || !j.ver) throw new Error('не шард');
+    mmoDirectSt = { ok: true, ver: j.ver, port: j.port || 8088, rtt: Math.round(mmoNowMs() - t0), at: mmoNowMs() };
     el.className = 'on';
     el.textContent = 'ЛОКАЛЬНЫЙ ШАРД РАБОТАЕТ: v' + j.ver + ', pid ' + (j.pid || '?') + ', игроков ' + (j.players | 0) +
-      (j.ver === MMOD_VER ? '' : ' (клиент ждёт ' + MMOD_VER + ')');
-    if (lnk && mmoPageOriginWs() !== 'ws://localhost:8088/ws') { lnk.style.display = 'block'; lnk.href = mmoLocalPage(); }
+      ', ответ ' + mmoDirectSt.rtt + ' мс' + (j.ver === MMOD_VER ? '' : ' (клиент ждёт ' + MMOD_VER + ')');
+    mmoDirectSync();
   }).catch(function () {
-    el.textContent = 'локальный шард не отвечает — запустите на этом ПК: node server/server.js';
+    mmoDirectSt = { ok: false, ver: '', port: 0, rtt: -1, at: mmoNowMs() };
+    el.textContent = 'локальный шард не отвечает — кнопка ⚡ поднимет его через пульт (или в консоли: node server/server.js)';
+  });
+}
+// ⚡ ОКНО ИГРЫ ПРЯМО С ШАРДА (без пинга по роутерам): новая вкладка открывается на странице, которую отдаёт сам шард
+// (http://localhost:8088/mmod/index.html), и подключается к ws://localhost:8088/ws по петле localhost — трафик не выходит
+// из компьютера (ни туннеля serveo, ни https-страницы). Мир и герой те же: шард — один и тот же процесс, что и у туннеля.
+// Шард не запущен, а пульт (server/agent.js) работает — кнопка сама поднимает шард локально и ждёт его /status.
+function mmoDirectGo() {
+  const msg = mmoEl('mmMsg');
+  const say = function (s) { if (msg) msg.textContent = s; };
+  if (mmoDirectOn()) { say('вы уже играете в окне шарда — задержка идёт по петле localhost'); return; }
+  const url = mmoLocalPage();
+  const openWin = function (u) { try { return window.open(u, MMO_DIRECT_WIN, 'width=1000,height=760'); } catch (e) { return null; } };
+  if (mmoDirectSt.ok && (mmoNowMs() - mmoDirectSt.at) < 5000) {   // шард только что ответил — открываем сразу, без ожидания
+    const w0 = openWin(url);
+    if (!w0) location.href = url;                                  // окно заблокировано — заходим в этом же
+    say('окно игры прямо с шарда открыто — задержка по петле localhost');
+    return;
+  }
+  const w = openWin('about:blank');      // окно открываем СРАЗУ (в обработчике клика), адрес дадим после проверки шарда
+  const go = function () {
+    if (w) { try { w.location.href = url; } catch (e) { w.location = url; } } else location.href = url;
+    say('окно игры прямо с шарда открыто — задержка по петле localhost');
+  };
+  const fail = function (s) { if (w) { try { w.close(); } catch (e) { /* уже закрыто */ } } say(s); };
+  const probe = function () {
+    return fetch(mmoLocalStatusUrl(), { cache: 'no-store' }).then(function (r) { return r.json(); })
+      .then(function (j) { return !!(j && j.ver); }).catch(function () { return false; });
+  };
+  const wait = function (n) {             // ждём подъёма шарда (шагами по 0,5 с, до ~8 с)
+    return probe().then(function (ok) {
+      if (ok) return true;
+      if (n <= 0) return false;
+      return new Promise(function (res) { setTimeout(function () { res(wait(n - 1)); }, 500); });
+    });
+  };
+  say('проверяю шард…');
+  probe().then(function (ok) {
+    if (ok) { go(); return; }
+    if (typeof mmoAgentHttp !== 'function') { fail('шард не запущен — в консоли: node server/server.js'); return; }
+    say('шард не запущен — поднимаю через пульт…');
+    mmoAgentHttp('/agent/start', 'POST', { mode: 'local', dev: 1 }).then(function (j) {   // local, DEV=1: редакторы только с локалхоста
+      if (!j || j.ok !== 1) {
+        fail('локальный шард не отвечает и пульт не помог — в консоли: node server/server.js (пульт: node server/agent.js)');
+        return null;
+      }
+      return wait(16).then(function (up) {
+        if (up) go(); else fail('шард не поднялся за 8 с — смотрите лог в серверном окне (🖥 СЕРВЕР)');
+      });
+    });
   });
 }
 function mmoShardAuto() {                // адрес для поля лобби
@@ -488,6 +552,8 @@ function mmoInit() {
   mmoBindLoad();
   mmoLobbyOpen('');
   mmoEl('mmGo').addEventListener('click', mmoGo);
+  const dirBtn = mmoEl('mmDirect');              // кнопка «⚡ ОКНО ИГРЫ ПРЯМО С ШАРДА»: окно со страницей шарда (0 мс по петле)
+  if (dirBtn) dirBtn.addEventListener('click', function () { mmoDirectGo(); });
   const devBtn = mmoEl('mmoDev');                // кнопка «РЕДАКТОР» — только при живом /dev/info шарда
   if (devBtn) devBtn.addEventListener('click', function () { if (typeof mmoDevEnter === 'function') mmoDevEnter(); });
   const locCb = mmoEl('mmLocal');               // галочка «прямое подключение»: шард на этом же ПК (ws://localhost:8088/ws)

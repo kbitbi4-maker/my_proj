@@ -21,19 +21,24 @@ common/               ОБЩЕЕ (имена глобальные): util.js (cla
                       общий буфер mmW/mmR; в Node — module.exports)
 mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ
   index.html          лобби (имя, класс, стартовое умение #mmoSk, карта; «ШАРД» #mmUrlRow скрыта; кнопка «⚒ РЕДАКТОР (DEV)» #mmoDev — видна при живом
-                      /dev/info) + canvas 800x450; скрипты: common/{util,sprite,ui,audio,net-transport,mmod-bin}.js, rpg/js/core.js + модели «Ролевой»
+                      /dev/info; кнопка «⚡ ОКНО ИГРЫ ПРЯМО С ШАРДА (БЕЗ ПИНГА)» #mmDirect — видна, пока игра не в окне шарда, см. mmoDirectGo)
+                      + canvas 800x450; скрипты: common/{util,sprite,ui,audio,net-transport,mmod-bin}.js, rpg/js/core.js + модели «Ролевой»
                       (terrain/props/hero/mon/boss), rpg/js/{data,preset,party,world,render}.js, js/{client,touch,ui,render,dev/dev,main}.js
   js/client.js        MMO_VERSION, состояние mmo, mmoChunkIn (в т.ч. ЗАМЕНА чанка при повторном 0x15), mmoModelsApply (0x19), предсказание/сверка 0x10
                       (номер входа в пакете 8-битный — сравнивается младший байт), чужие сущности — интерполяция по буферу точек шарда
                       (e.snaps + e.dly, mmoSnapPush), свои действия — по событию 0x14 CAST; снаряды/эффекты, бой по удержанию,
                       mmoNearAct/mmSpend/mmCraft/mmPickAbil
   js/touch.js         MMO_TOUCH (mv 124/322, aim 694/322, 8 кнопок Q E R УД F ГЕ УМ II), mmoTouchDown/Move/Up, mmoTouchStick/Vec, mmoTouchBtnAct/State/Reset
-  js/ui.js            mmoDrawHud, панели mmoDrawPanelChar/Abil/Craft/Quests/Pause (кнопки «СЕРВЕР (ПУЛЬТ)» и «РЕДАКТОР» при живом dev)/Mouse/Settings,
-                      mmoDrawMenus, mmoUiAct (~devEditor, srvWin), mmoDrawTouchUI/Stick, mmoBtn/mmoUiHot/mmoPanelBox
+  js/ui.js            mmoDrawHud, панели mmoDrawPanelChar/Abil/Craft/Quests/Pause (кнопки «СЕРВЕР (ПУЛЬТ)», «ОКНО С ШАРДА (БЕЗ ПИНГА)» — пока игра не в
+                      прямом окне, и «РЕДАКТОР» при живом dev)/Mouse/Settings,
+                      mmoDrawMenus, mmoUiAct (~devEditor, srvWin, directWin), mmoDrawTouchUI/Stick, mmoBtn/mmoUiHot/mmoPanelBox
   js/render.js        mmoRender, mmoDrawShots, mmoDrawFx, mmoDrawHud→панели→тач, mmoDrawWait, mmoDrawTitle, mmoCamUpdate, mmoLeadRing, mmoTargetRing, mmoHpBar
   js/main.js          mmoInit/mmoFrame (кадр dev-режима вместо игры), адрес шарда (?s= → ПРЯМОЕ ПОДКЛЮЧЕНИЕ: страница с шарда
                       (mmoPageOriginWs) / галочка #mmLocal (localStorage mmo_local) → MMO_LOCAL_URL → MQTT-объявление → MMO_SHARD_DEF → localhost),
-                      mmoLocalProbe (GET localhost:8088/status → #mmLocalSt, ссылка #mmLocalOpen) лобби, ввод,
+                      mmoLocalProbe (GET localhost:8088/status → #mmLocalSt «ответ N мс», mmoDirectSt) и ПРЯМОЕ ОКНО:
+                      mmoDirectOn (страницу отдал шард по локалхосту) / mmoDirectSync (#mmDirect) / mmoDirectGo (окно
+                      http://localhost:8088/mmod/index.html; шард не запущен, а пульт жив → POST /agent/start + ожидание
+                      /status до 8 с; окно заблокировано → переход в текущем), лобби, ввод,
                       тач, колесо (кисть); хуки mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe
   server.html/js      СЕРВЕРНОЕ ОКНО-ПУЛЬТ: mmod/server.html (состояние пульта/шарда, кнопки ЗАПУСТИТЬ(DEV)/+ТУННЕЛЬ/СТОП/ПЕРЕЗАПУСК, лог консоли,
                       токен) + js/server.js (опрос /agent/status и /agent/log раз в 1 с, POST /agent/*) + js/srv.js (проба /agent/info → строка
@@ -155,8 +160,8 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
   мягкое сглаживание `MMO_ENT_SMOOTH`; `mmo.entDly` (задержка сущностей рядом) уходит в `flags` входа; свои удар/снаряд — по событию 0x14 CAST
   (`mmoCast` только отправляет 0x05 и ставит КД/ману как заявку; снаряды `mmo.shots`, `mmoShotAdd/Fan/Skill`, `mmoCastFx`, `mmoOtherCastFx`, `mmoMonShot`);
   `mmoSyncSelf` (rewind + replay неподтверждённых шагов от позиции шарда; сверка по младшему байту `seq`).
-- `js/ui.js`: HUD (герой+HP/мана/опыт, умения, кошелёк, квест, счётчики мира, живая версия шарда; у прямого адреса — пометка «· ПРЯМО»), панели C/T/V/J/Esc/мышь/настройки; в паузе — кнопка «РЕДАКТОР (DEV)» при `mmodev.avail && tokenOk`.
-- `js/main.js`: `mmoInit/mmoFrame`; адрес шарда `?s=` → ПРЯМОЕ ПОДКЛЮЧЕНИЕ (`mmoPageOriginWs` — страница отдана шардом; галочка `#mmLocal` → `MMO_LOCAL_URL`) → `MMO_SHARD_DEF` → MQTT `mmo3/shard/bogdanmmo` → `MMO_LOCAL_URL`; `mmoLocalProbe` (`GET localhost:8088/status` → `#mmLocalSt`, ссылка `#mmLocalOpen` на страницу с шарда); лобби, ввод, тач; dev-хуки (`mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe`);
+- `js/ui.js`: HUD (герой+HP/мана/опыт, умения, кошелёк, квест, счётчики мира, задержка, живая версия шарда; у прямого адреса — пометка «· ПРЯМО»), панели C/T/V/J/Esc/мышь/настройки; в паузе — «ОКНО С ШАРДА (БЕЗ ПИНГА)» (пока игра не в прямом окне) и «РЕДАКТОР (DEV)» при `mmodev.avail && tokenOk`.
+- `js/main.js`: `mmoInit/mmoFrame`; адрес шарда `?s=` → ПРЯМОЕ ПОДКЛЮЧЕНИЕ (`mmoPageOriginWs` — страница отдана шардом; галочка `#mmLocal` → `MMO_LOCAL_URL`) → `MMO_SHARD_DEF` → MQTT `mmo3/shard/bogdanmmo` → `MMO_LOCAL_URL`; `mmoLocalProbe` (`GET localhost:8088/status` → `#mmLocalSt` «ответ N мс», `mmoDirectSt`); **ПРЯМОЕ ОКНО (0 мс)**: `mmoDirectOn` (`mmoPageOriginWs` локалхост — страницу отдал шард), `mmoDirectSync` (кнопка `#mmDirect` в лобби видна, пока не в окне шарда), `mmoDirectGo` — открывает окно `http://localhost:8088/mmod/index.html` (та же страница игры от шарда, ws на `ws://localhost:8088/ws` по петле: без роутеров/туннеля; мир и герой те же, т.к. шард — тот же процесс), окно открывается синхронно (`about:blank`), адрес — после проверки `/status`; шард не запущен, а пульт жив → `POST /agent/start {mode:'local', dev:1}` и ожидание `/status` до 8 с, не дождались — окно закрывается с сообщением; окно заблокировано браузером → переход в текущем; лобби, ввод, тач; dev-хуки (`mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe`);
   ОБРЫВ СВЯЗИ: `mmoShardRescue` (обрыв в бою → панель лобби «переподключение…» + `mmoShardGo` через 2,5 с) вызывается и из `mmoFrame`, и сторожем
   `setInterval` (1 с, при `document.hidden`) — в скрытой вкладке `requestAnimationFrame` стоит, а шард перезапускают как раз из окна пульта.
 - ВЕРСИЯ ШАРДА В КЛИЕНТЕ: шапка лобби (`#mmoVer`), `mmoDrawTitle` и HUD показывают ЖИВУЮ версию (`mmo.srvVer` из 0x17, localStorage `mmo_srv`), плашки «ШАРД СТАРОГО КОДА» (4 с без приветствия) и «ШАРД x ≠ КЛИЕНТ y».

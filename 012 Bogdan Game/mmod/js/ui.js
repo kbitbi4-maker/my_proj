@@ -317,7 +317,7 @@ function mmoDrawPanelQuests() {
 // ---- Меню (Esc): пауза, мышь (ЛКМ/ПКМ), настройки (полный экран/звук) ----
 function mmoDrawPanelPause() {
   mmoBackdrop(0.66);
-  const x = 250, y = 36, w = 300, h = 378;
+  const x = 250, y = 26, w = 300, h = 414;
   mmoPanelBox(x, y, w, h, 'МЕНЮ');
   mmoBtn(x + 36, y + 34, w - 72, 32, 'ПРОДОЛЖИТЬ', 'closeMenu');
   mmoBtn(x + 36, y + 70, w - 72, 26, 'ХАРАКТЕРИСТИКИ (C)', 'openChar', null, { size: 9 });
@@ -326,11 +326,18 @@ function mmoDrawPanelPause() {
   mmoBtn(x + 36, y + 160, w - 72, 26, 'КВЕСТЫ (J)', 'openQuests', null, { size: 9 });
   mmoBtn(x + 36, y + 190, w - 72, 26, 'МЫШЬ: ЛКМ / ПКМ', 'openMouse', null, { size: 9 });
   mmoBtn(x + 36, y + 220, w - 72, 26, 'НАСТРОЙКИ', 'openSettings', null, { size: 9 });
-  // «СЕРВЕР» — серверное окно-пульт шарда (server/agent.js); «РЕДАКТОР» — только при живом dev-API и принятом токене
-  mmoBtn(x + 36, y + 251, w - 72, 26, '🖥 СЕРВЕР (ПУЛЬТ)', 'srvWin', null, { size: 9 });
+  // «СЕРВЕР» — серверное окно-пульт шарда (server/agent.js); «ОКНО С ШАРДА» — прямое окно без пинга (когда игра не в нём);
+  // «РЕДАКТОР» — только при живом dev-API и принятом токене
+  let by = 251;
+  mmoBtn(x + 36, y + by, w - 72, 26, '🖥 СЕРВЕР (ПУЛЬТ)', 'srvWin', null, { size: 9 });
+  by += 30;
+  if (!(typeof mmoDirectOn === 'function' && mmoDirectOn())) {
+    mmoBtn(x + 36, y + by, w - 72, 26, '⚡ ОКНО С ШАРДА (БЕЗ ПИНГА)', 'directWin', null, { size: 9 });
+    by += 30;
+  }
   const devOk = (typeof mmodev !== 'undefined') && mmodev.avail && mmodev.tokenOk;
-  if (devOk) mmoBtn(x + 36, y + 281, w - 72, 26, '⚒ РЕДАКТОР (DEV)', 'devEditor', null, { size: 9 });
-  mmoBtn(x + 36, y + (devOk ? 311 : 281), w - 72, 26, 'К ВЫБОРУ ГЕРОЯ (выход)', 'backLobby', null, { size: 9 });
+  if (devOk) { mmoBtn(x + 36, y + by, w - 72, 26, '⚒ РЕДАКТОР (DEV)', 'devEditor', null, { size: 9 }); by += 30; }
+  mmoBtn(x + 36, y + by, w - 72, 26, 'К ВЫБОРУ ГЕРОЯ (выход)', 'backLobby', null, { size: 9 });
   text('Онлайн-мир не встаёт на паузу — стоит только ваш герой', x + w / 2, y + h - 40, 7, '#7f95ae', 'center');
   text('Карта: ' + ((MMO_MAPS[mmo.mapName] || {}).name || '—') + ' · шард ' + (mmo.srvVer || '—'), x + w / 2, y + h - 24, 8, '#7f95ae', 'center');
 }
@@ -397,6 +404,7 @@ function mmoUiAct(b) {
   if (a === 'backLobby') { mmoLobbyOpen(''); return; }
   if (a === 'devEditor') { mmo.menu = ''; if (typeof mmoDevEnter === 'function') mmoDevEnter(); return; }
   if (a === 'srvWin') { if (typeof mmoSrvOpen === 'function') mmoSrvOpen(); return; }   // серверное окно-пульт шарда
+  if (a === 'directWin') { mmo.menu = ''; if (typeof mmoDirectGo === 'function') mmoDirectGo(); return; }   // окно игры прямо с шарда (0 мс)
   if (a === 'spend') {                                   // очко характеристики (номер в RPG_STATS)
     let ix = -1;
     for (let i = 0; i < RPG_STATS.length; i++) if (RPG_STATS[i].id === d) ix = i;
