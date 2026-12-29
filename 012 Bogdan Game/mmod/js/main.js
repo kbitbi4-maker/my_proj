@@ -88,6 +88,22 @@ function mmoShardClrT() {
   if (mmoShardT) { clearTimeout(mmoShardT); mmoShardT = 0; }
   if (mmoShardPoll) { clearTimeout(mmoShardPoll); mmoShardPoll = 0; }
 }
+function mmoShardRescue() {              // обрыв связи в бою: вернуть панель лобби и переподключиться самим
+  const lb = mmoEl('lobby');
+  if (mmo.phase !== 'lobby' || !mmoShardOpt || mmoShardPoll || mmoShardTry) return false;
+  if (!lb || lb.style.display !== 'none') return false;
+  const o = mmoShardOpt;
+  lb.style.display = 'flex';
+  mmoEl('mmMsg').textContent = (mmo.err || 'связь с шардом потеряна') + ' — переподключение…';
+  mmoShardPoll = setTimeout(function () { mmoShardPoll = 0; if (mmo.phase !== 'play') mmoShardGo(o); }, 2500);
+  return true;
+}
+// Сторож обрыва: в скрытой вкладке requestAnimationFrame (mmoFrame) браузер останавливает, а связь теряется
+// как раз когда игрок ушёл в другое окно (например, в серверный пульт и нажал «ПЕРЕЗАПУСК»). Таймеры работают
+// и в фоне, поэтому переподключение идёт без кадров — к возврату в игру герой уже снова в мире.
+setInterval(function () {
+  if (typeof document !== 'undefined' && document.hidden) mmoShardRescue();
+}, 1000);
 function mmoShardMqStop() {              // отписка от объявлений адреса (mini-MQTT)
   const mq = mmoShardMq;
   mmoShardMq = null;
@@ -458,12 +474,7 @@ function mmoFrame(ts) {
   else if (mmoShardTry && mmo.phase === 'lobby') {
     if (!mmoShardTry.err) mmoShardTry.err = mmo.err;
     mmoShardNext();
-  } else if (mmo.phase === 'lobby' && mmoShardOpt && !mmoShardPoll && lb && lb.style.display === 'none') {
-    const o = mmoShardOpt;                       // связь оборвалась в бою — вернуть панель и переподключиться самим
-    lb.style.display = 'flex';
-    mmoEl('mmMsg').textContent = (mmo.err || 'связь с шардом потеряна') + ' — переподключение…';
-    mmoShardPoll = setTimeout(function () { mmoShardPoll = 0; if (mmo.phase !== 'play') mmoShardGo(o); }, 2500);
-  }
+  } else mmoShardRescue();
   if (mmo.phase === 'lobby' && lb && lb.style.display === 'none') {   // связь оборвалась — вернуть панель с сообщением
     lb.style.display = 'flex';
     mmoEl('mmMsg').textContent = mmo.err || 'отключено от шарда';

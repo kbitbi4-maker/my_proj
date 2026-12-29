@@ -154,7 +154,9 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
   (`mmoCast` только отправляет 0x05 и ставит КД/ману как заявку; снаряды `mmo.shots`, `mmoShotAdd/Fan/Skill`, `mmoCastFx`, `mmoOtherCastFx`, `mmoMonShot`);
   `mmoSyncSelf` (rewind + replay неподтверждённых шагов от позиции шарда; сверка по младшему байту `seq`).
 - `js/ui.js`: HUD (герой+HP/мана/опыт, умения, кошелёк, квест, счётчики мира, живая версия шарда; у прямого адреса — пометка «· ПРЯМО»), панели C/T/V/J/Esc/мышь/настройки; в паузе — кнопка «РЕДАКТОР (DEV)» при `mmodev.avail && tokenOk`.
-- `js/main.js`: `mmoInit/mmoFrame`; адрес шарда `?s=` → ПРЯМОЕ ПОДКЛЮЧЕНИЕ (`mmoPageOriginWs` — страница отдана шардом; галочка `#mmLocal` → `MMO_LOCAL_URL`) → `MMO_SHARD_DEF` → MQTT `mmo3/shard/bogdanmmo` → `MMO_LOCAL_URL`; `mmoLocalProbe` (`GET localhost:8088/status` → `#mmLocalSt`, ссылка `#mmLocalOpen` на страницу с шарда); лобби, ввод, тач; dev-хуки (`mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe`).
+- `js/main.js`: `mmoInit/mmoFrame`; адрес шарда `?s=` → ПРЯМОЕ ПОДКЛЮЧЕНИЕ (`mmoPageOriginWs` — страница отдана шардом; галочка `#mmLocal` → `MMO_LOCAL_URL`) → `MMO_SHARD_DEF` → MQTT `mmo3/shard/bogdanmmo` → `MMO_LOCAL_URL`; `mmoLocalProbe` (`GET localhost:8088/status` → `#mmLocalSt`, ссылка `#mmLocalOpen` на страницу с шарда); лобби, ввод, тач; dev-хуки (`mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe`);
+  ОБРЫВ СВЯЗИ: `mmoShardRescue` (обрыв в бою → панель лобби «переподключение…» + `mmoShardGo` через 2,5 с) вызывается и из `mmoFrame`, и сторожем
+  `setInterval` (1 с, при `document.hidden`) — в скрытой вкладке `requestAnimationFrame` стоит, а шард перезапускают как раз из окна пульта.
 - ВЕРСИЯ ШАРДА В КЛИЕНТЕ: шапка лобби (`#mmoVer`), `mmoDrawTitle` и HUD показывают ЖИВУЮ версию (`mmo.srvVer` из 0x17, localStorage `mmo_srv`), плашки «ШАРД СТАРОГО КОДА» (4 с без приветствия) и «ШАРД x ≠ КЛИЕНТ y».
 
 ### Dev-режим (редакторы через шард)
