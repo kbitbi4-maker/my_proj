@@ -343,10 +343,11 @@ function onKeyDownRpg(code) {
     }
     if (rg.menu) {
       if (rg.menu === 'abil' && (code === 'Digit1' || code === 'Digit2' || code === 'Digit3' || code === 'Digit4')) {
-        const h = rg.heroes[rg.panelHero] || rg.heroes[rg.leader];
+        const pIdx = typeof panelHeroIdx === 'function' ? panelHeroIdx() : rg.panelHero;
+        const h = rg.heroes[pIdx] || rg.heroes[rg.leader];
         const ch = h ? abilChoices(h) : [];
         const c = ch[+code.slice(5) - 1];
-        if (c) uiAct({ act: 'pickAbil', data: { hero: rg.panelHero, id: c.id, up: c.kind === 'up' } });
+        if (c) uiAct({ act: 'pickAbil', data: { hero: pIdx, id: c.id, up: c.kind === 'up' } });
         return;
       }
       if (code === 'KeyT') { rg.menu = rg.menu === 'abil' ? '' : 'abil'; rg.panelHero = rg.panelHero || rg.leader; rsfx.ui(); }

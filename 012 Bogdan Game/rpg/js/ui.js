@@ -132,10 +132,19 @@ function drawPartySel() {
 function netOwnHero() {
   return (typeof net !== 'undefined' && net.on && net.role === 'client') ? (net.myIdx | 0) : -1;
 }
+// Герой, чью панель показываем: у клиента сети — всегда СВОЙ (чужие вкладки неактивны),
+// иначе — выбранная вкладка (rg.panelHero)
+function panelHeroIdx() {
+  const o = netOwnHero();
+  if (o >= 0) return Math.max(0, Math.min(o, rg.heroes.length - 1));
+  return Math.max(0, Math.min(rg.panelHero, rg.heroes.length - 1));
+}
 function heroTabs(y) {
+  const own = netOwnHero();
   for (let i = 0; i < rg.heroes.length; i++) {
     const h = rg.heroes[i], x = 110 + i * 132;
-    uiBtn(x, y, 128, 24, h.name.slice(0, 8) + ' ' + h.level, 'pickHero', i, { sel: i === rg.panelHero, size: 9 });
+    uiBtn(x, y, 128, 24, h.name.slice(0, 8) + ' ' + h.level, 'pickHero', i,
+      { sel: i === panelHeroIdx(), dis: own >= 0 && i !== own, size: 9 });
   }
 }
 // Панель героя (C): характеристики с кнопками «+», производные, экипировка, умения
@@ -144,7 +153,7 @@ function drawPanelChar() {
   const x = 56, y = 22, pw = 688, ph = 406;
   panelBox(x, y, pw, ph, 'ГЕРОЙ: ХАРАКТЕРИСТИКИ И ЭКИПИРОВКА');
   heroTabs(y + 30);
-  const hi = Math.max(0, Math.min(rg.panelHero, rg.heroes.length - 1));
+  const hi = panelHeroIdx();
   const h = rg.heroes[hi];
   if (!h) return;
   const st = h.stats;
@@ -248,7 +257,7 @@ function drawPanelAbil() {
   const x = 70, y = 40, w = 660, ph = 380;
   panelBox(x, y, w, ph, 'УМЕНИЯ: ВЫБЕРИТЕ НОВОЕ ИЛИ УСИЛЬТЕ ИЗУЧЕННОЕ');
   heroTabs(y + 30);
-  const hi = Math.max(0, Math.min(rg.panelHero, rg.heroes.length - 1));
+  const hi = panelHeroIdx();
   const h = rg.heroes[hi];
   if (!h) return;
   text('ВЫБОРОВ УМЕНИЙ: ' + h.abilPts + ' · каждые ' + (RPG_PROGRESS.abilEvery || 3) + ' уровня — новый выбор',
@@ -270,10 +279,13 @@ function drawPanelAbil() {
       bx + 8, by + 22, 8, '#9fb3c8');
     wrapText(c.sk.desc || '', bx + 8, by + 38, bw - 16, 10, 8, '#c8d4e2');
     text('МАНА ' + (c.sk.mp || 0) + ' · КД ' + (c.sk.cd || 0).toFixed(1) + ' с', bx + 8, by + bh - 18, 8, '#7f95ae');
+    // тап/клик по всей карточке (сенсор) — то же действие, что и кнопка «ВЫБРАТЬ» (она в приоритете: добавлена позже)
+    if (h.abilPts > 0 && (netOwnHero() < 0 || hi === netOwnHero()))
+      uiHot(bx, by, bw, bh, 'pickAbil', { hero: hi, id: c.id, up: c.kind === 'up' });
     uiBtn(bx + bw - 98, by + bh - 28, 90, 22, 'ВЫБРАТЬ', 'pickAbil', { hero: hi, id: c.id, up: c.kind === 'up' },
       { dis: !(h.abilPts > 0) || (netOwnHero() >= 0 && hi !== netOwnHero()), size: 8 });
   }
-  text('Кнопка «ВЫБРАТЬ» или клавиши 1–4 · T — закрыть', x + 18, y + ph - 26, 8, '#7f95ae');
+  text('Тап по карточке, «ВЫБРАТЬ» или клавиши 1–4 · T — закрыть', x + 18, y + ph - 26, 8, '#7f95ae');
   uiBtn(x + w - 140, y + ph - 32, 126, 24, 'ЗАКРЫТЬ (T)', 'closeMenu', null, { size: 10 });
 }
 
@@ -436,10 +448,10 @@ function uiAct(b) {
   if (a === 'closeMenu') { rpgMenuClose(); return; }
   if (a === 'openAbil') { rg.menu = 'abil'; rg.panelHero = rg.leader; rsfx.ui(); return; }
   if (a === 'pickAbil') {
-    const h = rg.heroes[d.hero];
+    const oHi = netOwnHero();                                        // клиент сети качает только своего героя (и панель показывает его же)
+    const h = rg.heroes[oHi >= 0 ? oHi : d.hero];
     if (!h) return;
     if (typeof net !== 'undefined' && net.on && net.role === 'client') {
-      if (d.hero !== (net.myIdx | 0)) { rsfx.alert(); return; }      // клиент выбирает умения только своему герою
       netSend({ t: 'ab', h: net.myIdx, id: d.id, up: d.up ? 1 : 0 }, net.hostCid);
     }
     if (applyAbilityPick(h, d.id, d.up)) {
