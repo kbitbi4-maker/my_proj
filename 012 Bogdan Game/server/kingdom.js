@@ -1,11 +1,12 @@
 /* ===================== КОРОЛЕВСТВО ММО (server/kingdom.js) ===================== */
-// Один шард-королевство: тик 20 Гц, карта из чанков 32×32 (server/rpg-map.js), сущности (герои + спящие монстры
-// карты), AOI окном чанков (радиус 3, лимит 48 сущностей), спавн/деспавн 0x12/0x13, дельты 0x11 с LOD 10/5/2 Гц
+// Один шард-королевство: тик 20 Гц, карта из чанков 32×32 (server/rpg-map.js), сущности (герои + монстры карты
+// с ИИ и LOD — server/ai.js), AOI окном чанков (радиус 3, лимит 48 сущностей), спавн/деспавн 0x12/0x13, дельты 0x11 с LOD 10/5/2 Гц
 // (только изменившиеся, сдвиг int8 от прошлой позиции), своё подтверждение 0x10 (2 Гц), статика чанка 0x15 при
 // входе в чанк. Транспорт клиента — любой объект {send(u8)}: ws-сокет (server/ws.js) или in-process бот.
 'use strict';
 const MMOD = require('../common/mmod-bin.js');
 const rpgMap = require('./rpg-map.js');
+const AI = require('./ai.js');
 const MM = MMOD.MM;
 
 const K_TICK = 20;             // Гц тика королевства
@@ -14,6 +15,8 @@ const K_AOI = 3;               // радиус AOI в чанках (видимо
 const K_MAX_ENT = 48;          // лимит сущностей на клиента (в бою 64 — этап 3)
 const K_LOD = [2, 5, 12];      // тиков на отправку дельт: кольцо ≤1 → 10 Гц, 2 → 4 Гц, 3 → 1,7 Гц
 const K_LOD_LIGHT = [3, 5, 10]; // облегчённый LOD стоп-крана: ≈8/4/2 Гц
+const K_LOD_MON = [5, 8, 12];   // тиков на дельты МОНСТРОВ (kind 1): кольцо ≤1 → 4 Гц, 2 → 2,5 Гц, 3 → 1,7 Гц
+const K_LOD_MON_LIGHT = [5, 10, 15]; // ... у монстров в облегчённом режиме стоп-крана: 4/2/1,3 Гц
 const K_MAX_ENT_LIGHT = 32;    // облегчённый лимит AOI стоп-крана (обычный K_MAX_ENT = 48)
 const K_GOV_BPS = 1536;        // стоп-кран: трафик > 1,5 КБ/с на бота → облегчённый режим
 const K_GOV_TICK = 8;          // стоп-кран: средний тик > 8 мс → облегчённый режим
@@ -83,6 +86,7 @@ function kingdomCreate(opt) {
   const kIn = {}, kAct = {};
   let nextId = 0, nextPid = 0, tick = 0, time = 0, timer = null;
   let lodArr = K_LOD, maxEnt = K_MAX_ENT;              // текущий режим (стоп-кран может включить облегчённый)
+  let lodMon = K_LOD_MON;                              // LOD дельт монстров (фон — реже героев)
   let govLvl = 0, govWarm = 0, govBps = 0, govTick = 0;
 
   function chunkGet(cx, cy) {
@@ -137,14 +141,20 @@ function kingdomCreate(opt) {
     t.add(e);
   }
 
-  // Монстры карты — пока «спящие» сущности (ИИ и LOD — веха M7): стоят у точек спавнов карты
+  // ИИ монстров (веха M7): LOD active/simulated/dormant, агр, dead reckoning — server/ai.js
+  const monAi = AI.aiCreate({
+    M: M, walkAt: walkAt, move: kwMove, dirOf: kwDirOf, chUpd: chUpd, ents: ents, players: players,
+    aoi: K_AOI, gov: function () { return govLvl; }
+  });
+
+  // Монстры карты — сущности у точек спавнов (kind 1, тип 16 + номер в MON_ORDER), ИИ и LOD — server/ai.js
   (M.spawns || []).forEach(function (s) {
     const n = s.n || 1;
     for (let i = 0; i < n; i++) {
       const off = n > 1 ? (i - (n - 1) / 2) * 0.9 : 0;
       let x = s.x + off, y = s.y + (i % 2 ? 0.6 : -0.6);
       if (!freeSpot(x, y)) { const p = nearestWalk(x, y, 6); x = p.x; y = p.y; }
-      addEnt({ kind: 1, type: M.monType[s.t] || 16, x: x, y: y, dir: 0, hp: 100, owner: 0 });
+      monAi.add(addEnt({ kind: 1, type: M.monType[s.t] || 16, x: x, y: y, dir: 0, hp: 100, owner: 0 }));
     }
   });
 
@@ -270,7 +280,7 @@ function kingdomCreate(opt) {
     for (let i = 0; i < cand.length; i++) {
       const o = cand[i].e, ring = cand[i].ring, s = pl.vis.get(o.id);
       if (!s) continue;
-      const stepT = lodArr[ring <= 1 ? 0 : Math.min(2, ring - 1)];
+      const stepT = (o.kind === 1 ? lodMon : lodArr)[ring <= 1 ? 0 : Math.min(2, ring - 1)];
       if ((tick + o.id) % stepT !== 0) continue;  // разнос по тикам, чтобы не сыпать всё в один тик
       const qx = Math.round(o.x * 4) / 4, qy = Math.round(o.y * 4) / 4;
       if (s.x === qx && s.y === qy && s.dir === o.dir && s.hp === o.hp) continue;
@@ -302,6 +312,8 @@ function kingdomCreate(opt) {
       if (d >= 0) e.dir = d;
       chUpd(e);
     }
+    // 1b. Монстры: LOD (active/simulated/dormant), агр, dead reckoning — до AOI, чтобы дельты ушли с новой позицией
+    monAi.step(dt, tick);
     // 2. AOI, спавн/деспавн, дельты, своё подтверждение
     for (const pl of players.values()) aoiStep(pl);
     // 3. Сохранение героев (5 с)
@@ -336,6 +348,7 @@ function kingdomCreate(opt) {
       if (++govWarm >= 3) { govLvl = 0; govWarm = 0; }
     } else govWarm = 0;
     lodArr = govLvl ? K_LOD_LIGHT : K_LOD;
+    lodMon = govLvl ? K_LOD_MON_LIGHT : K_LOD_MON;
     maxEnt = govLvl ? K_MAX_ENT_LIGHT : K_MAX_ENT;
   }
 
@@ -352,6 +365,7 @@ function kingdomCreate(opt) {
     const np = players.size;
     let vis = 0;
     for (const pl of players.values()) vis += pl.vis.size;
+    const ms = monAi.stats();
     const mu = process.memoryUsage();
     return {
       map: opt.map || 'war', W: W, H: H, tick: tick, time: time, players: np, ents: ents.size,
@@ -361,7 +375,9 @@ function kingdomCreate(opt) {
       bytesOut: stat.bytesOut, pktsOut: stat.pktsOut, bytesIn: stat.bytesIn, pktsIn: stat.pktsIn, badPkts: stat.badPkts,
       spawns: stat.spawnN, despawns: stat.despawnN, aoiAvg: np ? vis / np : 0,
       bpsBot: (np && time > 0) ? stat.bytesOut / time / np : 0, pktBot: (np && time > 0) ? stat.pktsOut / time / np : 0,
-      gov: govLvl, govBps: govBps, govTick: govTick, lod: lodArr.slice(), maxEnt: maxEnt,
+      gov: govLvl, govBps: govBps, govTick: govTick, lod: lodArr.slice(), lodMon: lodMon.slice(), maxEnt: maxEnt,
+      monN: monAi.count(), monActive: ms.active, monSim: ms.sim, monDorm: ms.dorm,
+      monMoves: ms.moves, monRepick: ms.repick, monResp: ms.resp,
       heapMB: Math.round(mu.heapUsed / 10485.76) / 100, rssMB: Math.round(mu.rss / 10485.76) / 100
     };
   }
@@ -372,12 +388,13 @@ function kingdomCreate(opt) {
     join: join, step: step, start: start, stop: stop, stats: stats,
     onStep: function (cb) { hooks.push(cb); return function () { const i = hooks.indexOf(cb); if (i >= 0) hooks.splice(i, 1); }; },
     players: function () { return players; }, ents: function () { return ents; },
-    walkAt: walkAt
+    mon: monAi, walkAt: walkAt
   };
 }
 
 module.exports = {
   kingdomCreate: kingdomCreate, kwMove: kwMove, kwDirOf: kwDirOf, kwWalkDecode: kwWalkDecode,
   K_TICK: K_TICK, K_DT: K_DT, K_AOI: K_AOI, K_MAX_ENT: K_MAX_ENT, K_LOD: K_LOD, K_F_OWN: K_F_OWN, K_F_HERO: K_F_HERO,
-  K_LOD_LIGHT: K_LOD_LIGHT, K_MAX_ENT_LIGHT: K_MAX_ENT_LIGHT, K_GOV_BPS: K_GOV_BPS, K_GOV_TICK: K_GOV_TICK
+  K_LOD_LIGHT: K_LOD_LIGHT, K_LOD_MON: K_LOD_MON, K_LOD_MON_LIGHT: K_LOD_MON_LIGHT,
+  K_MAX_ENT_LIGHT: K_MAX_ENT_LIGHT, K_GOV_BPS: K_GOV_BPS, K_GOV_TICK: K_GOV_TICK
 };

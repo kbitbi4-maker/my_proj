@@ -77,15 +77,24 @@ test/rpg-check.js       автопроверки «Ролевой»: модел�
 test/mmod-check.js      протокол ММО (M4): размеры пакетов ±10 % таблицы раздела 6 MMO_PLAN.md, round-trip, скорость, чанк войны
 test/server-check.js    шард ММО (M5): 10 ботов in-process, 0 рассинхронов, трафик/тик, AOI, хранилище, живой WebSocket
 test/server-load.js     нагрузка шарда ММО (M6): 150 ботов 30 с — трафик ≤1,2 КБ/с, тик ≤8 мс, 0 рассинхронов, стоп-краны
+test/server-ai.js       ИИ монстров шарда (M7): таблица MONSTERS, LOD active/simulated/dormant, агр, dead reckoning, респавн, 150 ботов + монстры
 test/lib/load-dino.js   загрузчик скриптов «ДИНО» по dino/index.html
 server/                 ШАРД ММО на Node.js (без npm-зависимостей; сервер шлёт бинарные пакеты common/mmod-bin.js)
   rpg-map.js          rpgMapLoad('war'|'level2'): песочница Node со скриптами rpg/index.html → карта mapToJSON v3
-                      (чанки 32×32, spawns, start), walkCh (символ легенды → проходимость), propIds, classes, clsIndex, monType
-  kingdom.js          kingdomCreate({map, store}) → join/step/start/stop/stats/onStep/players/ents/walkAt; 20 Гц; kwMove/kwDirOf/
-                      kwWalkDecode; константы K_AOI=3, K_MAX_ENT=48, K_LOD=[2,5,12] (10/4/1,7 Гц), K_HYST=225, K_SELF_T=10, K_SAVE_T=100,
+                      (чанки 32×32, spawns, start), walkCh (символ легенды → проходимость), propIds, classes, clsIndex, monType,
+                      monsters/monOrder (таблица MONSTERS: hp/dmg/speed/range/keep/kind/atkCd)
+  kingdom.js          kingdomCreate({map, store}) → join/step/start/stop/stats/onStep/players/ents/mon/walkAt; 20 Гц; kwMove/kwDirOf/
+                      kwWalkDecode; константы K_AOI=3, K_MAX_ENT=48, K_LOD=[2,5,12] (10/4/1,7 Гц), K_LOD_MON=[5,8,12] (дельты
+                      монстров 4/2,5/1,7 Гц; в стоп-кране K_LOD_MON_LIGHT=[5,10,15]), K_HYST=225, K_SELF_T=10, K_SAVE_T=100,
                       K_F_OWN/K_F_HERO; стоп-краны: K_LOD_LIGHT=[3,5,10], K_MAX_ENT_LIGHT=32, K_GOV_BPS=1536, K_GOV_TICK=8 (govStep раз в с:
                       худший клиент > 1,5 КБ/с без чанков или тик > 8 мс → gov=1; возврат после 3 спокойных секунд);
-                      stats(): spawns/despawns/aoiAvg/bpsBot/pktBot/gov/govBps/govTick/lod/maxEnt/heapMB/rssMB
+                      stats(): spawns/despawns/aoiAvg/bpsBot/pktBot/gov/govBps/govTick/lod/lodMon/maxEnt/monN/monActive/monSim/monDorm/
+                      monMoves/monRepick/monResp/heapMB/rssMB
+  ai.js               aiCreate({M, walkAt, move, dirOf, chUpd, ents, players, aoi, gov()}) → add/step/kill/defOf/count/list/table/stats —
+                      ИИ монстров шарда (M7): LOD active (игрок ≤ K_AOI чанков: 20 Гц, агр K_MON_AGGRO=14, шаг kwMove) / simulated
+                      (≤ K_MON_SIM_R=6 чанков: 2 Гц, K_MON_SIM_T=10 тиков, в стоп-кране 1 Гц, блуждание K_MON_WANDER=4.5 у спавн-точки) /
+                      dormant (стоит на спавн-точке, таймер респавна K_MON_RESPAWN=20 с); поводок K_MON_LEASH=26; dead reckoning:
+                      цель раз в K_MON_TGT=20 тиков, при застревании K_MON_STUCK=0.6 с — пересчёт сразу
   ws.js               wsListen({port, host, onConn(conn, req, url), status}) — свой RFC 6455 (http+crypto), /status
   store.js            storeOpen(file) → {kind:'sqlite'|'json', get, put, count, close}; герой {id,name,cls,x,y,hp,lvl}
   bot.js              botCreate(kdom, {id,name,cls,x,y,r,ang}) + botNetCreate({url, map, ...}) + botStop(b) — in-process и сетевой
@@ -535,9 +544,18 @@ M6 (сделано, этап 2) `server/botrun.js` + `test/server-load.js` + м�
 вход 90 Б/с, тик 2,3 мс (p95 2,9), 0 рассинхронов (9000 сверок, макс. 0,174 тайла), AOI 31,8 сущностей, heapUsed ~90 МБ;
 плотная толпа 150 ботов у старта включает стоп-кран (gov=1: LOD 3/5/10, лимит 32, худший клиент 1145 Б/с), после ухода —
 возврат к gov=0; сетевой прогон `--url=ws://host:8088` (25 ботов): 0 ошибок сокетов, RTT по эху seq 56 мс (макс 80, это
-сеть + ожидание тика 20 Гц + ввод 15 Гц), `/status` шарда читается. M7 AI LOD + dead reckoning монстров.
-M8 экономика (1 Гц + timestamp) и рынок. M9 1000 ботов (9×111): ≤2 МБ/с суммарно, тик ≤33 мс, интернет-тест 3–5 клиентов.
+сеть + ожидание тика 20 Гц + ввод 15 Гц), `/status` шарда читается.
+M7 (сделано, этап 3) ИИ монстров `server/ai.js` + `test/server-ai.js`: LOD active/simulated/dormant (пересчёт раз в с по
+расстоянию в чанках до игрока), агр 14, поводок 26, блуждание у спавн-точки, HP/скорость из `MONSTERS`, dead reckoning
+(цель раз в 1 с, коррекция при застревании), респавн по таймеру; дельты монстров своим LOD `K_LOD_MON` = 4/2,5/1,7 Гц.
+150 ботов 30 с + 55 монстров: трафик 1115 Б/с (без чанков 908, худший 1117), тик 1,72 мс (p95 3,21), 0 рассинхронов,
+AOI 31,8 из 32, монстров active 55, шагов 25 374; `server-check` 861 Б/с, `server-load` 1011 Б/с / 2,40 мс / 0 рассинхронов.
+M8 бой на шарде (0x05/0x14, урон/смерть через `ai.kill`, опыт/добыча) + экономика (1 Гц + timestamp) и рынок.
+M9 1000 ботов (9×111): ≤2 МБ/с суммарно, тик ≤33 мс, интернет-тест 3–5 клиентов.
 M10 9 шардов + шлюз, handoff героя, межкоролевский рынок. M11 деплой VPS (wss/TLS, бэкапы, мониторинг). M12 3000 ботов на VPS → задел на 5000.
+БРАУЗЕРНЫЙ MMO-КЛИЕНТ: папки `mmod/` ещё нет; протокол готов (`common/mmod-bin.js` + `server/ws.js`,
+`ws://host:8088/ws?id=&name=&cls=`). GitHub Pages — статика по https, поэтому со страницы GitHub клиент может
+подключиться только к `wss://` (TLS на шарде — M11; для теста с ноутбука — туннель с сертификатом или локальный вход).
 Стоп-краны: худший клиент >1,5 КБ/с (без статики чанков) или тик >8 мс → `gov=1` (LOD 3/5/10 + лимит 32), возврат через 3 с покоя;
 тик >33 мс → королевство в отдельный процесс; зона >3 КБ/с → лимит 32/инстансы.
 
@@ -561,6 +579,7 @@ M10 9 шардов + шлюз, handoff героя, межкоролевский 
   `node test/mmod-check.js` — протокол ММО (ждём «Все проверки протокола ММО пройдены», exit 0; грузит песочницу «Ролевой»);
   `node test/server-check.js` — шард ММО (ждём «Все проверки сервера ММО пройдены», exit 0; ~2 с, поднимает порт для WS-проверки);
   `node test/server-load.js` — нагрузка шарда ММО (ждём «Все проверки нагрузки шарда ММО пройдены», exit 0; ~5 с, 150 ботов);
+  `node test/server-ai.js` — ИИ монстров шарда ММО (ждём «Все проверки ИИ монстров шарда ММО пройдены», exit 0; ~5 с, 150 ботов + монстры);
   ручной прогон — `node server/botrun.js --bots=150 --sec=30 [--url=ws://host:8088] [--cluster]`. Тесты «ДИНО» грузят скрипты через `test/lib/load-dino.js`.
 - Правки комментариев, текстов UI без логики, README и этого файла `.clinerules` — вообще без запусков.
 - Не запускать повторные/дополнительные проверки «на всякий случай», не тестировать то, что не менялось, не добавлять новые тесты в `test/headless-check.js` без прямой просьбы.

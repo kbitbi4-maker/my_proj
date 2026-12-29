@@ -80,14 +80,20 @@ function rpgMapLoad(mapName) {
   const hc = E('HERO_CLASSES'), classes = {}, clsIndex = {};
   let ci = 0;
   for (const id in hc) { classes[id] = { name: hc[id].name, speed: hc[id].speed || 5.8 }; clsIndex[id] = ci++; }
-  // Типы монстров: 16 + номер в MON_ORDER
-  const mo = E('MON_ORDER'), monType = {};
-  for (let i = 0; i < mo.length; i++) monType[mo[i]] = 16 + i;
+  // Типы монстров: 16 + номер в MON_ORDER; таблица MONSTERS — HP/урон/скорость/дальность/вид для ИИ шарда
+  const mo = E('MON_ORDER'), monType = {}, MON = E('MONSTERS'), monsters = {};
+  for (let i = 0; i < mo.length; i++) {
+    monType[mo[i]] = 16 + i;
+    const d = MON[mo[i]] || {};
+    monsters[mo[i]] = { name: d.name || mo[i], hp: d.hp || 40, dmg: d.dmg || 5, speed: d.speed || 3,
+      range: d.range || 1.25, keep: d.keep || 4.2, kind: d.kind || 'melee', atkCd: d.atkCd || 1.5 };
+  }
   return {
     name: json.name || mapName, W: json.w, H: json.h, chunks: json.chunks,
     spawns: json.spawns || [], start: json.start || { x: 1, y: 1 },
     propIds: Object.keys(E('RPG_PROPS')),
     walkCh: walkCh, classes: classes, clsIndex: clsIndex, monType: monType,
+    monsters: monsters, monOrder: mo.slice(),
     loadMs: Date.now() - t0
   };
 }
