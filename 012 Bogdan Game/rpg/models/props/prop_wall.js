@@ -146,6 +146,15 @@ function rpgWallArt(opt) {
       if (dx <= lim) rows[y][x] = '.';
       else if (dx <= lim + 1.4) rows[y][x] = wood ? ((x % 2) ? 'O' : 'o') : 'D';
     }
+    if (opt.hole.bars) {                                           // поднятая решётка в верхней части проёма
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const fa = faceAt(x + 0.5, y + 0.5);
+        if (!fa) continue;
+        const v = fa.v;
+        if (v <= top + 2.4 || v > top + 30 || fa.dx > hw) continue;
+        if (Math.round(x) % 3 === 0 || Math.abs(v - (top + 15)) < 1.2) rows[y][x] = 'D';
+      }
+    }
   }
   if (opt.crumble) {                                                   // осыпавшийся верх (рваная кромка)
     for (let x = 0; x < W; x++) {

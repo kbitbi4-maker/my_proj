@@ -55,9 +55,12 @@ rpg/                  режим «РОЛЕВАЯ» (Diablo-подобная act
   maps/parts.js       ЧАСТИ КАРТЫ (35 префабов) + хелперы зданий (PRoofInside/PWallsRect/PBuild/PCottage/PAnnex/PWallLine…)
   maps/arc.js         buildArcMap(cfg) — генератор уровня-тропы (sine/zigzag/snake, залы, развилка, заливы, скалы/месы, природа, спавны)
   maps/level1..5.js   buildLevel1..5() — 5 встроенных карт (боссы madKing/graveLord/spiderQueen/flameDuke, exit boat|cliff)
+  maps/war_data.js    ДАННЫЕ КАРТЫ ВОЙНЫ с эталона «Карта.jpeg»: полигон границ (75 точек, px эталона) + растр рельефа 64x64
+  maps/war.js         buildWarMap() — КАРТА ВОЙНЫ 512x512: два королевства (наши — Морват, враг — Торгард), замок, города ×5 с воротами `gate`, деревни с полями/садами/загонами, гарнизон
   models/terrain/     tile_*.js: void grass darkgrass dirt cobble stone water shallow (мелководье) sand rock
   models/props/       prop_*.js: объекты, природа, хозяйство, скалы, стены/крыши/декор/мебель, выходы (см. «Модели»)
   models/hero_*.js    warrior archer mage cleric (16x18, scale 2)
+models/hero_enemy.js blueSword/blueArcher — те же кадры воина/лучника в СИНЕЙ расцветке (войска Торгарда, kind:'mon')
   models/mon_*.js     11 монстров (14x16…18x20, scale 2; necromancer поднимает зомби/скелетов) + mon_skeleton_hd.js (56x64, scale 0.5)
   models/boss_*.js    4 босса (20x24, scale 3)
 test/headless-check.js  автопроверки логики «ДИНО» в Node (заглушки canvas)
@@ -220,7 +223,8 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   Пристройка — `opt.wing: {side:'E'|'W'|'S'|'N', w, d}` у `PCottage` (`PAnnex`, дом становится Г-образным).
   **ДЕРЕВНИ: дома не ближе 2 тайлов друг к другу** (по X и по Y) — `PVillageBuild` раскладывает их по сетке ячеек 14×9
   (изба 7×5…8×6 + сени 3×3 = до 11×6), улицы/переулки идут по промежуткам; новые дома/части — с тем же зазором.
-- Высота стен ×1..×4 (`o.h`): `RPG_WALL_H = [44, 58, 72, 88]` строк арта ×2 px = 88/116/144/176 px (герой 72 px, босс 144 px).
+- Высота стен ×1..×5 (`o.h`): `RPG_WALL_H = [44, 58, 72, 88, 180]` строк арта ×2 px = 88/116/144/176/360 px (герой 72 px, босс 144 px);
+  ×5 — городские стены «в 5 ростов героя» (клампы `o.h` везде 1..5: `propLvl`, `mapToJSON/mapFromJSON`, `mapStamp`, `rpgArtModel`, `PBuildH`).
   Арт стены/колонны масштабируется (`hgtLvl`, `rpgArtModel(id, mid, lvl)` → модель `<mid>:h<lvl>`, кэш `propModelId` по `map.cacheKey:lvl`).
   **ДВУСКАТНАЯ КРЫША**: свес ложится на верх стен (`propGeom`: `lift = (RPG_WALL_H[lvl-1] - def.roofThk) * 2`), а ряд,
   отстоящий от конька на `d`, поднимается на `(peak - d) * def.roofSlope` (`roofSlope = 2*thk` = 14/16/18 px; `mapRoofSlope(map)` —
@@ -233,6 +237,7 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
 - `prop_build.js` + `rpgWallArt` (`prop_wall.js`, палитра `WALL_PAL`, `wallDef` пишет `RPG_ART[model]`): `wallTall`, `wallWindow`/`wallWindowLit` (`win:true|'lit'`), `wallTallWindow`,
   `wallDoor` (закрытая дверь, `door:true`), проходимые `door`/`arch` (`block:0`, `wall:true`, `hole:{hw,open,arch,door}` — `open` = абсолютная высота проёма в строках арта;
   дверь `hw:8, open:76` → просвет 152 px, босс 144 px проходит; два блока рядом = проход 2 тайла),
+  `gate` — крепостные ворота под стену ×5 (`hole:{hw:8, open:150, bars:true}` → просвет 300 px + поднятая решётка в проёме),
   крыши `roof/roofPeak`, `roofStraw/roofStrawPeak`, `roofStone/roofStonePeak` (черепица/солома/сланец; `rpgRoofArt` + `rpgRoofTex` —
   ряды идут ВДОЛЬ конька, `roof:true`, `ridge:true`, `roofThk` 8/7/9, `roofSlope` 16/14/18, палитры `ROOF*_PAL`;
   модели-варианты: `<id>` — скат, `<id>Peak` — конёк-гребень, `<id>Eave` — свес-фартук, `<id>Far` — дальний скат в тени;
@@ -316,7 +321,15 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   Вне коридора — `rock`, гряды (`edge = -field` ≤ 2.2), склон (≤6), лес (≤12), утёсы, месы (`mesaStep`=28); внутри — природа (`ARC_NATURE` + куртины), спавны из `cfg.pool` (шаг `spawnStep`=40).
   `m.exitKind = cfg.exit` ('boat'|'cliff'). Символы `rows` — `TILE_LEGEND`: '.'void 'g'grass 'G'darkgrass 'd'dirt 'c'cobble 's'stone 'w'water '~'shallow 'a'sand 'r'rock.
 - Уровни: `RPG_LEVELS` + `levelMap(i)` (world.js): 0 — `buildLevel2()` «КОРОЛЕВСТВО» (256x256, 19 частей, madKing, boat), 1 — `buildLevel1()` (224x224, madKing, cliff),
-  2 — `buildLevel3()` «ДУГА МОГИЛ» (graveLord), 3 — `buildLevel4()` «ЛЕСНОЕ КОЛЬЦО» (spiderQueen), 4 — `buildLevel5()` «ПЕПЕЛЬНАЯ ДУГА» (flameDuke).
+  2 — `buildLevel3()` «ДУГА МОГИЛ» (graveLord), 3 — `buildLevel4()` «ЛЕСНОЕ КОЛЬЦО» (spiderQueen), 4 — `buildLevel5()` «ПЕПЕЛЬНАЯ ДУГА» (flameDuke),
+  5 — `buildWarMap()` «ВОЙНА КОРОЛЕВСТВ» (512x512, `maps/war.js` + `maps/war_data.js`).
+- КАРТА ВОЙНЫ (`buildWarMap`, 512x512, ~0.6 с сборки, ~92 тыс. объектов): квадрат эталона (480 px окна `WAR_DATA.px0/py0`, `k` = 1.0667 тайла/px).
+  Владение: `warInPoly(WAR_DATA.outline)` + `warEast` (луч на запад пересекает `WAR_DIV` нечётно раз → Морват, иначе Торгард).
+  Классы растра `WAR_DATA.terrain` (64x64, клетка 8 тайлов): G grass · D/r darkgrass · s stone · ~ water · . вне обводa → `rock` + скалы.
+  Сайты (`WAR_SITES`, px эталона): `warCastle` (стены ×4, башни ×5, `PCottage` каменный, старт), `warTown` (стена ×5 + `gate` 2 тайла по центру нижней стены, внутри пусто — `cobble`),
+  `warVillage` (`PVillageBuild` + `warField`/`warOrchard`/`warPen`), `warGarrison` (частокол `fence`, караульня, `colTall`, спавны). Дороги — `WAR_ROADS` (`warRoadPut`, 3 тайла, через воду `cobble`).
+  Спавны: `warSword` (мечники, 20) / `warArcher` (лучники, 17) — Торгард, патрули `WAR_PATROLS`; звери (`spider`/`bat`) только в лесах Торгарда.
+  Правило леса: в каждом квадрате 100x100 тайлов земель королевств ≥ 4 дерева (добор после основной раскладки); цветов/кустов/грибов на карте нет.
   `defaultMap()` = карта из localStorage (`rpg3_map`), иначе `buildLevel2()`. Выбор карты — в меню отряда (`rg.levelSel`, `levelSel`);
   `runStart(map, keep)` (`keep` — переход: отряд/уровни/умения/добыча/квесты переносятся).
 - Части (`maps/parts.js`, 35 префабов): camp, road, forest, forestDeep, glade, creek, lake, cliffs, homestead, village, burnedVillage, swamp, campOut, campUndead, quarry, towerYard,
@@ -346,7 +359,8 @@ test/lib/load-dino.js   загрузчик скриптов «ДИНО» по di
   `abilChoices(h)`, `applyAbilityPick(h, id, up)`, клавиши 1–4; ИИ — `autoPickAbil`). Слоты Q/E/R (`ABIL_SLOTS`, `ABIL_KEYS`), ранг 1..5 (`abilRankMax`),
   `abilScale`: сила +25%/ранг, КД −8%/ранг, радиус +6%; `heroSkill(h, slot)` (ai.js). Баффы — `h.buffs` (`heroBuffAdd`/`heroBuffSum`), щит — `h.shield/shieldT`,
   оглушение — `m.stun` (монстр стоит, боссы замедляются).
-- `MONSTERS` (11: zombie, skeleton, skelArcher, ghoul, imp, demon, spider, bat, cultist, ogre, necromancer — `raise:{types,cd,n,cap,range}`, свита `summonedBy`);
+- `MONSTERS` (11: zombie, skeleton, skelArcher, ghoul, imp, demon, spider, bat, cultist, ogre, necromancer — `raise:{types,cd,n,cap,range}`, свита `summonedBy`;
+  + `warSword`/`warArcher` — войска Торгарда, модели `blueSword`/`blueArcher`, `proj:'arrow'`);
   `kind` melee|ranged|brute, `undead` — святой урон x1.5.
 - `BOSSES` (общий `bossAI`: 2 фазы, ярость <50% HP, slam по площади с телеграфом, charge, `def.summon`): `madKing` (БЕЗУМНЫЙ КОРОЛЬ, скелеты),
   `graveLord` (ВЛАДЫКА МОГИЛ, зомби), `spiderQueen` (ПАУЧЬЯ МАТКА, пауки), `flameDuke` (ПЛАМЕННЫЙ ГЕРЦОГ, бесы).

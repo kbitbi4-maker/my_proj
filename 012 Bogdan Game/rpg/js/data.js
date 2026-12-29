@@ -170,9 +170,15 @@ const MONSTERS = {
   necromancer: { name: 'НЕКРОМАНТ', model: 'necromancer', hp: 46, dmg: 9, speed: 2.6, range: 6.0, kind: 'ranged',
                 atkCd: 2.2, windup: 0.5, proj: 'dark', pspeed: 11, keep: 4.8, xp: 30, gold: 14,
                 loot: { bone: 2, essence: 2, crystal: 1 }, undead: true,
-                raise: { types: ['zombie', 'skeleton'], cd: 7.0, n: 1, cap: 5, range: 7.5 } }
+                raise: { types: ['zombie', 'skeleton'], cd: 7.0, n: 1, cap: 5, range: 7.5 } },
+  // ВОЙСКА ТОРГАРДА (вражеское королевство): стандартные модели воина и лучника в СИНЕЙ расцветке
+  warSword:   { name: 'МЕЧНИК ТОРГАРДА', model: 'blueSword', hp: 34, dmg: 9, speed: 4.6, range: 1.3, kind: 'melee',
+                atkCd: 1.1, windup: 0.3, xp: 18, gold: 9, loot: { iron: 1, hide: 1 } },
+  warArcher:  { name: 'ЛУЧНИК ТОРГАРДА', model: 'blueArcher', hp: 26, dmg: 8, speed: 4.2, range: 6.0, kind: 'ranged',
+                atkCd: 1.8, windup: 0.4, proj: 'arrow', pspeed: 13, keep: 4.4, xp: 20, gold: 9, loot: { hide: 1 } }
 };
-const MON_ORDER = ['zombie', 'skeleton', 'skelArcher', 'ghoul', 'imp', 'demon', 'spider', 'bat', 'cultist', 'ogre', 'necromancer'];
+const MON_ORDER = ['zombie', 'skeleton', 'skelArcher', 'ghoul', 'imp', 'demon', 'spider', 'bat', 'cultist', 'ogre', 'necromancer',
+                   'warSword', 'warArcher'];
 
 // ---- Боссы. Фаза 2 (ниже 50% HP) — ярость: быстрее, чаще призыв (summon — вид монстра, summonName — подпись).
 // body — множитель «ТЕЛО (×)» (хитбокс и радиус от размера спрайта, core.js: rpgHitR/rpgBodyR): босс крупный,

@@ -14,7 +14,7 @@ function PWallLine(list, k, x0, y0, x1, y1, h) {
 
 // ---- ПРАВИЛО СТРОЙКИ (см. RPG_WALL_MIN / RPG_BUILD_MIN / RPG_BUILD_MIN_W в core.js):
 // стены не ниже 2 ростов героя (уровень ×3 = 144 px), здание не меньше 7x5 тайлов (ширина 7, глубина 5) ----
-function PBuildH(h) { return clamp(Math.max(h | 0 || RPG_WALL_MIN, RPG_WALL_MIN), 1, 4); }
+function PBuildH(h) { return clamp(Math.max(h | 0 || RPG_WALL_MIN, RPG_WALL_MIN), 1, 5); }
 function PBuildSize(a, b, lim) { return Math.max(b, a + (lim || RPG_BUILD_MIN) - 1); }
 
 // ---- Помощники для частей-зданий (стены с дверями/окнами, крыша, домик) ----

@@ -615,7 +615,7 @@ function mapStamp(map, partId, ox, oy) {
   (p.objects || []).forEach(function (o) {
     const ob = { k: o.k, x: ox + o.x, y: oy + o.y };
     if (o.lay) ob.lay = o.lay;
-    if (o.h && o.h !== 1) ob.h = clamp(o.h | 0, 1, 4);      // уровень высоты (стены/крыши/колонны)
+    if (o.h && o.h !== 1) ob.h = clamp(o.h | 0, 1, 5);      // уровень высоты (стены/крыши/колонны)
     if (o.f) ob.f = 1;                                      // сторона стены для декора (0 — SE, 1 — SW)
     map.objects.push(ob);
   });
@@ -643,7 +643,7 @@ function mapToJSON(map) {
     // занимает вдвое меньше (файл карты и сетевая посылка 'go'); старый формат {k,x,y} тоже читается
     objects: map.objects.filter(function (o) { return !o.dead; }).map(function (o) {
       const r = [o.k, o.x, o.y];
-      const hh = (o.h && o.h !== 1) ? clamp(o.h | 0, 1, 4) : 0;     // уровень высоты стен/крыш/колонн (1..4)
+      const hh = (o.h && o.h !== 1) ? clamp(o.h | 0, 1, 5) : 0;     // уровень высоты стен/крыш/колонн (1..5)
       const ll = (o.lay && o.lay !== 2) ? clamp(o.lay | 0, 1, 3) : 0;   // слой (1 задний / 2 обычный / 3 передний)
       if (hh || ll || o.f) {
         r.push(hh, ll);
@@ -674,7 +674,7 @@ function mapFromJSON(data) {
     const ob = { k: k, x: num(arr ? o[1] : o.x, 0), y: num(arr ? o[2] : o.y, 0) };
     const hh = arr ? o[3] : o.h, ll = arr ? o[4] : o.lay, ff = arr ? o[5] : o.f;
     if (ll && ll !== 2) ob.lay = clamp(ll | 0, 1, 3);
-    if (hh && hh !== 1) ob.h = clamp(hh | 0, 1, 4);
+    if (hh && hh !== 1) ob.h = clamp(hh | 0, 1, 5);
     if (ff) ob.f = 1;
     m.objects.push(ob);
   });
@@ -812,14 +812,14 @@ function mapRoofPeak(map) {
 // в пролётах — вариант по месту (плющ/трещины/мох/бойница/факел); для стен/колонн с hgtLvl по o.h (1..4)
 // строится модель той же стены нужной высоты (rpgArtModel). Результат кэшируется.
 // ПРАВИЛО СТРОЙКИ: hgtLvl-объекты (стены, крыши, колонны) не ниже RPG_WALL_MIN (×3 = 144 px = 2 роста героя)
-const propLvl = function (o) { return clamp(Math.max((o && (o.h | 0)) || 1, RPG_WALL_MIN), 1, 4); };
+const propLvl = function (o) { return clamp(Math.max((o && (o.h | 0)) || 1, RPG_WALL_MIN), 1, 5); };
 const propWallH = function (o) { return RPG_WALL_H[propLvl(o) - 1]; };
 function rpgArtModel(id, mid, lvl) {
   const a = RPG_ART[mid];
   if (!a || RPG_MODELS[id]) return;
   const o = {};
   for (const k in a.art) o[k] = a.art[k];
-  o.hgt = RPG_WALL_H[clamp(lvl | 0, 1, 4) - 1];
+  o.hgt = RPG_WALL_H[clamp(lvl | 0, 1, 5) - 1];
   RPGModel(id, { name: a.name, kind: 'prop', scale: 2, pal: a.pal, frames: { idle: [a.paint(o)] } });
 }
 function propModelId(map, o) {
@@ -908,7 +908,8 @@ const RPG_LEVELS = [
   { name: 'ПРОКЛЯТЫЕ ЗЕМЛИ',    build: function () { return typeof buildLevel1 === 'function' ? buildLevel1() : defaultMap(); } },
   { name: 'ДУГА МОГИЛ',         build: function () { return typeof buildLevel3 === 'function' ? buildLevel3() : defaultMap(); } },
   { name: 'ЛЕСНОЕ КОЛЬЦО',      build: function () { return typeof buildLevel4 === 'function' ? buildLevel4() : defaultMap(); } },
-  { name: 'ПЕПЕЛЬНАЯ ДУГА',     build: function () { return typeof buildLevel5 === 'function' ? buildLevel5() : defaultMap(); } }
+  { name: 'ПЕПЕЛЬНАЯ ДУГА',     build: function () { return typeof buildLevel5 === 'function' ? buildLevel5() : defaultMap(); } },
+  { name: 'ВОЙНА КОРОЛЕВСТВ',   build: function () { return typeof buildWarMap === 'function' ? buildWarMap() : defaultMap(); } }
 ];
 function levelMap(i) {
   const L = RPG_LEVELS[clamp(i | 0, 0, RPG_LEVELS.length - 1)];
