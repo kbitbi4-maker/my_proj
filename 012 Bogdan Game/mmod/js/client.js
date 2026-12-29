@@ -19,7 +19,7 @@
 // В входе (0x01) шлём задержку обзора (RTT + интерполяция) — по ней шард перематывает монстров при проверке
 // попадания (лаг-компенсация удара героя, kingdom.js): бьём по тому, что видели, а не по тому, что «сейчас».
 'use strict';
-const MMO_VERSION = '0.5.7';
+const MMO_VERSION = '0.5.8';
 const MMO_STEP_DT = 1 / 20;            // шаг предсказания = шаг тика шарда (K_TICK=20), один шаг на один вход
 const MMO_HERO_R = 0.3;                // радиус тела героя — как K_HERO_R шарда
 const MMO_SNAP_ERR = 1.25;             // ошибка предсказания (тайлы), после которой герой встаёт на позицию сервера
@@ -576,19 +576,37 @@ function mmoNearestMonster(range) {      // ближайший монстр в �
   return best;
 }
 // ---- снаряды: полёт рисует КЛИЕНТ (шард бьёт мгновенно, снаряды не моделирует — только события 0x14) ----
-function mmoShotAdd(x0, y0, x1, y1, kind, speed, blast) {
+function mmoShotAdd(x0, y0, x1, y1, kind, speed, blast, opt) {
   const d = Math.hypot(x1 - x0, y1 - y0);
   if (d < 0.05) return;
   mmo.shots.push({ x0: x0, y0: y0, x1: x1, y1: y1, kind: kind || 'arrow', blast: blast || 0,
+    hit: !!opt, pierce: (opt && opt.pierce) || 0, hitIds: [],      // hit: стрела гаснет на первом монстре по пути
     t: 0, dur: Math.max(0.06, d / (speed || 14)) });
   if (mmo.shots.length > 48) mmo.shots.shift();
+}
+// Первый монстр на отрезке полёта стрелы (для гашения снаряда при попадании): ближайший к началу отрезка
+function mmoShotFirstHit(x0, y0, x1, y1, hitIds) {
+  let best = null, bt = 2;
+  const sx = x1 - x0, sy = y1 - y0, sl = sx * sx + sy * sy || 0.0001;
+  for (const e of mmo.ents.values()) {
+    if (e.hero) continue;
+    if (hitIds && hitIds.indexOf(e.id) >= 0) continue;
+    const def = mmoEntDef(e);
+    let t = ((e.x - x0) * sx + (e.y - y0) * sy) / sl;
+    t = t < 0 ? 0 : (t > 1 ? 1 : t);
+    const r = 0.2 + (def && typeof rpgHitR === 'function' ? rpgHitR(def) : 0.3);
+    if (Math.hypot(e.x - (x0 + sx * t), e.y - (y0 + sy * t)) > r) continue;
+    if (t < bt) { bt = t; best = e; }
+  }
+  return best;
 }
 function mmoShotFan(sk, x0, y0, dx, dy, dist) {   // веер (залп): count снарядов с разбросом spread
   const n = sk.kind === 'volley' ? Math.max(1, sk.count || 1) : 1;
   const sp = sk.spread || 0.4, proj = sk.proj || (sk.kind === 'shot' || sk.kind === 'volley' ? 'arrow' : 'fire');
+  const opt = { pierce: sk.pierce || 0 };          // без pierce стрела исчезает на первой же цели
   for (let i = 0; i < n; i++) {
     const a = n > 1 ? ((i / (n - 1)) - 0.5) * sp : 0, ca = Math.cos(a), sa = Math.sin(a);
-    mmoShotAdd(x0, y0, x0 + (dx * ca - dy * sa) * dist, y0 + (dx * sa + dy * ca) * dist, proj, sk.speed || 14, sk.blast || 0);
+    mmoShotAdd(x0, y0, x0 + (dx * ca - dy * sa) * dist, y0 + (dx * sa + dy * ca) * dist, proj, sk.speed || 14, sk.blast || 0, opt);
   }
 }
 function mmoDirVec(dir) {                 // ракурс (0 вниз,1 вверх,2 влево,3 вправо) -> единичный вектор в осях тайлов
@@ -826,9 +844,23 @@ function mmoAct(kind, slot, id) {       // действие 0x05 (умение/�
 function mmoUpdateFx(dt) {
   for (let i = mmo.shots.length - 1; i >= 0; i--) {          // полёт снарядов: долетел — взрыв по площади (если blast)
     const p = mmo.shots[i];
+    const dk = p.dur > 0 ? Math.min(1, p.t / p.dur) : 1;
+    const ox = p.x0 + (p.x1 - p.x0) * dk, oy = p.y0 + (p.y1 - p.y0) * dk;     // точка на прошлом кадре
     p.t += dt;
-    if (p.t < p.dur) continue;
-    if (p.blast) mmoFx({ kind: 'ring', x: p.x1, y: p.y1, r: p.blast, dur: 0.3, col: '#ffb04a' });
+    const k = p.dur > 0 ? Math.min(1, p.t / p.dur) : 1;
+    const x = p.x0 + (p.x1 - p.x0) * k, y = p.y0 + (p.y1 - p.y0) * k;
+    let dead = p.t >= p.dur, hx = x, hy = y;
+    if (!dead && p.hit) {                                   // стрела врезалась в первую цель — исчезает (pierce — летит дальше)
+      for (let g = 0; g < 6; g++) {
+        const e = mmoShotFirstHit(ox, oy, x, y, p.hitIds);
+        if (!e) break;
+        p.hitIds.push(e.id); hx = e.x; hy = e.y;
+        if (p.pierce > 0) { p.pierce--; continue; }
+        dead = true; break;
+      }
+    }
+    if (!dead) continue;
+    if (p.blast) mmoFx({ kind: 'ring', x: hx, y: hy, r: p.blast, dur: 0.3, col: '#ffb04a' });
     mmo.shots.splice(i, 1);
   }
   for (let i = mmo.fx.length - 1; i >= 0; i--) { const f = mmo.fx[i]; f.t += dt; if (f.t >= f.dur) mmo.fx.splice(i, 1); }
