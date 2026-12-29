@@ -187,6 +187,12 @@ function mmoPickCls(id) {
   }
   mmoSkSync(id, null);
 }
+// Шапка лобби: версия клиента и версия шарда (MMOD_VER — тот же файл common/mmod-bin.js, что и у шарда)
+function mmoVerSync() {
+  const el = mmoEl('mmoVer');
+  if (!el) return;
+  el.textContent = 'КЛИЕНТ v' + MMO_VERSION + ' · ШАРД ' + MMOD_VER;
+}
 // Показать лобби (и закрыть соединение, если было)
 function mmoLobbyOpen(msg) {
   mmoShardStop();
@@ -196,6 +202,7 @@ function mmoLobbyOpen(msg) {
   mmo.phase = 'lobby';
   mmoBindLoad();
   mmoLobbyBuild();
+  mmoVerSync();
   mmoPickCls(mmoStoreGet('mmo_cls', 'warrior'));
   mmoEl('lobby').style.display = 'flex';
   mmoEl('mmMsg').textContent = msg || '';

@@ -51,7 +51,7 @@ function mmoDrawWait() {
 // Задник лобби (панель выбора шарда — HTML поверх канвы)
 function mmoDrawTitle() {
   text('MMO: ПРОКЛЯТИЕ БЕЗУМНОГО КОРОЛЯ', RW / 2, 26, 16, '#ffe66a', 'center');
-  text('онлайн-мир на шарде Node.js · v' + MMO_VERSION +
+  text('онлайн-мир на шарде Node.js · клиент v' + MMO_VERSION + ' · шард ' + MMOD_VER +
     (mmo.cls && HERO_CLASSES[mmo.cls] ? ' · ' + HERO_CLASSES[mmo.cls].name : ''), RW / 2, 50, 10, '#7f95ae', 'center');
 }
 // Эффекты (кольца) и цифры урона — в мировых координатах (transform камеры уже применён)
