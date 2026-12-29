@@ -1,5 +1,7 @@
 # сгенерированные кадры тестов (node test/render-frames.js)
 test/frames/
+# данные шарда ММО (хранилище героев)
+server/data/
 # служебное IDE и ОС
 .vscode/
 Thumbs.db

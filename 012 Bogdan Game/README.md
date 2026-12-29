@@ -9,6 +9,7 @@ index.html      выбор режима (лаунчер)
 common/         общее: util.js sprite.js ui.js audio.js net-transport.js
 dino/           «ДИНО: Три Мира» — аркада (index.html + js/*)
 rpg/            «РОЛЕВАЯ» — action-RPG (index.html + js/* + models/* + maps/*)
+server/         шард ММО на Node.js (без npm-зависимостей): ws.js kingdom.js rpg-map.js store.js bot.js server.js
 test/           автопроверки в Node
 ```
 
