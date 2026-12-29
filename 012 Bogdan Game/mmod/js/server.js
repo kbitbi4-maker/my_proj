@@ -48,6 +48,7 @@ function srvRender(j) {
     if (big) { big.textContent = 'АГЕНТ (ПУЛЬТ) НЕ ЗАПУЩЕН'; big.className = 'big off'; }
     srvSet('ver', 'пульт не отвечает на ' + srv.base);
     srvSet('stSub', 'Запустите в консоли на этом ПК: node server/agent.js — тогда здесь появятся состояние шарда, кнопки запуска и его лог. ' +
+      'Обычно пульт поднимается сам вместе с шардом (node server/server.js), а чтобы он был всегда — один раз: node server/agent.js --install (автозагрузка Windows). ' +
       'Браузер сам процессы не запускает (песочница), поэтому без агента кнопки не работают.');
     const ks = ['kAgent', 'kShard', 'kPort', 'kPl', 'kEnt', 'kTick', 'kNet', 'kMem', 'kStore'];
     for (let i = 0; i < ks.length; i++) srvSet(ks[i], '—');

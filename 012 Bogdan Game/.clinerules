@@ -62,7 +62,7 @@ server/               ШАРД ММО на Node (без npm; шлёт бинар
                       web — статика игры с шарда (wsStatic: / → /mmod/index.html, только mmod/ common/ rpg/ index.html)
   store.js            storeOpen(file) → {kind:'sqlite'|'json', get, put, count, close}
   bot.js / botrun.js  botCreate(kdom,…)/botNetCreate({url,map,…})/botStop, botWalkOf/botSpots; node server/botrun.js --bots=150 --sec=30 [--url=…] [--map=war] [--cluster]
-  agent.js            ПУЛЬТ ШАРДА (AGENT_VER 1.0.0; node server/agent.js, порт KM_AGENT_PORT=8090): agentCreate({port,agentPort,dataDir,map,origins})
+  agent.js            ПУЛЬТ ШАРДА (AGENT_VER 1.1.0; node server/agent.js, порт KM_AGENT_PORT=8090): agentCreate({port,agentPort,dataDir,map,origins})
                       → handle(req,res), start/stop/restart (server.js с KM_DEV=1|0 ЛИБО pub.js), status (shard.run/our/pid/ver/st, pub — адрес
                       туннеля из лога), logSince (кольцо 600 строк stdout+stderr шарда), token; GET /agent/info|status|log?since=N|token,
                       POST /agent/start {mode:'local'|'pub',dev}|stop|restart; защита: локалхост + локальный Host, Origin (file://, локалхост,
@@ -170,6 +170,11 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
 
 ### Серверное окно (пульт шарда) — управление шардом из браузера
 - Браузер сам процессы не запускает → между ним и шардом локальный агент `server/agent.js`: `node server/agent.js` (порт 8090, `KM_AGENT_PORT`).
+  **Автозапуск пульта:** `agentEnsure()` (`server/agent.js`) — шард на своём порту 8088 (`server.js`, `pub.js`) при старте пробует `/agent/info`;
+  если пульт не отвечает — поднимает `agent.js` отдельным процессом (`detached`, `windowsHide`, `KM_AGENT_AUTO=0`), и окно сервера работает без ручного запуска
+  (выключить: `KM_AGENT_AUTO=0`; шард, которого запустил сам пульт, получает её от `spawnShard`). Пульт, поднятый шардом, видит шард «чужим» (`our:false`),
+  его лог пуст (консоль шарда осталась в своём окне). Автозагрузка Windows: `node server/agent.js --install` / `--uninstall` — пишет
+  `%APPDATA%\…\Startup\bogdan-mmo-agent.vbs` (`WScript.Shell.Run "<node>" "<server/agent.js>", 0, False`, без прав администратора).
   `GET /agent/info|status` (состояние пульта и шарда + полный `/status` шарда в `shard.st`), `GET /agent/log?since=N` (кольцо 600 строк консоли шарда),
   `GET /agent/token` (dev-токен), `POST /agent/start {mode:'local'|'pub', dev}` (`local` — `server.js` с `KM_DEV=1`, `pub` — `pub.js` с туннелем),
   `POST /agent/stop` (свой процесс; чужой на порту — по `pid` из `/status`), `POST /agent/restart`. Защита: локалхост + локальный `Host`,
@@ -188,7 +193,8 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
 - `node server/server.js` — шард: `/ws?id=&name=&cls=(&sk=)`, приветствие 0x17, `/status` (ver, pid), `/dev/*` (KM_DEV=1), печать токена,
   статика игры с шарда (`http://localhost:8088/mmod/index.html` — прямое подключение с того же ПК, без https-страницы и туннеля). **Старый процесс шарда держит старую логику — после правок `server/*` перезапустить**
   (`taskkill /F /PID <pid из /status>` или `node server/pub.js` — сам завершит старый); из браузера то же делают кнопки серверного окна (`server/agent.js`).
-  `node server/agent.js` — пульт (нужен, чтобы «СЕРВЕРНОЕ ОКНО» в лобби/паузе могло смотреть состояние шарда и запускать/гасить его).
+  `node server/agent.js` — пульт (нужен, чтобы «СЕРВЕРНОЕ ОКНО» в лобби/паузе могло смотреть состояние шарда и запускать/гасить его);
+  сам поднимается вместе с шардом на 8088 (`agentEnsure`) или при входе в Windows (`--install`).
 - Вехи: M1–M3 (карта v3, чанковый фасад), M4 (протокол), M5 (шард, 10 ботов), M6 (150 ботов), M7 (ИИ монстров), M8 (бой/прокачка на шарде) — сделаны;
   **S** (разделение 012/013, явный `rpg/lib-list.js`, развязка клиента от офлайн-кода, редакторы в `mmod/js/dev`, перенос UI-хелперов в `core.js`) — сделано;
   **D** (dev-режим: `/dev/*`, применение карты/таблиц/моделей на живой шард, 0x19, файлы с .bak, тесты `server-dev.js`/`mmod-dev.js`) — сделано.

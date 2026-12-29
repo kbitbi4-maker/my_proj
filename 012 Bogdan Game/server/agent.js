@@ -20,7 +20,7 @@ const path = require('path');
 const http = require('http');
 const { spawn, exec } = require('child_process');
 
-const AGENT_VER = '1.0.0';
+const AGENT_VER = '1.1.0';
 const AGENT_LOG_MAX = 600;                                    // строк лога шарда в кольце
 const AGENT_BODY_MAX = 16 * 1024;                             // предел тела запроса (только маленький JSON)
 const AGENT_ORIGINS = ['https://kbitbi4-maker.github.io'];    // страницы проекта (GitHub Pages), которым можно говорить с пультом
@@ -146,7 +146,7 @@ function agentCreate(opt) {
     const mode = b.mode === 'pub' ? 'pub' : 'local';
     const dev = (mode === 'local' && (b.dev === undefined ? 1 : (b.dev ? 1 : 0))) ? 1 : 0;
     const script = mode === 'pub' ? 'pub.js' : 'server.js';
-    const env = Object.assign({}, process.env, { KM_PORT: String(shardPort), KM_MAP: mapName, KM_DATA: dataDir, KM_DEV: dev ? '1' : '0' });
+    const env = Object.assign({}, process.env, { KM_PORT: String(shardPort), KM_MAP: mapName, KM_DATA: dataDir, KM_DEV: dev ? '1' : '0', KM_AGENT_AUTO: '0' });
     logPush('--- пульт: запуск ' + (mode === 'pub' ? 'server/pub.js (шард + туннель)' : 'server/server.js') +
       ' — порт ' + shardPort + ', карта ' + mapName + ', dev ' + (dev ? 'вкл' : 'выкл') + ' ---');
     let p = null;
@@ -276,10 +276,73 @@ function agentCreate(opt) {
   };
 }
 
-module.exports = { AGENT_VER: AGENT_VER, agentCreate: agentCreate, agentIsLocal: agentIsLocal, agentOriginOk: agentOriginOk };
+// ---- Автозапуск пульта рядом с шардом ----------------------------------------------------------
+// Браузер процессы не запускает, поэтому шард на своём порту (server.js / pub.js) сам поднимает агента,
+// если на его порту никто не отвечает: окно mmod/server.html тогда работает без ручного «node server/agent.js».
+// Выключается переменной KM_AGENT_AUTO=0 (её получает и шард, которого запустил сам пульт).
+function agentProbe(agentPort, cb) {                          // отвечает ли пульт на порту (GET /agent/info)
+  let done = false;
+  const fin = function (v) { if (!done) { done = true; cb(v); } };
+  let req = null;
+  try {
+    req = http.get({ host: '127.0.0.1', port: agentPort, path: '/agent/info', timeout: 900 }, function (res) {
+      let b = '';
+      res.setEncoding('utf8');
+      res.on('data', function (d) { b += d; });
+      res.on('end', function () { let j = null; try { j = JSON.parse(b); } catch (e) { j = null; } fin(!!(j && j.agent)); });
+    });
+  } catch (e) { fin(false); return; }
+  req.on('timeout', function () { req.destroy(); fin(false); });
+  req.on('error', function () { fin(false); });
+}
+function agentEnsure(opt) {                                   // поднять пульт отдельным процессом (живёт дольше шарда)
+  opt = opt || {};
+  if (process.env.KM_AGENT_AUTO === '0') return;
+  const ap = +(opt.agentPort || process.env.KM_AGENT_PORT || 8090);
+  agentProbe(ap, function (on) {
+    if (on) return;
+    const env = Object.assign({}, process.env, { KM_AGENT_PORT: String(ap), KM_AGENT_AUTO: '0' });
+    try {
+      const p = spawn(process.execPath, [path.join(__dirname, 'agent.js')], {
+        cwd: path.join(__dirname, '..'), env: env, detached: true, stdio: 'ignore', windowsHide: true
+      });
+      p.unref();
+      console.log('пульт (агент ' + AGENT_VER + ') не отвечал на порту ' + ap + ' — запущен автоматически, pid ' + (p.pid || '?'));
+    } catch (e) { console.log('пульт не запущен автоматически: ' + e.message); }
+  });
+}
+// ---- Автозагрузка Windows: скрипт-ярлык в папке Startup текущего пользователя (права администратора не нужны) ----
+//   node server/agent.js --install    → пульт поднимается при входе в Windows (окно сервера работает всегда)
+//   node server/agent.js --uninstall  → снять автозагрузку
+function startupFile() {
+  const d = process.env.APPDATA ? path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup') : '';
+  return d ? path.join(d, 'bogdan-mmo-agent.vbs') : '';
+}
+function autostartInstall(un) {
+  const f = startupFile();
+  if (!f) { console.log('автозагрузка: только Windows (папка Startup не найдена)'); return; }
+  if (un) {
+    try { fs.unlinkSync(f); console.log('автозагрузка пульта снята: ' + f); } catch (e) { console.log('автозагрузки нет: ' + f); }
+    return;
+  }
+  const js = path.join(__dirname, 'agent.js');
+  try {
+    fs.writeFileSync(f, 'CreateObject("WScript.Shell").Run """' + process.execPath + '"" ""' + js + '""", 0, False\r\n', 'utf8');
+    console.log('автозагрузка пульта включена (запуск при входе в Windows): ' + f);
+    console.log('  команда: "' + process.execPath + '" "' + js + '"   · снять: node server/agent.js --uninstall');
+  } catch (e) { console.log('автозагрузка не записалась: ' + e.message); }
+}
+
+module.exports = {
+  AGENT_VER: AGENT_VER, agentCreate: agentCreate, agentIsLocal: agentIsLocal, agentOriginOk: agentOriginOk,
+  agentEnsure: agentEnsure, autostartInstall: autostartInstall
+};
 
 // Запуск из консоли: node server/agent.js  (пульт на KM_AGENT_PORT или 8090; шард — на KM_PORT или 8088)
+//   node server/agent.js --install | --uninstall  — автозагрузка пульта при входе в Windows
 if (require.main === module) {
+  if (process.argv.indexOf('--install') >= 0) { autostartInstall(false); process.exit(0); }
+  if (process.argv.indexOf('--uninstall') >= 0) { autostartInstall(true); process.exit(0); }
   const A = agentCreate({
     port: process.env.KM_PORT || 8088, agentPort: process.env.KM_AGENT_PORT || 8090,
     dataDir: process.env.KM_DATA || path.join(__dirname, 'data'), map: process.env.KM_MAP || 'war'

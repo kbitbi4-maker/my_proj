@@ -17,6 +17,7 @@ const path = require('path');
 const fs = require('fs');
 const { spawn, exec } = require('child_process');
 const MMOD = require('../common/mmod-bin.js');
+const AG = require('./agent.js');                              // пульт шарда: поднимается сам (agentEnsure)
 
 const PORT = +(process.env.KM_PORT || 8088);
 const TUN = process.env.KM_TUNNEL_HOST || 'serveo.net';
@@ -249,6 +250,7 @@ process.on('SIGTERM', stop);
 
 console.log('запуск: шард ' + MMOD.MMOD_VER + ' на порту ' + PORT + ' + туннель ' + TUN + ' …');
 if (PUBFP) console.log('ключ serveo: ' + PUBFP + ' (' + KEY + ') — регистрация (если ещё нет): ' + REG_URL);
+if (PORT === 8088) AG.agentEnsure({});      // пульт (серверное окно) поднимается вместе с шардом
 shardPrepare();
 setInterval(mqPublish, 8000);            // адрес в объявлении обновляем (t = время) — клиент отбрасывает устаревшие
 setTimeout(tunnelStart, 2500);           // даём шарду подняться, чтобы первый же запрос через туннель прошёл

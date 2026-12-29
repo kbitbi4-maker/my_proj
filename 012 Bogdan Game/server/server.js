@@ -10,6 +10,7 @@ const K = require('./kingdom.js');
 const WS = require('./ws.js');
 const S = require('./store.js');
 const DEV = require('./dev.js');
+const AG = require('./agent.js');                              // пульт шарда: поднимается сам (agentEnsure)
 const MMOD = require('../common/mmod-bin.js');
 
 const PORT = +(process.env.KM_PORT || 8088);
@@ -54,6 +55,7 @@ server.on('error', function (e) {
 });
 server.on('listening', function () {
   console.log('шард слушает порт ' + PORT + ' (ws /ws, статус /status), версия ' + MMOD.MMOD_VER + ', pid ' + process.pid);
+  if (PORT === 8088) AG.agentEnsure({});                       // пульт (серверное окно) поднимается вместе с шардом
 });
 kdom.start();
 
