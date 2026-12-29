@@ -47,7 +47,9 @@ function tunnelStart() {
         console.log('');
         console.log('=== шард доступен снаружи ===');
         console.log('  wss://' + host + '          (WebSocket шарда: wss://' + host + '/ws?id=&name=&cls=)');
-        console.log('  ' + m[0] + '/status   (проверка живости)');
+        console.log('  ' + m[0] + '/status?serveo-skip-browser-warning=true   (проверка с телефона: serveo в браузере');
+        console.log('      показывает страницу-предупреждение «Continue to Site» — эта ссылка её пропускает и ставит cookie;');
+        console.log('      WebSocket предупреждение не трогает, боты подключаются как есть)');
         console.log('  боты: node server/botrun.js --bots=3 --sec=10 --url=wss://' + host);
         console.log('');
       }
