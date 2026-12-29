@@ -144,7 +144,7 @@ function tunnelStart() {
     shown = false;
     mqPublish('');                            // снять объявление: старый адрес больше не отвечает
     mqAddr = '';
-    setTimeout(function () { if (!stopped) tunnelStart(); }, 5000);
+    setTimeout(function () { if (!stopped) tunnelStart(); }, 3000);
   });
 }
 
