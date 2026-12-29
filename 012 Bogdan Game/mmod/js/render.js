@@ -50,8 +50,9 @@ function mmoDrawWait() {
 }
 // Задник лобби (панель выбора шарда — HTML поверх канвы)
 function mmoDrawTitle() {
+  const live = mmo.srvVer || (typeof mmoStoreGet === 'function' ? mmoStoreGet('mmo_srv', '') : '');
   text('MMO: ПРОКЛЯТИЕ БЕЗУМНОГО КОРОЛЯ', RW / 2, 26, 16, '#ffe66a', 'center');
-  text('онлайн-мир на шарде Node.js · клиент v' + MMO_VERSION + ' · шард ' + MMOD_VER +
+  text('онлайн-мир на шарде Node.js · клиент v' + MMO_VERSION + ' · шард ' + (live || '— (нужен ' + MMOD_VER + ')') +
     (mmo.cls && HERO_CLASSES[mmo.cls] ? ' · ' + HERO_CLASSES[mmo.cls].name : ''), RW / 2, 50, 10, '#7f95ae', 'center');
 }
 // Эффекты (кольца) и цифры урона — в мировых координатах (transform камеры уже применён)
@@ -71,6 +72,40 @@ function mmoDrawFx() {
     ctx.globalAlpha = Math.max(0, 1 - (f.t / f.dur) * (f.t / f.dur));
     text(f.txt, sx, sy, 24, f.col, 'center');
     ctx.globalAlpha = 1;
+  }
+}
+
+// Снаряды: шард бьёт мгновенно и снаряды не моделирует — полёт рисует КЛИЕНТ (mmo.shots, см. client.js).
+// Вид снаряда — как PROJ_DEF «Ролевой» (стрела/кость — луч с хвостом, шар — свечение с хвостом-дымкой).
+const MMO_PROJ = {
+  arrow:    { col: '#e8d9a0', trail: '#8a7a4a', len: 0.5, size: 3 },
+  bone:     { col: '#e8e8d8', trail: '#9a9c8c', len: 0.36, size: 3 },
+  fire:     { col: '#ffb04a', trail: '#e0562a', len: 0, size: 7 },
+  fireball: { col: '#ffdd66', trail: '#e0562a', len: 0, size: 10 },
+  holy:     { col: '#fff2a8', trail: '#ffd24a', len: 0, size: 7 },
+  venom:    { col: '#8ae05a', trail: '#4a8a2a', len: 0, size: 5 },
+  dark:     { col: '#b07aff', trail: '#5a2a8a', len: 0, size: 6 }
+};
+function mmoDrawShots() {
+  for (let i = 0; i < mmo.shots.length; i++) {
+    const p = mmo.shots[i], def = MMO_PROJ[p.kind] || MMO_PROJ.arrow;
+    const k = p.dur > 0 ? Math.min(1, p.t / p.dur) : 1;
+    const x = p.x0 + (p.x1 - p.x0) * k, y = p.y0 + (p.y1 - p.y0) * k;
+    const dx = p.x1 - p.x0, dy = p.y1 - p.y0, l = Math.hypot(dx, dy) || 1;
+    const tail = def.len > 0 ? def.len : 0.55;
+    const bx = x - dx / l * tail, by = y - dy / l * tail;
+    const sx = (x - y) * 32, sy = (x + y) * 16 + 16 - 26;      // entSX/entSY минус подъём (снаряд на высоте груди)
+    const ex = (bx - by) * 32, ey = (bx + by) * 16 + 16 - 26;
+    const sz = def.size * 2;
+    ctx.strokeStyle = def.trail; ctx.lineWidth = sz + (def.len > 0 ? 2 : 1);
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(sx, sy); ctx.stroke();
+    if (def.len > 0) {
+      ctx.strokeStyle = def.col; ctx.lineWidth = sz - 1;
+      ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(sx, sy); ctx.stroke();
+    } else {
+      ctx.fillStyle = def.col;
+      ctx.beginPath(); ctx.arc(sx, sy, sz, 0, Math.PI * 2); ctx.fill();
+    }
   }
 }
 
@@ -157,6 +192,7 @@ function mmoRender(dt) {
       if (!it.self && e.hp < 100) mmoHpBar(it.sx, it.sy, def, e.hp);
     }
   }
+  mmoDrawShots();
   mmoDrawFx();
   ctx.restore();
   drawVignette();

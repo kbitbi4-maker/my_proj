@@ -67,7 +67,7 @@ function mmoDrawHud() {
     text('ПРОГРЕСС: ' + cur + ' / ' + q.n + '   (J — журнал)', 16, 127, 8, '#8fe6a0');
   } else text('ВСЕ КВЕСТЫ ВЫПОЛНЕНЫ', 16, 116, 9, '#8fe6a0');
   ctx.fillStyle = 'rgba(8,14,22,0.72)';
-  ctx.fillRect(RW - 160, 8, 152, 86);
+  ctx.fillRect(RW - 160, 8, 152, 100);
   let heroes = 1, mons = 0;
   for (const e of mmo.ents.values()) { if (e.hero) heroes++; else mons++; }
   const rx = RW - 152;
@@ -76,6 +76,8 @@ function mmoDrawHud() {
   text('задержка: ' + (mmo.rttN ? Math.round(mmo.rttMin) + ' мс' : '—'), rx, 42, 10, '#cfe0ee');
   text('трафик: ' + Math.round(mmo.bps) + ' Б/с', rx, 56, 10, '#cfe0ee');
   text('кадры: ' + Math.round(mmo.fps), rx, 70, 10, '#cfe0ee');
+  text('шард: ' + (mmo.srvVer || '—'), rx, 84, 10,
+    !mmo.srvVer ? '#7f95ae' : (mmo.srvVer === MMOD_VER ? '#8fe6a0' : '#ff9a8a'));
   if (mmo.msgT > 0 && mmo.msg) {
     ctx.fillStyle = 'rgba(8,14,22,0.7)';
     const tw = Math.min(RW - 80, mmo.msg.length * 7 + 24);

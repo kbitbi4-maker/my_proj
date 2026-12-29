@@ -12,7 +12,7 @@
 // номер подтверждённого входа) расхождение считается от подтверждённого состояния с переигровкой своих
 // неподтверждённых шагов и гасится плавно (MMO_COR_T) — без телепортов и «откатов» (рывков).
 'use strict';
-const MMO_VERSION = '0.2.2';
+const MMO_VERSION = '0.2.3';
 const MMO_STEP_DT = 1 / 20;            // шаг предсказания = шаг тика шарда (K_TICK=20), один шаг на один вход
 const MMO_HERO_R = 0.3;                // радиус тела героя — как K_HERO_R шарда
 const MMO_SNAP_ERR = 1.25;             // ошибка предсказания (тайлы), после которой герой встаёт на позицию сервера
@@ -64,7 +64,7 @@ function mmoNew() {
     menu: '',                          // открытая панель: '' | char | abil | craft | quests | pause | mouse | settings
     btns: [],                          // кнопки панелей (клик/тап — по ним)
     msg: '', msgT: 0, hurtT: 0,        // сообщение по центру и вспышка урона
-    fx: [], floats: [],                // эффекты и цифры урона (из событий 0x14)
+    fx: [], floats: [], shots: [],     // эффекты и цифры урона (0x14) и снаряды (их полёт рисует сам клиент)
     near: '',                          // подсказка F: костёр / кузница / сундук рядом
     sentAt: {},                        // seq&255 -> время отправки (замер задержки по эху seq в 0x10)
     inAcc: 0, sendN: 0, actN: 0,
@@ -224,6 +224,7 @@ function mmoChunkIn(o) {
 // ---- сущности ----
 function mmoEntNew(o) {
   return { id: o.id, type: o.mtype, hero: !!(o.flags & MMO_F_HERO), x: o.x, y: o.y, tx: o.x, ty: o.y,
+           fx: o.x, fy: o.y, st: 1, intT: 0.25, ft: mmo.t,   // отрезок интерполяции fx/fy -> tx/ty за intT с (st 0..1)
            dir: 0, hp: o.hp, movT: 0, anim: 'idle', animT: 0, flip: false, flash: 0, atk: 0 };
 }
 function mmoSelfDef() { return (typeof HERO_CLASSES === 'object' && HERO_CLASSES[mmo.cls]) || null; }
@@ -342,9 +343,9 @@ function mmoEv(o) {
       if (mmo.target === id) mmo.target = 0;
     }
     rsfx.die();
-  } else if (k === MM_EV.HURT) {             // урон герою
-    if (own) { mmo.hurtT = 0.34; mmoFloat(s.x, s.y, '-' + v, '#ff6a5a', 0.7); rsfx.hurt(); }
-    else if (e) { e.flash = 0.16; mmoFloat(e.x, e.y, '-' + v, '#ff6a5a', 0.7); }
+  } else if (k === MM_EV.HURT) {             // урон герою (и полёт снаряда от монстра-стрелка)
+    if (own) { mmo.hurtT = 0.34; mmoFloat(s.x, s.y, '-' + v, '#ff6a5a', 0.7); rsfx.hurt(); mmoMonShot(s.x, s.y); }
+    else if (e) { e.flash = 0.16; mmoFloat(e.x, e.y, '-' + v, '#ff6a5a', 0.7); mmoMonShot(e.x, e.y); }
   } else if (k === MM_EV.DOWN) {
     if (own) { mmoSay('ВЫ ПАЛИ! ВЕРНЁТЕСЬ ЧЕРЕЗ ' + MMO_HERO_DOWN + ' С'); rsfx.die(); }
     else if (e) mmoFloat(e.x, e.y, 'ПАЛ', '#ff6a5a', 0.8);
@@ -357,9 +358,9 @@ function mmoEv(o) {
       rsfx.levelup();
       mmoFx({ kind: 'ring', x: s.x, y: s.y, r: 1.6, dur: 0.6, col: '#ffe66a' });
     }
-  } else if (k === MM_EV.CAST) {             // применение умения: анимация удара
+  } else if (k === MM_EV.CAST) {             // применение умения: анимация удара и полёт снаряда (визуал клиента)
     if (own) { s.anim = 'attack'; s.animT = 0; s.atkT = 0.28; }
-    else if (e) e.atk = 0.28;
+    else if (e) { e.atk = 0.28; mmoOtherCastFx(e, v); }
   } else if (k === MM_EV.HEAL) {             // лечение
     if (own) mmoFloat(s.x, s.y, '+' + v, '#8fe6a0', 0.7);
     else if (e) mmoFloat(e.x, e.y, '+' + v, '#8fe6a0', 0.7);
@@ -471,8 +472,13 @@ function mmoRecv(u8) {
       p.x = d.x; p.y = d.y;
       const e = mmo.ents.get(d.id);
       if (!e) continue;
-      if (e.tx !== d.x || e.ty !== d.y || e.dir !== d.dir) e.movT = 0.4;
-      e.tx = d.x; e.ty = d.y; e.dir = d.dir;
+      if (e.tx !== d.x || e.ty !== d.y) {                         // новая точка — новый отрезок интерполяции
+        const dtE = mmo.t - e.ft;
+        if (dtE > 0.03 && dtE < 2) e.intT += (Math.min(0.8, dtE) - e.intT) * 0.35;   // измеренный интервал LOD
+        e.fx = e.x; e.fy = e.y; e.st = 0;
+        e.tx = d.x; e.ty = d.y; e.ft = mmo.t;
+      }
+      e.dir = d.dir;
       if (d.hp >= 0) e.hp = d.hp;
     }
   } else if (t === MM.EVENT) {
@@ -492,6 +498,8 @@ function mmoRecv(u8) {
     if (!o) return;
     if (o.kind === 3 && o.text.indexOf('MMO ') === 0) {     // приветствие шарда: версия сервера
       mmo.hello = true; mmo.srvVer = o.text.slice(4); mmo.stale = false;
+      mmoStoreSet('mmo_srv', mmo.srvVer);                   // живой шард — в шапку лобби и в HUD (mmoVerSync)
+      if (typeof mmoVerSync === 'function') mmoVerSync();
       if (mmo.srvVer !== MMOD_VER)
         mmoSay('ВЕРСИЯ ШАРДА ' + mmo.srvVer + ' ≠ КЛИЕНТА ' + MMOD_VER + ' — ОБНОВИТЕ СТРАНИЦУ (CTRL+F5)', 5);
     }
@@ -516,6 +524,82 @@ function mmoNearestMonster(range) {      // ближайший монстр в �
   }
   return best;
 }
+// ---- снаряды: полёт рисует КЛИЕНТ (шард бьёт мгновенно, снаряды не моделирует — только события 0x14) ----
+function mmoShotAdd(x0, y0, x1, y1, kind, speed, blast) {
+  const d = Math.hypot(x1 - x0, y1 - y0);
+  if (d < 0.05) return;
+  mmo.shots.push({ x0: x0, y0: y0, x1: x1, y1: y1, kind: kind || 'arrow', blast: blast || 0,
+    t: 0, dur: Math.max(0.06, d / (speed || 14)) });
+  if (mmo.shots.length > 48) mmo.shots.shift();
+}
+function mmoShotFan(sk, x0, y0, dx, dy, dist) {   // веер (залп): count снарядов с разбросом spread
+  const n = sk.kind === 'volley' ? Math.max(1, sk.count || 1) : 1;
+  const sp = sk.spread || 0.4, proj = sk.proj || (sk.kind === 'shot' || sk.kind === 'volley' ? 'arrow' : 'fire');
+  for (let i = 0; i < n; i++) {
+    const a = n > 1 ? ((i / (n - 1)) - 0.5) * sp : 0, ca = Math.cos(a), sa = Math.sin(a);
+    mmoShotAdd(x0, y0, x0 + (dx * ca - dy * sa) * dist, y0 + (dx * sa + dy * ca) * dist, proj, sk.speed || 14, sk.blast || 0);
+  }
+}
+function mmoDirVec(dir) {                 // ракурс (0 вниз,1 вверх,2 влево,3 вправо) -> единичный вектор в осях тайлов
+  const d = MMO_DIRS[dir | 0] || 'down';
+  return mmoScreenDir(d === 'left' ? -1 : (d === 'right' ? 1 : 0), d === 'up' ? -1 : (d === 'down' ? 1 : 0));
+}
+function mmoShotSkill(sk) {               // умение со снарядом? (shot/bolt/fireball/volley)
+  if (!sk) return false;
+  const k = sk.kind;
+  return k === 'shot' || k === 'bolt' || k === 'fireball' || k === 'volley';
+}
+// Свой выстрел: от героя к цели (или по прицелу/лицу на дальность умения)
+function mmoCastFx(sk, tgtId) {
+  if (!mmoShotSkill(sk)) return;
+  const s = mmo.self, range = sk.range || 6;
+  const tgt = tgtId ? mmo.ents.get(tgtId) : null;
+  let dx, dy, dist;
+  if (tgt) {
+    dx = tgt.x - s.x; dy = tgt.y - s.y; dist = Math.hypot(dx, dy);
+    if (dist < 0.05) return;
+    dx /= dist; dy /= dist;
+  } else {
+    if (mmo.aimOn && mmo.aim != null) { dx = Math.cos(mmo.aim); dy = Math.sin(mmo.aim); }
+    else { const v = mmoDirVec(s.dir); dx = v.x; dy = v.y; }
+    dist = range;
+  }
+  mmoShotFan(sk, s.x, s.y, dx, dy, Math.min(dist, range + 0.6));
+}
+// Чужой герой применил умение (CAST: id — сущность, val — слот 0..3): веер к ближайшему монстру или по лицу
+function mmoOtherCastFx(e, slotI) {
+  if (!e || !e.hero) return;
+  const def = mmoEntDef(e);
+  if (!def) return;
+  const sk = slotI ? ((def.abilities || [])[slotI - 1] || null) : def.basic;
+  if (!mmoShotSkill(sk)) return;
+  const range = sk.range || 6;
+  let best = null, bd = range + 0.6;
+  for (const o of mmo.ents.values()) {
+    if (o.hero || o === e) continue;
+    const d = Math.hypot(o.x - e.x, o.y - e.y);
+    if (d < bd) { bd = d; best = o; }
+  }
+  let dx, dy, dist;
+  if (best) { dx = best.x - e.x; dy = best.y - e.y; dist = Math.hypot(dx, dy) || 1; dx /= dist; dy /= dist; }
+  else { const v = mmoDirVec(e.dir); dx = v.x; dy = v.y; dist = range; }
+  mmoShotFan(sk, e.x, e.y, dx, dy, Math.min(dist, range + 0.6));
+}
+// Монстр-стрелок попал по герою (HURT: id героя): показать полёт снаряда от ближайшего монстра с proj
+function mmoMonShot(hx, hy) {
+  let best = null, bd = 9;
+  for (const o of mmo.ents.values()) {
+    if (o.hero) continue;
+    const def = mmoEntDef(o);
+    if (!def || !def.proj) continue;
+    const d = Math.hypot(o.x - hx, o.y - hy);
+    if (d > bd || d < 1.5) continue;
+    bd = d; best = o;
+  }
+  if (!best) return;
+  mmoShotAdd(best.x, best.y, hx, hy, mmoEntDef(best).proj, (mmoEntDef(best).pspeed || 12) * 1.6, 0);
+}
+
 // Применить умение (slotI: 0 basic, 1 Q, 2 E, 3 R) по цели/цели кликом/прицелу; КД и мана предсказываются локально
 function mmoCast(slotI, tgtId) {
   const h = mmo.hero, s = mmo.self;
@@ -532,6 +616,7 @@ function mmoCast(slotI, tgtId) {
   const instant = sk.kind === 'dash' || sk.kind === 'nova' || sk.kind === 'heal' || sk.kind === 'buff' || sk.kind === 'shield';
   h.cd[slot] = (sk.cd || h.def.basic.cd) / (instant ? 1 : ((h.stats && h.stats.aspd) || 1));
   s.anim = 'attack'; s.animT = 0; s.atkT = 0.28;
+  mmoCastFx(sk, t);                                 // полёт стрелы/болта/огненного шара рисует клиент
   return true;
 }
 function mmoSelect(id) {                 // захват цели кликом по врагу / снятие (id = 0)
@@ -687,6 +772,13 @@ function mmoAct(kind, slot, id) {       // действие 0x05 (умение/�
 
 // ---- эффекты и цифры урона (из событий 0x14) ----
 function mmoUpdateFx(dt) {
+  for (let i = mmo.shots.length - 1; i >= 0; i--) {          // полёт снарядов: долетел — взрыв по площади (если blast)
+    const p = mmo.shots[i];
+    p.t += dt;
+    if (p.t < p.dur) continue;
+    if (p.blast) mmoFx({ kind: 'ring', x: p.x1, y: p.y1, r: p.blast, dur: 0.3, col: '#ffb04a' });
+    mmo.shots.splice(i, 1);
+  }
   for (let i = mmo.fx.length - 1; i >= 0; i--) { const f = mmo.fx[i]; f.t += dt; if (f.t >= f.dur) mmo.fx.splice(i, 1); }
   for (let i = mmo.floats.length - 1; i >= 0; i--) { const f = mmo.floats[i]; f.t += dt; if (f.t >= f.dur) mmo.floats.splice(i, 1); }
   for (const e of mmo.ents.values()) {
@@ -767,11 +859,16 @@ function mmoStep(dt) {
   s.flip = s.dir === 2;
   // 4. Атака и умения по удержанию (ПРОБЕЛ / мышь / тач): цель кликом → ближайший враг в радиусе → прицел
   if (h && !h.dead && !mmo.menu) mmoAutoCast();
-  // 5. Чужие сущности: плавно к присланной позиции (дельты идут с LOD 1,7–10 Гц)
-  const kk = 1 - Math.exp(-dt * 14);
+  // 5. Чужие сущности: равномерная интерполяция по времени (дельты монстров идут 4 / 2,5 / 1,7 Гц):
+  //    приход дельты запускает отрезок «текущая позиция → новая цель» длиной в измеренный интервал — скорость
+  //    ровная (экспоненциальное сглаживание давало «шаг-пауза-шаг», т.е. рывки); дошли до цели — ждём дельту.
   for (const e of mmo.ents.values()) {
-    e.x += (e.tx - e.x) * kk; e.y += (e.ty - e.y) * kk;
-    if (e.movT > 0) e.movT = Math.max(0, e.movT - dt);
+    const dur = e.intT > 0.06 ? e.intT : 0.25;
+    if (e.st < 1) e.st = Math.min(1, e.st + dt / dur);
+    const px = e.x, py = e.y;
+    e.x = e.fx + (e.tx - e.fx) * e.st; e.y = e.fy + (e.ty - e.fy) * e.st;
+    if (Math.abs(e.x - px) + Math.abs(e.y - py) > 0.0006) e.movT = 0.18;      // реально едет — кадр походки
+    else if (e.movT > 0) e.movT = Math.max(0, e.movT - dt);
     e.anim = e.atk > 0 ? 'attack' : (e.movT > 0 ? 'walk' : 'idle');
     e.animT += dt;
     e.flip = e.dir === 2;

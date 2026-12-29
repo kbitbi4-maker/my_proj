@@ -187,11 +187,15 @@ function mmoPickCls(id) {
   }
   mmoSkSync(id, null);
 }
-// Шапка лобби: версия клиента и версия шарда (MMOD_VER — тот же файл common/mmod-bin.js, что и у шарда)
+// Шапка лобби: версия клиента и ЖИВАЯ версия шарда — из приветствия 0x17 «MMO <ver>» (mmo.srvVer, запомнена
+// в localStorage mmo_srv). До первого подключения — «— (нужен MMOD_VER)»: MMOD_VER — версия файла common/mmod-bin.js,
+// т.е. то, что ждёт клиент (постоянная в файле ≠ версия работающего шарда).
 function mmoVerSync() {
   const el = mmoEl('mmoVer');
   if (!el) return;
-  el.textContent = 'КЛИЕНТ v' + MMO_VERSION + ' · ШАРД ' + MMOD_VER;
+  const live = mmo.srvVer || mmoStoreGet('mmo_srv', '');
+  el.textContent = 'КЛИЕНТ v' + MMO_VERSION + ' · ШАРД ' +
+    (live ? live + (live === MMOD_VER ? ' ✓' : ' (нужен ' + MMOD_VER + ')') : '— (нужен ' + MMOD_VER + ')');
 }
 // Показать лобби (и закрыть соединение, если было)
 function mmoLobbyOpen(msg) {

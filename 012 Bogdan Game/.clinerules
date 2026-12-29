@@ -85,25 +85,39 @@ mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ (страница ш
                       mmoWalkDecode/mmoMove/mmoDirOf (копии шарда), mmoScreenDir/mmoMouseTile (экран ↔ тайлы), mmoStep (прицел, ввод 20 Гц
                       фиксированным шагом mmoInputStep: 0x01 с seq + шаг реплики шарда в seqHist, покадровое движение по той же маске,
                       гашение поправки s.corX/corY, автоатака/умения по удержанию mmoAutoCast — цель кликом → ближайший враг в радиусе →
-                      прицел, интерполяция чужих, подсказка F mmoNearAct, метрики),
+                      прицел, подсказка F mmoNearAct, метрики),
+                      ЧУЖИЕ СУЩНОСТИ — равномерная интерполяция по времени: приход дельты 0x11 запускает отрезок
+                      fx/fy → tx/ty (st 0..1) длиной в измеренный интервал e.intT (EMA от времени между дельтами: 0.25/0.4/0.6 с
+                      = LOD монстров 4/2,5/1,7 Гц); e.x/e.y = lerp; «едет» (movT) — по фактическому сдвигу за кадр
+                      (экспоненциальное сглаживание давало «шаг-пауза» — рывки НПС),
+                      СНАРЯДЫ РИСУЕТ КЛИЕНТ (шард бьёт мгновенно, снаряды не моделирует): mmo.shots [{x0,y0,x1,y1,kind,t,dur,blast}],
+                      mmoShotAdd/mmoShotFan (веер volley: count/spread)/mmoShotSkill (shot|bolt|fireball|volley)/mmoCastFx (свой каст —
+                      из mmoCast: к цели, иначе по прицелу mmo.aim или лицу mmoDirVec, дальность sk.range)/mmoOtherCastFx
+                      (событие 0x14 CAST чужого героя: слот → basic/abilities класса, цель — ближайший монстр или лицо)/
+                      mmoMonShot (HURT по герою → снаряд от ближайшего монстра с proj: bone/venom/dark/arrow);
+                      mmoUpdateFx двигает снаряды, по прибытии при blast — кольцо взрыва,
                       mmoEntDef/mmoEntNew (тип 0..3 = герой по mmoClsList, 16+i = MON_ORDER[i]), mmoSyncSelf (сверка с 0x10 ПО НОМЕРУ ВХОДА:
                       rewind + replay неподтверждённых шагов от позиции шарда, поправка гасится плавно — без рывков),
                       герой/прогресс: mmoHeroMake (heroNew «Ролевой»), mmoHeroApply/mmoLootApply/mmoQuestApply (0x16: уровень, опыт, HP/мана, статы,
                       очки, умения, экипировка, кошелёк, квесты), mmoSkill (умение слота с рангом), события 0x14 → mmoEv (цифры урона mmoFloat,
-                      кольца mmoFx, сообщения mmoSay, звук rsfx), действия: mmoCast (КД/мана предсказываются локально),
-                      mmoSelect/mmoTargetEnt/mmoNearestMonster, mmoInteract (F), mmoSpend, mmoCraft, mmoPickAbil, mmoMoveMask
+                      кольца mmoFx, сообщения mmoSay, звук rsfx), действия: mmoCast (КД/мана предсказываются локально, mmoCastFx),
+                      mmoSelect/mmoTargetEnt/mmoNearestMonster, mmoInteract (F), mmoSpend, mmoCraft, mmoPickAbil, mmoMoveMask,
+                      mmoStoreSet('mmo_srv') при приветствии 0x17 («MMO <ver>») — живая версия шарда в шапку/HUD
   js/touch.js         сенсорное управление как в «Ролевой»: MMO_TOUCH (mv 124/322, aim 694/322, 8 кнопок: Q E R УД F ГЕ УМ II),
                       mmoTouchDown/Move/Up, mmoTouchStick/Vec, mmoTouchBtnAct/State, mmoTouchReset (mmo.touch.on включается касанием,
                       гаснет при движении мыши)
   js/ui.js            HUD и панели (кнопки в mmo.btns, клик → mmoUiAct): mmoDrawHud (герой+HP/мана/опыт, умения ПРОБЕЛ/Q/E/R с КД,
-                      кошелёк, квест, сообщения, подсказка F, счётчики мира, миникарта с точками), панели mmoDrawPanelChar (C — статы с «+»),
+                      кошелёк, квест, сообщения, подсказка F, счётчики мира: игроки/монстры/задержка/трафик/кадры/шард (живой
+                      mmo.srvVer: зелёный при совпадении с MMOD_VER, красный при расхождении), миникарта с точками), панели mmoDrawPanelChar (C — статы с «+»),
                       mmoDrawPanelAbil (T — выбор умения/ранг, горячие клавиши 1–4), mmoDrawPanelCraft (V — 18 рецептов, чужой класс/нехватка),
                       mmoDrawPanelQuests (J), mmoDrawPanelPause (Esc), mmoDrawPanelMouse (назначение ЛКМ/ПКМ), mmoDrawPanelSettings
                       (полный экран/звук), mmoDrawMenus, mmoUiAct, mmoDrawTouchUI/mmoDrawTouchStick
   js/render.js        mmoRender (drawTerrain/mapQueryObjs/propGeom+drawPropGeom/propModelId «Ролевой»; сущности — drawSpriteEnt
                       в общем списке rpgDrawBuf по rpgObjCmp: кадр удара, вспышка, кольцо своего героя и цели mmoTargetRing, полосы HP,
-                      крыша группы героя скрывается), mmoDrawFx (кольца и цифры урона), вспышка урона по краям, mmoDrawHud → панели → тач,
-                      mmoDrawWait, mmoDrawTitle, mmoCamUpdate, mmoLeadRing, mmoHpBar
+                      крыша группы героя скрывается), mmoDrawShots (MMO_PROJ — цвета/размеры как PROJ_DEF «Ролевой»: стрела/кость —
+                      луч с хвостом, шар — свечение; экран = entSX/entSY минус 26), mmoDrawFx (кольца и цифры урона), вспышка урона
+                      по краям, mmoDrawHud → панели → тач, mmoDrawWait, mmoDrawTitle (живая версия шарда из mmo.srvVer/mmo_srv),
+                      mmoCamUpdate, mmoLeadRing, mmoHpBar
   js/main.js          mmoInit/mmoFrame (цикл), адрес шарда клиент находит сам: MMO_SHARD_DEF (`wss://bogdanmmo.serveousercontent.com` — так serveo выдаёт зарегистрированный поддомен bogdanmmo,
                       `wss://bogdanmmo.serveo.net` запасной) → объявление живого туннеля в мини-MQTT (MMO_SHARD_TOPIC `mmo3/shard/bogdanmmo`,
                       пишет server/pub.js: `{url,map,t}`; старше MMO_SHARD_AGE=120 с отбрасывается; работает и для случайного
@@ -668,14 +682,19 @@ J — квесты, Esc — меню (пауза/мышь/настройки/в�
 сторону): 0 откатов назад, 0 телепортов, ошибка ≤ кванта 1/4 тайла (старая сверка «по времени» давала до 1,5 тайла отката).
 GitHub Pages — статика по https, поэтому со страницы GitHub клиент подключается только к `wss://` (туннель serveo от
 `server/pub.js`; TLS на шарде — M11).
-ВЕРСИЯ ШАРДА В КЛИЕНТЕ: шапка лобби — HTML `#mmoVer` (`mmoVerSync` в `mmod/js/main.js`): «КЛИЕНТ v<MMO_VERSION> · ШАРД <MMOD_VER>»,
-и строка `mmoDrawTitle` на канве — «клиент v… · шард …»; приветствие 0x17 `'MMO <ver>'` → `mmo.srvVer/mmo.hello`; 4 с без приветствия → `mmo.stale` (шард старого
+ВЕРСИЯ ШАРДА В КЛИЕНТЕ: в шапке лобби (`#mmoVer`, `mmoVerSync`) и в `mmoDrawTitle` показывается ЖИВАЯ версия шарда —
+из приветствия 0x17 `'MMO <ver>'` (`mmo.srvVer`, запомнена в localStorage `mmo_srv`), в HUD — строка «шард: <ver>»;
+пока шард не ответил — «— (нужен <MMOD_VER>)»: MMOD_VER — версия файла common/mmod-bin.js (ожидание клиента), а не версия
+работающего шарда; приветствие 0x17 `'MMO <ver>'` → `mmo.srvVer/mmo.hello`; 4 с без приветствия → `mmo.stale` (шард старого
 кода): в HUD плашка «ШАРД СТАРОГО КОДА — ПЕРЕЗАПУСТИТЕ node server/pub.js»; версии не совпали — плашка «ШАРД x ≠ КЛИЕНТ y —
 CTRL+F5»; в панели паузы строка «Карта: … · шард <ver>». Сверено живым прогоном (клиент mmod/ в песочнице + настоящий WebSocket
 на шард, локально и через туннель serveo, RTT 286 мс): 0x16 HP/MP, реген маны на клиенте (Q 38→30, через 3 с 33), удар →
 `casts` на шарде и событие 0x14, движение по 0x10 без телепортов, `badPkts` 0.
 ВНЕШНИЙ ДОСТУП (сделано): `server/pub.js` — шард + ssh-туннель serveo.net → `wss://<поддомен>.serveo.net` (постоянный
-поддомен `KM_SUB=bogdanmmo` с зарегистрированным ключом; без регистрации — случайный `<...>.serveousercontent.com`)
+поддомен `KM_SUB=bogdanmmo` с зарегистрированным ключом; без регистрации — случайный `<...>.serveousercontent.com`).
+`pub.js` печатает отпечаток ключа (`ssh-keygen -lf server/data/serveo_key.pub`, ссылка регистрации) и при ответе serveo
+«need to register your SSH public key» выводит блок «КЛЮЧ ТУННЕЛЯ НЕ ЗАРЕГИСТРИРОВАН»: ключ читается только при запуске,
+после регистрации — перезапустить `node server/pub.js` (поддомен закрепится за ключом; подменённый файл ключа = другой отпечаток)
 (валидный TLS, годится для страницы на GitHub Pages; нужен клиент OpenSSH). Замер 3 ботов через туннель: RTT до тика
 (валидный TLS, годится для страницы на GitHub Pages; нужен клиент OpenSSH). Замер 3 ботов через туннель: RTT до тика
 253 мс (макс 318 — путь двойной: игрок → узел serveo → ssh → компьютер), без чанков 242 Б/с, 0 рассинхронов.

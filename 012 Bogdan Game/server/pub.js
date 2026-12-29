@@ -26,7 +26,7 @@ const URL_RE = /https:\/\/(?!console\.)[a-z0-9-]+\.(?:serveousercontent\.com|lhr
 const KEY = process.env.KM_SSH_KEY || path.join(DATA, 'serveo_key');
 const SUB = process.env.KM_SUB || 'bogdanmmo';   // постоянный поддомен (работает с зарегистрированным ключом)
 
-let shard = null, tunnel = null, stopped = false, randSub = false, subFails = 0, tunAt = 0;
+let shard = null, tunnel = null, stopped = false, randSub = false, subFails = 0, tunAt = 0, regWarn = false;
 
 // ---- ОБЪЯВЛЕНИЕ АДРЕСА ТУННЕЛЯ (мини-MQTT): браузерный клиент mmod ищет шард сам (MMO_SHARD_TOPIC в mmod/js/main.js) ----
 // Адрес случайного туннеля меняется каждые 10 минут — клиент узнаёт его из объявления {url, map, t} и подключается сам.
@@ -181,6 +181,17 @@ function tunnelStart() {
         console.log('');
       }
     }
+    if (/need to register your SSH public key|request your subdomain/i.test(s) && !regWarn) {
+      regWarn = true;                                  // serveo не знает этот ключ — поддомен не выдадут
+      console.log('');
+      console.log('=== КЛЮЧ ТУННЕЛЯ НЕ ЗАРЕГИСТРИРОВАН НА SERVEO ===');
+      console.log('  отпечаток ключа на диске: ' + (PUBFP || '—') + '   файл: ' + KEY);
+      console.log('  1) откройте ссылку и войдите через Google/GitHub: ' + REG_URL);
+      console.log('  2) перезапустите node server/pub.js — ключ читается только при запуске,');
+      console.log('     и поддомен ' + SUB + ' закрепится за ним (адрес станет постоянным)');
+      console.log('  сейчас serveo выдал случайный адрес (живёт 10 минут), его знает клиент mmod — объявление в ' + TOPIC);
+      console.log('');
+    }
     if (/expired|last 10 minutes/i.test(s)) {          // анонимный туннель истёк — переподключаем (адрес сменится)
       console.log('[туннель] срок анонимного туннеля истёк — переподключаю, адрес будет новый');
       setTimeout(function () { try { tunnel.kill(); } catch (e) { /* уже закрыт */ } }, 800);
@@ -214,6 +225,7 @@ process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 
 console.log('запуск: шард ' + MMOD.MMOD_VER + ' на порту ' + PORT + ' + туннель ' + TUN + ' …');
+if (PUBFP) console.log('ключ serveo: ' + PUBFP + ' (' + KEY + ') — регистрация (если ещё нет): ' + REG_URL);
 shardPrepare();
 setInterval(mqPublish, 8000);            // адрес в объявлении обновляем (t = время) — клиент отбрасывает устаревшие
 setTimeout(tunnelStart, 2500);           // даём шарду подняться, чтобы первый же запрос через туннель прошёл
