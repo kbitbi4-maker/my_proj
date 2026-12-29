@@ -461,9 +461,23 @@ function kingdomCreate(opt) {
     if (sk.blast) {                                            // огненный шар/метеор: взрыв по площади у цели
       nearMonsters(tp.x, tp.y, sk.blast, castBuf);
       for (let i = 0; i < castBuf.length; i++) if (castBuf[i] !== tgt) { dealTo(pl, castBuf[i], sk); hits++; }
-    } else if ((sk.count || 1) > 1 || sk.pierce) {             // залп/пробивающая: ещё враги рядом с целью
+    } else if (sk.pierce) {                                    // пробивающая: насквозь по линии выстрела до конца дальности
+      const ux = (tp.x - e.x) / (d0 || 1), uy = (tp.y - e.y) / (d0 || 1);
+      const maxD = range + 1.2, line = [];
+      for (let i = 0; i < mons.length; i++) {
+        const m = mons[i];
+        if (m.dead || m === tgt) continue;
+        const p = mpos(m), rx = p.x - e.x, ry = p.y - e.y;
+        const t = rx * ux + ry * uy;
+        if (t <= 0.3 || t > maxD) continue;
+        if (Math.abs(rx * uy - ry * ux) > 0.9 + FX.rpgHitR(monAi.defOf(m))) continue;
+        line.push({ m: m, t: t });
+      }
+      line.sort(function (a, b) { return a.t - b.t; });
+      for (let i = 0, n = Math.min(line.length, sk.pierce); i < n; i++) { dealTo(pl, line[i].m, sk); hits++; }
+    } else if ((sk.count || 1) > 1) {                          // залп: ещё враги рядом с целью
       nearMonsters(tp.x, tp.y, 1.6, castBuf);
-      const extra = Math.min(Math.max(0, castBuf.length - 1), (sk.count || 1) - 1 + (sk.pierce || 0));
+      const extra = Math.min(Math.max(0, castBuf.length - 1), (sk.count || 1) - 1);
       for (let i = 0, n = 0; i < castBuf.length && n < extra; i++) {
         if (castBuf[i] === tgt) continue;
         dealTo(pl, castBuf[i], sk); hits++; n++;

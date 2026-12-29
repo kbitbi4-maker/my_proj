@@ -19,7 +19,7 @@
 // В входе (0x01) шлём задержку обзора (RTT + интерполяция) — по ней шард перематывает монстров при проверке
 // попадания (лаг-компенсация удара героя, kingdom.js): бьём по тому, что видели, а не по тому, что «сейчас».
 'use strict';
-const MMO_VERSION = '0.5.6';
+const MMO_VERSION = '0.5.7';
 const MMO_STEP_DT = 1 / 20;            // шаг предсказания = шаг тика шарда (K_TICK=20), один шаг на один вход
 const MMO_HERO_R = 0.3;                // радиус тела героя — как K_HERO_R шарда
 const MMO_SNAP_ERR = 1.25;             // ошибка предсказания (тайлы), после которой герой встаёт на позицию сервера
@@ -610,6 +610,7 @@ function mmoCastFx(sk, tgtId) {
     dx = tgt.x - s.x; dy = tgt.y - s.y; dist = Math.hypot(dx, dy);
     if (dist < 0.05) return;
     dx /= dist; dy /= dist;
+    if (sk.pierce) dist = range + 0.6;            // пробивающая летит дальше цели (насквозь)
   } else {
     if (mmo.aimOn && mmo.aim != null) { dx = Math.cos(mmo.aim); dy = Math.sin(mmo.aim); }
     else { const v = mmoDirVec(s.dir); dx = v.x; dy = v.y; }
