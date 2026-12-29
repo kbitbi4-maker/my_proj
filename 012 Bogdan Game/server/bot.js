@@ -82,9 +82,10 @@ function botRecv(b, u8) {
       delete b.sentAt[o.seq];
     }
     if (b.ready) {                                       // сверка предсказания с сервером
-      // 0x10 подтверждает вход seq: сравниваем с состоянием бота ПОСЛЕ этого же шага (seqHist)
+      // 0x10 подтверждает вход seq (в пакете он 8-битный): сравниваем с состоянием бота ПОСЛЕ этого же шага (seqHist)
       const r = o ? b.seqHist[o.seq & 127] : null;
-      const rx = (r && r.seq === o.seq) ? r.x : b.x, ry = (r && r.seq === o.seq) ? r.y : b.y;
+      const ok = r && (r.seq & 255) === o.seq;
+      const rx = ok ? r.x : b.x, ry = ok ? r.y : b.y;
       const dx = o.x - rx, dy = o.y - ry, err = Math.sqrt(dx * dx + dy * dy);
       b.sync.n++;
       if (err > b.sync.maxErr) b.sync.maxErr = err;

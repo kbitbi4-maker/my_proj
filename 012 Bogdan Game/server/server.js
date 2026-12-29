@@ -31,6 +31,7 @@ if (DEV_ON) console.log('DEV-РЕЖИМ: /dev/info|map|tune|model|reload на э
 
 const server = WS.wsListen({
   port: PORT,
+  web: path.join(__dirname, '..'),                            // страница игры прямо с шарда: http://localhost:8088/mmod/index.html
   http: function (req, res) { return dev.handle(req, res); },
   onConn: function (conn, req, url) {
     const q = url ? url.searchParams : { get: function () { return ''; } };

@@ -38,9 +38,11 @@ function hash01(a, b) {
 
 // opt: {M (карта rpg-map.js), walkAt, move (kwMove), dirOf (kwDirOf), chUpd(e), ents (Map), players (Map),
 //       aoi (K_AOI), gov() → 0/1 (облегчённый режим стоп-крана),
+//       ppos(pl) → {x, y} — позиция героя, которую видит его игрок (предсказание клиента; иначе pl.ent),
 //       hit(e, pl, def) → удар монстра по герою (урон/смерть считает шард: kingdom.js hurtHero)}
 function aiCreate(opt) {
   const walkAt = opt.walkAt, move = opt.move, dirOf = opt.dirOf, chUpd = opt.chUpd;
+  const ppos = opt.ppos || function (pl) { return pl.ent; };
   const ents = opt.ents, players = opt.players, aoi = opt.aoi || 3;
   const MO = opt.M.monOrder || [], MT = opt.M.monsters || {}, defs = [];
   for (let i = 0; i < MO.length; i++) defs[i] = MT[MO[i]] || DEF_MON;
@@ -69,12 +71,12 @@ function aiCreate(opt) {
     if (home2 <= K_MON_LEASH * K_MON_LEASH) {
       for (const pl of players.values()) {
         if (pl.h && pl.h.dead) continue;                        // павший герой — не цель
-        const p = pl.ent, dx = p.x - e.x, dy = p.y - e.y, d2 = dx * dx + dy * dy;
+        const p = ppos(pl), dx = p.x - e.x, dy = p.y - e.y, d2 = dx * dx + dy * dy;
         if (d2 < bd) { bd = d2; tgt = pl; }
       }
     }
     if (tgt) {
-      const p = tgt.ent;
+      const p = ppos(tgt);
       const keep = def.kind === 'ranged' ? (def.keep || 4.2) : Math.max(0.7, (def.range || 1.25) - 0.4);
       e.aggro = 1; st.aggroN++; e.tpl = tgt;
       if (Math.sqrt(bd) > keep) { e.tx = p.x; e.ty = p.y; }        // сближение
@@ -112,7 +114,7 @@ function aiCreate(opt) {
   function strike(e) {
     const def = defOf(e), pl = e.tpl;
     if (!pl || !pl.ent || (pl.h && pl.h.dead)) return;
-    const p = pl.ent, d = Math.hypot(p.x - e.x, p.y - e.y);
+    const p = ppos(pl), d = Math.hypot(p.x - e.x, p.y - e.y);
     const reach = def.kind === 'ranged' ? (def.range || 5) + 0.5 : (def.range || 1.25) + 0.6;
     if (d > reach) return;                                       // цель убежала — промах
     st.hits++;
@@ -136,7 +138,7 @@ function aiCreate(opt) {
     if ((tick + e.id) % K_MON_TGT === 0) pickTarget(e);                        // цель раз в 1 с
     const def = defOf(e), pl = e.tpl;
     if (pl && pl.ent && !(pl.h && pl.h.dead)) {
-      const d = Math.hypot(pl.ent.x - e.x, pl.ent.y - e.y);
+      const pp = ppos(pl), d = Math.hypot(pp.x - e.x, pp.y - e.y);
       if (d <= reachOf(def) && e.atkCd <= 0) {                 // в радиусе и перезарядка прошла — замах
         e.wind = def.windup || 0.35; e.atkCd = def.atkCd || 1.5; st.wind++;
         return;

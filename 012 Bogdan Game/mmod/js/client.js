@@ -11,14 +11,20 @@
 // запись seqHist[seq] — то же состояние, что и у шарда, при любой задержке и джиттере сети. По 0x10 (в нём
 // номер подтверждённого входа) расхождение считается от подтверждённого состояния с переигровкой своих
 // неподтверждённых шагов и гасится плавно (MMO_COR_T) — без телепортов и «откатов» (рывков).
+// СОГЛАСОВАНИЕ С МИРОМ (шард видит то же, что игрок): свой герой предсказан на «сейчас + задержка», поэтому
+// чужие сущности рисуются не с отставанием интерполяции, а «на сейчас» — точка шарда + экстраполяция её
+// скоростью на половину RTT (mmoStep, п.5). Шард со своей стороны ведёт ИИ монстров на предсказанную позицию
+// героя (переигровка очереди входов, kingdom.js) и шлёт дельты монстров рядом с игроком 6,7 Гц (K_LOD_MON).
 'use strict';
-const MMO_VERSION = '0.4.0';
+const MMO_VERSION = '0.5.0';
 const MMO_STEP_DT = 1 / 20;            // шаг предсказания = шаг тика шарда (K_TICK=20), один шаг на один вход
 const MMO_HERO_R = 0.3;                // радиус тела героя — как K_HERO_R шарда
 const MMO_SNAP_ERR = 1.25;             // ошибка предсказания (тайлы), после которой герой встаёт на позицию сервера
 const MMO_SYNC_EPS = 0.2;              // меньше — считаем квантованием позиции шарда (1/4 тайла)
 const MMO_COR_T = 0.12;                // с: постоянная сглаживания поправки позиции (визуально без рывка)
 const MMO_IN_MAX = 5;                  // максимум шагов предсказания за кадр (после паузы вкладки не копим долг)
+const MMO_ENT_TAU = 0.06;              // с: сглаживание позиции чужой сущности (цель — «сейчас» шарда, см. mmoStep п.5)
+const MMO_ENT_AGE_MAX = 0.4;           // с: предел экстраполяции сущности вперёд (защита от «улёта» по инерции)
 const MMO_F_OWN = 1, MMO_F_HERO = 2;   // флаги 0x12: своя сущность / герой (иначе монстр)
 const MMO_DIRS = ['down', 'up', 'left', 'right'];   // ракурсы: 0 вниз, 1 вверх, 2 влево, 3 вправо (kwDirOf)
 const MMO_SLOTS = ['basic', 'q', 'e', 'r'];         // слоты умений: 0 — обычная атака, 1..3 — Q/E/R
@@ -229,8 +235,8 @@ function mmoChunkIn(o) {
 
 // ---- сущности ----
 function mmoEntNew(o) {
-  return { id: o.id, type: o.mtype, hero: !!(o.flags & MMO_F_HERO), x: o.x, y: o.y, tx: o.x, ty: o.y,
-           fx: o.x, fy: o.y, st: 1, intT: 0.25, ft: mmo.t,   // отрезок интерполяции fx/fy -> tx/ty за intT с (st 0..1)
+  return { id: o.id, type: o.mtype, hero: !!(o.flags & MMO_F_HERO), x: o.x, y: o.y,
+           px: o.x, py: o.y, pt: mmo.t, vx: 0, vy: 0, intT: 0.25,   // точка шарда, её время и скорость (mmoStep п.5)
            dir: 0, hp: o.hp, movT: 0, anim: 'idle', animT: 0, flip: false, flash: 0, atk: 0 };
 }
 function mmoSelfDef() { return (typeof HERO_CLASSES === 'object' && HERO_CLASSES[mmo.cls]) || null; }
@@ -417,7 +423,8 @@ function mmoSyncSelf(o) {
   const s = mmo.self;
   mmo.syncN++;
   const rec = mmo.seqHist[o.seq & 127];
-  if (!rec || rec.seq !== o.seq) return;                        // подтверждение очень старого входа — пропускаем
+  // в 0x10 номер входа 8-битный (mmSelfPack: seq & 255), у нас счётчик 16-битный — сверяем младший байт
+  if (!rec || (rec.seq & 255) !== o.seq) return;                // подтверждение очень старого входа — пропускаем
   const back = (s.seq - rec.seq) & 65535;                       // сколько наших шагов шард ещё не подтвердил
   if (back > 127) return;
   const ex = o.x - rec.x, ey = o.y - rec.y;
@@ -494,11 +501,14 @@ function mmoRecv(u8) {
       p.x = d.x; p.y = d.y;
       const e = mmo.ents.get(d.id);
       if (!e) continue;
-      if (e.tx !== d.x || e.ty !== d.y) {                         // новая точка — новый отрезок интерполяции
-        const dtE = mmo.t - e.ft;
-        if (dtE > 0.03 && dtE < 2) e.intT += (Math.min(0.8, dtE) - e.intT) * 0.35;   // измеренный интервал LOD
-        e.fx = e.x; e.fy = e.y; e.st = 0;
-        e.tx = d.x; e.ty = d.y; e.ft = mmo.t;
+      if (e.px !== d.x || e.py !== d.y) {                         // новая точка шарда: интервал LOD и скорость
+        const dtE = mmo.t - e.pt;
+        if (dtE > 0.03 && dtE < 2) {
+          e.intT += (Math.min(0.8, dtE) - e.intT) * 0.35;         // измеренный интервал дельт этой сущности
+          const nvx = (d.x - e.px) / dtE, nvy = (d.y - e.py) / dtE;
+          e.vx += (nvx - e.vx) * 0.7; e.vy += (nvy - e.vy) * 0.7; // сглаженная скорость (тайлы/с) — экстраполяция
+        }
+        e.px = d.x; e.py = d.y; e.pt = mmo.t;
       }
       e.dir = d.dir;
       if (d.hp >= 0) e.hp = d.hp;
@@ -884,14 +894,22 @@ function mmoStep(dt) {
   s.flip = s.dir === 2;
   // 4. Атака и умения по удержанию (ПРОБЕЛ / мышь / тач): цель кликом → ближайший враг в радиусе → прицел
   if (h && !h.dead && !mmo.menu) mmoAutoCast();
-  // 5. Чужие сущности: равномерная интерполяция по времени (дельты монстров идут 4 / 2,5 / 1,7 Гц):
-  //    приход дельты запускает отрезок «текущая позиция → новая цель» длиной в измеренный интервал — скорость
-  //    ровная (экспоненциальное сглаживание давало «шаг-пауза-шаг», т.е. рывки); дошли до цели — ждём дельту.
+  // 5. Чужие сущности — «на сейчас»: свой герой предсказан вперёд на задержку сети, поэтому монстры и чужие
+  //    герои рисуются не с отставанием интерполяции, а в момент «сейчас»: последняя точка шарда + её скорость ×
+  //    (возраст точки + половина RTT). Позиция подтягивается сглаживанием (MMO_ENT_TAU) без рывков; дальше
+  //    одного-двух интервалов дельт вперёд не заглядываем (стоит монстр — скорость гаснет, точка возвращается).
+  //    Так картинка боя совпадает с тем, что считает шард в момент нашего удара (и удары не уходят в молоко).
+  const lead = Math.min(0.35, (mmo.rttMin || 0) / 2000);
   for (const e of mmo.ents.values()) {
-    const dur = e.intT > 0.06 ? e.intT : 0.25;
-    if (e.st < 1) e.st = Math.min(1, e.st + dt / dur);
+    const tau = MMO_ENT_TAU;
+    let age = mmo.t - e.pt + lead + tau;                       // на сколько секунд вперёд экстраполируем
+    const ageMax = Math.min(MMO_ENT_AGE_MAX, e.intT * 1.5 + lead + tau);
+    if (age > ageMax) { age = ageMax; const dk = Math.exp(-dt / 0.1); e.vx *= dk; e.vy *= dk; }
+    else if (age < 0) age = 0;
+    const gx = e.px + e.vx * age, gy = e.py + e.vy * age;
+    const k = 1 - Math.exp(-dt / tau);
     const px = e.x, py = e.y;
-    e.x = e.fx + (e.tx - e.fx) * e.st; e.y = e.fy + (e.ty - e.fy) * e.st;
+    e.x += (gx - e.x) * k; e.y += (gy - e.y) * k;
     if (Math.abs(e.x - px) + Math.abs(e.y - py) > 0.0006) e.movT = 0.18;      // реально едет — кадр походки
     else if (e.movT > 0) e.movT = Math.max(0, e.movT - dt);
     e.anim = e.atk > 0 ? 'attack' : (e.movT > 0 ? 'walk' : 'idle');

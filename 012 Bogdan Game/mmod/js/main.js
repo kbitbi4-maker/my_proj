@@ -23,27 +23,66 @@ const MMO_SHARD_TOPIC = 'mmo3/shard/bogdanmmo';   // топик объявлен
 const MMO_SHARD_T = 4;                   // сколько ждать ответа шарда, с (потом — следующий адрес)
 const MMO_SHARD_POLL = 15;               // пауза до нового круга поиска, с (шард подняли позже — подключимся сами)
 const MMO_SHARD_AGE = 120000;            // объявление адреса старше — шард уже не там
+const MMO_LOCAL_URL = 'ws://localhost:8088/ws';   // шард на этом же ПК: прямое подключение, без туннеля и задержки
 let mmoShardT = 0, mmoShardPoll = 0, mmoShardTry = null, mmoShardMq = null, mmoShardOpt = null, mmoShardFound = '';
 function mmoShardParam() { try { return (new URLSearchParams(location.search).get('s') || '').trim(); } catch (e) { return ''; } }
+// ПРЯМОЕ ПОДКЛЮЧЕНИЕ (галочка в лобби, localStorage mmo_local): локальный шард пробуется ПЕРВЫМ — и на https-странице
+// (GitHub Pages), где иначе список адресов состоит только из туннелей, и при открытии игры по file://.
+function mmoLocalOn() { return mmoStoreGet('mmo_local', '') === '1'; }
+function mmoLocalSet(on) { mmoStoreSet('mmo_local', on ? '1' : '0'); }
+function mmoUrlLocal(u) { return /^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(String(u || '')); }
+function mmoPageOriginWs() {             // страницу отдал сам шард (http://localhost:8088/mmod/index.html) — шард на том же адресе
+  if (typeof location === 'undefined' || location.protocol !== 'http:' || !location.host) return '';
+  return 'ws://' + location.host + '/ws';
+}
+function mmoLocalPage() { return MMO_LOCAL_URL.replace(/^ws/, 'http').replace(/\/ws$/, '/mmod/index.html'); }
+// Проба локального шарда (GET /status: CORS *): строка #mmLocalSt в лобби + ссылка «открыть игру прямо с шарда»
+function mmoLocalProbe() {
+  const el = mmoEl('mmLocalSt'), lnk = mmoEl('mmLocalOpen');
+  if (!el) return;
+  if (lnk) lnk.style.display = 'none';
+  el.className = '';
+  el.textContent = 'проверяю локальный шард…';
+  if (typeof fetch !== 'function') { el.textContent = 'локальный шард: проверка недоступна'; return; }
+  const url = MMO_LOCAL_URL.replace(/^ws/, 'http').replace(/\/ws$/, '/status');
+  fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+    if (!j || !j.ver) throw new Error('не шард');
+    el.className = 'on';
+    el.textContent = 'ЛОКАЛЬНЫЙ ШАРД РАБОТАЕТ: v' + j.ver + ', pid ' + (j.pid || '?') + ', игроков ' + (j.players | 0) +
+      (j.ver === MMOD_VER ? '' : ' (клиент ждёт ' + MMOD_VER + ')');
+    if (lnk && mmoPageOriginWs() !== 'ws://localhost:8088/ws') { lnk.style.display = 'block'; lnk.href = mmoLocalPage(); }
+  }).catch(function () {
+    el.textContent = 'локальный шард не отвечает — запустите на этом ПК: node server/server.js';
+  });
+}
 function mmoShardAuto() {                // адрес для поля лобби
   const p = mmoShardParam();
   if (p) return p;
+  const po = mmoPageOriginWs();
+  if (po) return po;
+  if (mmoLocalOn()) return MMO_LOCAL_URL;
   if (location.protocol === 'https:') return MMO_SHARD_DEF[0];
-  return mmoStoreGet('mmo_url', 'ws://localhost:8088/ws');
+  return mmoStoreGet('mmo_url', MMO_LOCAL_URL);
 }
 function mmoShardList() {                // очередь адресов для подключения
   const p = mmoShardParam();
   if (p) return [p];
+  const l = [];
+  const add = function (u) { u = String(u || '').trim(); if (u && l.indexOf(u) < 0) l.push(u); };
+  const po = mmoPageOriginWs();
+  if (po) add(po);                         // страницу отдал сам шард — он же на этом адресе
+  if (mmoLocalOn()) add(MMO_LOCAL_URL);    // прямое подключение: шард на этом же ПК
   if (location.protocol === 'https:') {
-    const l = MMO_SHARD_DEF.slice();
-    if (mmoShardFound && l.indexOf(mmoShardFound) < 0) l.unshift(mmoShardFound);   // живой туннель (из объявления) — первым
+    if (mmoShardFound) add(mmoShardFound); // живой туннель (из объявления)
     const f = mmoEl('mmUrl'), v = ((f && f.value) || '').trim();
-    if (v && l.indexOf(v) < 0) l.unshift(v);   // адрес вписан вручную (или сохранён с прошлого раза)
+    if (v) add(v);                         // адрес вписан вручную (или сохранён с прошлого раза)
+    for (let i = 0; i < MMO_SHARD_DEF.length; i++) add(MMO_SHARD_DEF[i]);
     return l;
   }
   const f = mmoEl('mmUrl');
-  const v = ((f && f.value) || '').trim() || mmoStoreGet('mmo_url', 'ws://localhost:8088/ws');
-  return v === 'ws://localhost:8088/ws' ? [v] : [v, 'ws://localhost:8088/ws'];   // запасной — локальный шард
+  add(((f && f.value) || '').trim() || mmoStoreGet('mmo_url', MMO_LOCAL_URL));
+  add(MMO_LOCAL_URL);                      // запасной — локальный шард
+  return l;
 }
 function mmoShardClrT() {
   if (mmoShardT) { clearTimeout(mmoShardT); mmoShardT = 0; }
@@ -173,6 +212,8 @@ function mmoLobbyBuild() {
   if (url && !url.value) url.value = mmoShardAuto();
   const urow = mmoEl('mmUrlRow');        // адрес известен — строку «ШАРД» не показываем
   if (urow) urow.style.display = (url && url.value) ? 'none' : '';
+  const locCb = mmoEl('mmLocal');        // галочка прямого подключения (шард на этом же ПК)
+  if (locCb) locCb.checked = mmoLocalOn();
   const nm = mmoEl('mmName');
   if (nm && !nm.value) nm.value = mmoStoreGet('mmo_name', 'Герой');
   if (mapSel) { const m = mmoStoreGet('mmo_map', MMO_MAP_DEF); if (MMO_MAPS[m]) mapSel.value = m; }
@@ -215,6 +256,7 @@ function mmoLobbyOpen(msg) {
   mmoEl('mmMsg').textContent = msg || '';
   mmoTouchReset();
   if (typeof mmoDevProbe === 'function') mmoDevProbe();   // dev-API шарда рядом? (кнопка «РЕДАКТОР»)
+  mmoLocalProbe();                                        // шард на этом же ПК? (строка и ссылка в лобби)
   if (typeof mmoSrvProbe === 'function') { mmoSrvProbe(); mmoSrvPoll(true); }   // пульт рядом? (строка «СЕРВЕР» в лобби)
 }
 function mmoGo() {
@@ -437,6 +479,15 @@ function mmoInit() {
   mmoEl('mmGo').addEventListener('click', mmoGo);
   const devBtn = mmoEl('mmoDev');                // кнопка «РЕДАКТОР» — только при живом /dev/info шарда
   if (devBtn) devBtn.addEventListener('click', function () { if (typeof mmoDevEnter === 'function') mmoDevEnter(); });
+  const locCb = mmoEl('mmLocal');               // галочка «прямое подключение»: шард на этом же ПК (ws://localhost:8088/ws)
+  if (locCb) locCb.addEventListener('change', function () {
+    mmoLocalSet(locCb.checked);
+    const f = mmoEl('mmUrl');
+    if (f) f.value = locCb.checked ? MMO_LOCAL_URL
+      : (location.protocol === 'https:' ? MMO_SHARD_DEF[0] : mmoStoreGet('mmo_url', MMO_LOCAL_URL));
+    mmoLocalProbe();
+    if (typeof rsfx === 'object' && rsfx.ui) rsfx.ui();
+  });
   const srvIds = ['mmSrvBtn', 'mmSrvRow'];       // кнопки «СЕРВЕР» (лобби и строка «ШАРД») — серверное окно-пульт шарда
   for (let i = 0; i < srvIds.length; i++) {
     const sb = mmoEl(srvIds[i]);

@@ -77,6 +77,14 @@
   }
   #mmSrvBtn:hover, #mmSrvRow:hover { border-color: #ffe66a; color: #ffe66a; }
   #mmSrvRow { margin-top: 6px; font-size: 10px; padding: 6px; background: #101a25; border-width: 2px; }
+  #mmLocalRow { font-size: 11px; color: #9fb3c8; }
+  #panel #mmLocal { width: auto; margin: 0 6px 0 0; padding: 0; vertical-align: middle; }
+  #mmLocalSt { display: block; margin-top: 3px; font-size: 10px; letter-spacing: 1px; color: #7f95ae; }
+  #mmLocalSt.on { color: #8fe6a0; }
+  #mmLocalOpen {
+    display: none; margin-top: 5px; padding: 6px 8px; font-size: 10px; letter-spacing: 1px; text-align: center;
+    color: #08101a; background: #8fe6a0; border: 3px solid #2c6a3c; text-decoration: none;
+  }
   .hint { margin-top: 8px; font-size: 10px; color: #5f7890; line-height: 15px; }
   .hint b { color: #9fb3c8; }
 </style>
@@ -93,6 +101,12 @@
     <label class="row" id="mmUrlRow">ШАРД (WEBSOCKET)
       <input id="mmUrl" spellcheck="false" autocomplete="off" placeholder="wss://ваш-шард.serveousercontent.com/ws">
       <button id="mmSrvRow" type="button" title="серверное окно: состояние шарда, запуск/остановка, лог, токен (нужен пульт node server/agent.js)">🖥 СЕРВЕРНОЕ ОКНО (ПУЛЬТ)</button></label>
+    <label class="row" id="mmLocalRow">
+      <input id="mmLocal" type="checkbox" title="шард запущен на этом же компьютере: подключение идёт на ws://localhost:8088/ws, без туннеля и без задержки">
+      ПРЯМОЕ ПОДКЛЮЧЕНИЕ (ШАРД НА ЭТОМ ПК)
+      <span id="mmLocalSt">проверяю локальный шард…</span>
+      <a id="mmLocalOpen" href="http://localhost:8088/mmod/index.html" target="_blank" rel="noopener">▶ ОТКРЫТЬ ИГРУ ПРЯМО С ШАРДА</a>
+    </label>
     <label class="row">ИМЯ ГЕРОЯ
       <input id="mmName" maxlength="24" spellcheck="false" autocomplete="off"></label>
     <label class="row">ГЕРОЙ</label>
@@ -107,7 +121,10 @@
     </div>
     <div id="mmMsg"></div>
     <div class="hint">Выберите героя и нажмите <b>ИГРАТЬ</b> — адрес шарда клиент находит сам: постоянные адреса
-      <b>MMO_SHARD_DEF</b>, затем объявление живого туннеля в мини-MQTT (<b>MMO_SHARD_TOPIC</b>, его пишет <b>server/pub.js</b>).
+      <b>MMO_SHARD_DEF</b>, затем объявление живого туннеля в мини-MQTT (<b>MMO_SHARD_TOPIC</b>, его пишет <b>server/pub.js</b>).<br>
+      <b>Шард на этом же ПК</b> (или страница открыта прямо с шарда): поставьте галочку <b>ПРЯМОЕ ПОДКЛЮЧЕНИЕ</b> —
+      клиент подключается к <b>ws://localhost:8088/ws</b> без туннеля и без задержки (то же самое — открыть
+      <b>http://localhost:8088/mmod/index.html</b>: страницу игры отдаёт сам шард).
       Шард молчит — клиент сам повторяет поиск каждые 15 с (обрыв связи в бою — переподключение через 2,5 с).<br>
       Свой шард: <b>node server/pub.js</b> — шард + туннель serveo; локально <b>node server/server.js</b> → <b>ws://localhost:8088/ws</b>.<br>
       Состояние сервера и его запуск/остановка из браузера: <b>node server/agent.js</b> (пульт на 8090) → кнопка

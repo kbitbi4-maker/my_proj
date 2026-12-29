@@ -10,12 +10,42 @@ const WS_KEY = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const WS_MAX = 65536;          // предел входящего сообщения
 const WS_PING_T = 15000;       // ping каждые 15 с
 const WS_DEAD_T = 45000;       // нет данных 45 с — соединение закрывается
+const WEB_MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon' };
 
 function wsAccept(key) {
   return crypto.createHash('sha1').update(key + WS_KEY).digest('base64');
 }
 
-// Сервер: opts {port, host?, onConn(conn, req, url), status?(), http?(req, res) → true}. Возвращает http.Server (порт: srv.address().port).
+// Страница игры прямо с шарда (прямое подключение с того же ПК, без https-страницы и туннеля):
+// http://localhost:8088/ → /mmod/index.html, файлы отдаются только из каталогов игры (mmod/ common/ rpg/ index.html).
+function wsStatic(root, req, res) {
+  const fs = require('fs'), path = require('path');
+  let p = '/';
+  try { p = decodeURIComponent(new URL(req.url || '/', 'http://localhost').pathname); } catch (e) { return false; }
+  if (p === '/' || p === '/mmod' || p === '/mmod/') {
+    res.writeHead(302, { Location: '/mmod/index.html' });
+    res.end();
+    return true;
+  }
+  if (p !== '/index.html' && !/^\/(?:mmod|common|rpg)\//.test(p)) return false;
+  if (p.indexOf('..') >= 0 || p.indexOf('\\') >= 0) return false;
+  const file = path.join(root, p);
+  fs.readFile(file, function (err, buf) {
+    if (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('нет файла ' + p);
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': WEB_MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' });
+    res.end(buf);
+  });
+  return true;
+}
+
+// Сервер: opts {port, host?, onConn(conn, req, url), status?(), http?(req, res) → true, web? — корень статики}.
+// Возвращает http.Server (порт: srv.address().port).
 function wsListen(opts) {
   const conns = new Set();
   const server = http.createServer(function (req, res) {
@@ -26,8 +56,10 @@ function wsListen(opts) {
       res.end(body);
       return;
     }
+    if (opts.web && wsStatic(opts.web, req, res)) return;      // страница игры с шарда (прямое подключение)
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('MMO «Проклятие Безумного Короля»: WebSocket на этом же порту (/ws?id=&name=&cls=), статус /status\n');
+    res.end('MMO «Проклятие Безумного Короля»: WebSocket на этом же порту (/ws?id=&name=&cls=), статус /status,\n' +
+      'игра прямо с шарда: /mmod/index.html (прямое подключение с этого же ПК)\n');
   });
   server.on('upgrade', function (req, sock, head) {
     const key = req.headers['sec-websocket-key'];

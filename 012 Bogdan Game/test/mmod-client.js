@@ -269,6 +269,39 @@ ok(S('mmo.touch.on') === true && S('MMO_TOUCH.btns.length') === 8,
 S('mmo.touch.on = false;');
 frames(3, 0);
 
+/* ---------- 7. Долгая сессия: сверка 0x10 после 255-го входа и сущности «на сейчас» ---------- */
+console.log('--- 7. Долгая сессия: сверка 0x10 (seq в пакете 8-битный), экстраполяция чужих сущностей ---');
+const seq0 = S('mmo.self.seq'), sync0 = S('mmo.syncN');
+S('mmo.keys.left = true');
+frames(900, 3);                                 // 300 шагов ввода (15 с) — счётчик seq переходит через 255
+S('mmo.keys.left = false');
+frames(30, 3);
+const seq1 = S('mmo.self.seq'), sync1 = S('mmo.syncN');
+ok(seq1 > 255 && sync1 - sync0 >= 20,
+  'подтверждения 0x10 принимаются и после 255-го входа: seq ' + seq0 + ' → ' + seq1 + ', сверок +' + (sync1 - sync0) +
+  ', макс. расхождение ' + S('mmo.syncMax').toFixed(3) + ' тайла');
+ok(Math.hypot(ent.x - S('mmo.self.x'), ent.y - S('mmo.self.y')) < 0.5 && S('mmo.syncErr') < 0.5,
+  'предсказание сходится с шардом на длинной дистанции (герой шарда vs клиент: ' +
+  Math.hypot(ent.x - S('mmo.self.x'), ent.y - S('mmo.self.y')).toFixed(2) + ' тайла, ошибка сверки ' +
+  S('mmo.syncErr').toFixed(3) + ')');
+{
+  const cl = JSON.parse(S('JSON.stringify(Array.from(mmo.ents.values()).map(function (e) { return [e.id, e.x, e.y]; }))'));
+  const em = k.ents();
+  const ds = [];
+  let n = 0;
+  for (const a of cl) {
+    const e = em.get(a[0]);
+    if (!e) continue;
+    ds.push(Math.hypot(e.x - a[1], e.y - a[2]));
+    n++;
+  }
+  ds.sort(function (a, b) { return a - b; });
+  const med = ds.length ? ds[Math.floor(ds.length / 2)] : 0, worst = ds.length ? ds[ds.length - 1] : 0;
+  // раньше клиент рисовал сущность на один интервал дельт назад: медиана ≈ 0,25 с × скорость = 0,75–1,5 тайла
+  ok(n > 0 && med < 0.5 && worst < 2.0, 'чужие сущности рисуются «на сейчас»: ' + n + ' сущностей, отставание от шарда медиана ' +
+    med.toFixed(2) + ' / макс. ' + worst.toFixed(2) + ' тайла (интерполяция давала медиану ≈ 1 тайл)');
+}
+
 console.log('----------------------------------------');
 console.log(failed ? ('ПРОВАЛЕНО: ' + failed) : 'Все проверки MMO-клиента (headless) пройдены.');
 process.exit(failed ? 1 : 0);

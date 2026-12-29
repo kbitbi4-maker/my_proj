@@ -19,7 +19,7 @@ const K_AOI = 3;               // радиус AOI в чанках (видимо
 const K_MAX_ENT = 48;          // лимит сущностей на клиента (в бою 64 — этап 3)
 const K_LOD = [2, 5, 12];      // тиков на отправку дельт: кольцо ≤1 → 10 Гц, 2 → 4 Гц, 3 → 1,7 Гц
 const K_LOD_LIGHT = [3, 5, 10]; // облегчённый LOD стоп-крана: ≈8/4/2 Гц
-const K_LOD_MON = [5, 8, 12];   // тиков на дельты МОНСТРОВ (kind 1): кольцо ≤1 → 4 Гц, 2 → 2,5 Гц, 3 → 1,7 Гц
+const K_LOD_MON = [3, 8, 12];   // тиков на дельты МОНСТРОВ (kind 1): кольцо ≤1 → 6,7 Гц (бой), 2 → 2,5 Гц, 3 → 1,7 Гц
 const K_LOD_MON_LIGHT = [5, 10, 15]; // ... у монстров в облегчённом режиме стоп-крана: 4/2/1,3 Гц
 const K_MAX_ENT_LIGHT = 32;    // облегчённый лимит AOI стоп-крана (обычный K_MAX_ENT = 48)
 const K_GOV_BPS = 1536;        // стоп-кран: трафик > 1,5 КБ/с на бота → облегчённый режим
@@ -168,6 +168,7 @@ function kingdomCreate(opt) {
   const monAi = AI.aiCreate({
     M: M, walkAt: walkAt, move: kwMove, dirOf: kwDirOf, chUpd: chUpd, ents: ents, players: players,
     aoi: K_AOI, gov: function () { return govLvl; },
+    ppos: function (pl) { return pl.pp || pl.ent; },                // позиция героя, которую видит его игрок (предсказание)
     hit: function (e, pl, def) { hurtHero(pl, def.dmg || 5); }      // удар монстра: урон/смерть считает шард
   });
   const mons = monAi.list();
@@ -380,14 +381,16 @@ function kingdomCreate(opt) {
     pl.iframes = K_IFRAMES;
     pl.ent.hp = MMOD.mmHpPct(h.hp, h.maxHp);
     stat.hurtN++;
-    evNear(pl.ent.x, pl.ent.y, MM_EV.HURT, pl.ent.id, Math.min(65535, real));
+    const pv = pl.pp || pl.ent;
+    evNear(pv.x, pv.y, MM_EV.HURT, pl.ent.id, Math.min(65535, real));
     if (h.hp <= 0) heroDown(pl);
     return left;
   }
   function heroDown(pl) {
     const h = pl.h;
     h.dead = true; h.downT = K_HERO_DOWN; h.shield = 0; h.shieldT = 0;
-    evNear(pl.ent.x, pl.ent.y, MM_EV.DOWN, pl.ent.id, 0);
+    const pv = pl.pp || pl.ent;
+    evNear(pv.x, pv.y, MM_EV.DOWN, pl.ent.id, 0);
   }
 
   // ---- Умения героя (0x05 вид CAST): таблица и формулы «Ролевой» (heroSkill/abilScale/heroStats) ----
@@ -644,6 +647,7 @@ function kingdomCreate(opt) {
       vis: new Map(), sentCh: new Map(), cand: [], buf: [], ownSent: false, chcx: -1, chcy: -1, winB: 0,
       h: null, loot: null, kills: 0, questIdx: 0, opened: {}, iframes: 0, faceX: 0, faceY: 1,
       sentH: [], sentL: [], sentQ: [], bufH: [], bufL: [], bufQ: [], bufD: [],
+      pp: null,                                                  // предсказанная позиция героя (клиент видит её; см. predStep)
       qm: new Uint8Array(32), qs: new Uint16Array(32), qh: 0, qt: 0     // очередь входов (маска + seq), один вход за тик
     };
     heroInit(pl, (hero && hero.data && hero.data.cls === cls) ? hero.data : null, o.sk);
@@ -820,6 +824,20 @@ function kingdomCreate(opt) {
       const l = Math.hypot(mv.mx, mv.my) || 1;
       pl.faceX = mv.mx / l; pl.faceY = mv.my / l;
       chUpd(e);
+    }
+    // 2a. Предсказанная позиция героя (pl.pp): позиция шарда + переигровка НЕприменённых входов из очереди той же
+    //     kwMove и тем же dt — это ровно то место, где героя видит его игрок (клиент предсказывает так же). ИИ
+    //     монстров ведёт/бьёт по ней (opt.ppos), поэтому на экране монстр подходит и замахивается там, где герой,
+    //     а не там, где герой был задержку сети назад.
+    for (const pl of players.values()) {
+      let px = pl.ent.x, py = pl.ent.y;
+      const sp = M.classes[pl.cls].speed;
+      for (let s = pl.qh; s < pl.qt; s++) {
+        const mv = kwMove(walkAt, px, py, pl.qm[s & 31], sp, dt);
+        if (mv) { px = mv.x; py = mv.y; }
+      }
+      if (!pl.pp) pl.pp = { x: px, y: py };
+      pl.pp.x = px; pl.pp.y = py;
     }
     // 3. Монстры: LOD (active/simulated/dormant), агр, dead reckoning и удары по героям — до AOI
     monAi.step(dt, tick);

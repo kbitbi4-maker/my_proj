@@ -76,7 +76,8 @@ function mmoDrawHud() {
   text('задержка: ' + (mmo.rttN ? Math.round(mmo.rttMin) + ' мс' : '—'), rx, 42, 10, '#cfe0ee');
   text('трафик: ' + Math.round(mmo.bps) + ' Б/с', rx, 56, 10, '#cfe0ee');
   text('кадры: ' + Math.round(mmo.fps), rx, 70, 10, '#cfe0ee');
-  text('шард: ' + (mmo.srvVer || '—'), rx, 84, 10,
+  text('шард: ' + (mmo.srvVer || '—') + ((typeof mmoUrlLocal === 'function' && mmoUrlLocal(mmo.url)) ? ' · ПРЯМО' : ''),
+    rx, 84, 10,
     !mmo.srvVer ? '#7f95ae' : (mmo.srvVer === MMOD_VER ? '#8fe6a0' : '#ff9a8a'));
   if (mmo.msgT > 0 && mmo.msg) {
     ctx.fillStyle = 'rgba(8,14,22,0.7)';
