@@ -21,7 +21,8 @@ common/               ОБЩЕЕ для обоих режимов (имена г
   sprite.js           buildSprite (ASCII-строки+палитра → canvas normal/flipped/flash), hexToHsl hslToHex varyPal
   ui.js               canvas/ctx, text(), wrapText(), drawBar()
   audio.js            AudioCore (WebAudio: tone/noise/note/toggle/isMuted)
-  net-transport.js    сетевой транспорт: NET_STUN/NET_ICE/NET_RTC_CFG, мини-MQTT (mqConnect mqSend mqParse…),
+  net-transport.js    сетевой транспорт: NET_STUN/NET_ICE/NET_RTC_CFG, мини-MQTT (mqConnect mqSend mqParse…; 'pubr' —
+                      publish с флагом retain, его использует объявление адреса шарда),
                       проба LAN-IP, разбор ICE-кандидатов, утилиты диагностики
   mmod-bin.js         БИНАРНЫЙ ПРОТОКОЛ ММО (этап 2, `MMOD_PROTO=1`): `MM` (коды 0x01/0x05 клиент→сервер, 0x10..0x18 сервер→клиент),
                       `MM_POS_K=4` (позиция uint16 в 1/4 тайла), varint LEB128, UTF-8 без аллокаций; `mmInputPack/Unpack`,
@@ -82,9 +83,14 @@ mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ (страница ш
   js/render.js        mmoRender (drawTerrain/mapQueryObjs/propGeom+drawPropGeom/propModelId «Ролевой»; сущности — drawSpriteEnt
                       в общем списке rpgDrawBuf по rpgObjCmp; кольцо своего героя, полосы HP, крыша своей группы скрывается),
                       mmoDrawHud, mmoDrawWait, mmoDrawTitle, mmoCamUpdate
-  js/main.js          mmoInit/mmoFrame (цикл), адрес шарда подставляется сам: MMO_SHARD_DEF (`wss://bogdanmmo.serveo.net`,
-                      `…serveousercontent.com`), ссылка `?s=<хост>`, локально `ws://localhost:8088/ws`; mmoShardAuto/mmoShardList/
-                      mmoShardGo/mmoShardNext (перебор адресов, MMO_SHARD_T=4 с на ответ, неудача всех → строка «ШАРД» открывается),
+  js/main.js          mmoInit/mmoFrame (цикл), адрес шарда клиент находит сам: MMO_SHARD_DEF (`wss://bogdanmmo.serveo.net`,
+                      `…serveousercontent.com`) → объявление живого туннеля в мини-MQTT (MMO_SHARD_TOPIC `mmo3/shard/bogdanmmo`,
+                      пишет server/pub.js: `{url,map,t}`; старше MMO_SHARD_AGE=120 с отбрасывается; работает и для случайного
+                      адреса) → локально `ws://localhost:8088/ws`; ссылка `?s=<хост>` или поле «ШАРД» — первым в очереди;
+                      mmoShardAuto/mmoShardList/mmoShardGo/mmoShardNext (перебор, MMO_SHARD_T=4 с на ответ; никто не ответил →
+                      автоповтор круга через MMO_SHARD_POLL=15 с, строка «ШАРД» при этом открыта), mmoShardMqStart/mmoShardAddr
+                      (подписка на объявление, адрес пробуется сразу), mmoShardOpt — обрыв сокета в бою → панель
+                      «переподключение…» и новый круг через 2,5 с (Esc/выход в лобби — mmoShardOpt=null, без автоповтора),
                       лобби: mmoLobbyBuild/mmoPickCls/mmoLobbyOpen/mmoGo (localStorage mmo_name/mmo_cls/mmo_map/mmo_id — постоянный
                       id героя для хранилища шарда), ввод: mmoKeyDown/mmoKeyUp (WASD/стрелки = маска 1/2/4/8, Esc — выход к лобби)
 test/headless-check.js  автопроверки логики «ДИНО» в Node (заглушки canvas)
@@ -125,7 +131,10 @@ server/                 ШАРД ММО на Node.js (без npm-зависим�
                       KM_SUB=bogdanmmo — постоянный поддомен, с зарегистрированным ключом адрес постоянный и клиент подключается
                       сам), печатает wss://<хост> (serveo.net | serveousercontent.com — валидный TLS для GitHub Pages), ссылку
                       регистрации ключа (SHA256-отпечаток, sshKeyFp), предупреждение если поддомен не выдан (ключ не зарегистрирован),
-                      переподключение туннеля; после 2 отказов поддомена — случайный адрес
+                      переподключение туннеля; после 2 отказов поддомена — случайный адрес;
+                      ОБЪЯВЛЕНИЕ адреса: mqLoad (мини-MQTT из common/net-transport.js в песочнице Node) + mqPublish —
+                      топик KM_TOPIC (`mmo3/shard/bogdanmmo`), `{url,map,t}`, retain раз в 8 с, снимается при закрытии
+                      туннеля/выходе; клиент mmod находит шард по объявлению без ручного адреса
   server.js           запуск: node server/server.js (KM_PORT=8088, KM_MAP=war|level2, KM_DATA), ws://host:8088/ws?id=&name=&cls=
 MMO_PLAN.md             план ММО-масштабирования (9 королевств × 100–150 игроков): цифры, архитектура, вехи M1–M12, промт
 ```
@@ -577,8 +586,10 @@ AOI 31,8 из 32, монстров active 55, шагов 25 374; `server-check` 
 M8 бой на шарде (0x05/0x14, урон/смерть через `ai.kill`, опыт/добыча) + экономика (1 Гц + timestamp) и рынок.
 M9 1000 ботов (9×111): ≤2 МБ/с суммарно, тик ≤33 мс, интернет-тест 3–5 клиентов.
 M10 9 шардов + шлюз, handoff героя, межкоролевский рынок. M11 деплой VPS (wss/TLS, бэкапы, мониторинг). M12 3000 ботов на VPS → задел на 5000.
-БРАУЗЕРНЫЙ MMO-КЛИЕНТ (сделано): `mmod/` — лобби (выбор героя, имя, карта шарда; адрес шарда подставляется сам:
-`MMO_SHARD_DEF` или `?s=<хост>`, строка «ШАРД» открывается только при неудаче) → WebSocket
+БРАУЗЕРНЫЙ MMO-КЛИЕНТ (сделано): `mmod/` — лобби (выбор героя, имя, карта шарда; адрес шарда клиент находит сам:
+`MMO_SHARD_DEF` → объявление мини-MQTT `mmo3/shard/bogdanmmo` (его пишет `server/pub.js`, годится и для случайного
+туннеля) → локальный `ws://localhost:8088/ws`; `?s=<хост>`/поле «ШАРД» — первым; шард молчит — автоповтор раз в 15 с,
+обрыв в бою — переподключение через 2,5 с) → WebSocket
 `ws(s)://host/ws?id=&name=&cls=`; `js/client.js` (протокол `common/mmod-bin.js`: ввод 0x01 15 Гц, 0x10/0x11/0x12/0x13/0x15;
 предсказание `kwMove`, сверка 0x10 по истории позиции с поправкой на rtt/2; чанк 0x15 → ленивая карта v3 «Ролевой»),
 `js/render.js` (движок «Ролевой»: drawTerrain/объекты по индексу/спрайты drawSpriteEnt, HUD), `js/main.js` (лобби, ввод, цикл).

@@ -67,7 +67,7 @@ function mqSend(mq, kind, topic, payload) {
     if (kind === 'sub') {
       mq.ws.send(mqPacket(0x82, [new Uint8Array([0, 1]), mqStr(topic), new Uint8Array([0])]));
       if (mq.sub.indexOf(topic) < 0) mq.sub.push(topic);
-    } else mq.ws.send(mqPacket(0x30, [mqStr(topic), netEnc.encode(payload)]));
+    } else mq.ws.send(mqPacket(kind === 'pubr' ? 0x31 : 0x30, [mqStr(topic), netEnc.encode(payload)]));   // 'pubr' — с флагом retain (брокер отдаёт объявление новым подписчикам)
     return true;
   } catch (e) { return false; }
 }

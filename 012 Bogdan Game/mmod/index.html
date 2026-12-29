@@ -89,16 +89,18 @@
     <label class="row">КАРТА ШАРДА <select id="mmMap"></select></label>
     <button id="mmGo" type="button">ИГРАТЬ</button>
     <div id="mmMsg"></div>
-    <div class="hint">Выберите героя и нажмите <b>ИГРАТЬ</b> — адрес шарда клиент подставляет сам
-      (<b>MMO_SHARD_DEF</b> в mmod/js/main.js; строка «ШАРД» откроется, только если шард не ответил).<br>
-      Свой шард: <b>node server/pub.js</b> — шард + туннель serveo с постоянным поддоменом; локально <b>node server/server.js</b> → <b>ws://localhost:8088/ws</b>.<br>
-      Другой адрес — ссылкой: <b>?s=хост</b>. В игре: <b>WASD / стрелки</b> — ходьба, <b>Esc</b> — к выбору героя. Карта шарда должна совпадать с его KM_MAP.</div>
+    <div class="hint">Выберите героя и нажмите <b>ИГРАТЬ</b> — адрес шарда клиент находит сам: постоянные адреса
+      <b>MMO_SHARD_DEF</b>, затем объявление живого туннеля в мини-MQTT (<b>MMO_SHARD_TOPIC</b>, его пишет <b>server/pub.js</b>).
+      Шард молчит — клиент сам повторяет поиск каждые 15 с (обрыв связи в бою — переподключение через 2,5 с).<br>
+      Свой шард: <b>node server/pub.js</b> — шард + туннель serveo; локально <b>node server/server.js</b> → <b>ws://localhost:8088/ws</b>.<br>
+      Другой адрес — ссылкой: <b>?s=хост</b> или в поле «ШАРД». В игре: <b>WASD / стрелки</b> — ходьба, <b>Esc</b> — к выбору героя. Карта шарда должна совпадать с его KM_MAP.</div>
   </div>
 </div>
 <!-- общие модули: утилиты, спрайты, UI, бинарный протокол ММО -->
 <script src="../common/util.js"></script>
 <script src="../common/sprite.js"></script>
 <script src="../common/ui.js"></script>
+<script src="../common/net-transport.js"></script>
 <script src="../common/mmod-bin.js"></script>
 <!-- ядро «Ролевой» (модели, изометрия) + её модели: тем же движком рисуется мир MMO -->
 <script src="../rpg/js/core.js"></script>

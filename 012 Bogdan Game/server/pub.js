@@ -27,6 +27,32 @@ const SUB = process.env.KM_SUB || 'bogdanmmo';   // постоянный под�
 
 let shard = null, tunnel = null, stopped = false, randSub = false, subFails = 0, tunAt = 0;
 
+// ---- ОБЪЯВЛЕНИЕ АДРЕСА ТУННЕЛЯ (мини-MQTT): браузерный клиент mmod ищет шард сам (MMO_SHARD_TOPIC в mmod/js/main.js) ----
+// Адрес случайного туннеля меняется каждые 10 минут — клиент узнаёт его из объявления {url, map, t} и подключается сам.
+const TOPIC = process.env.KM_TOPIC || 'mmo3/shard/bogdanmmo';
+const MAP = process.env.KM_MAP || 'war';
+let mq = null, mqAddr = '', mqAt = 0;
+function mqLoad() {                     // общий мини-MQTT из common/net-transport.js (без зависимостей; в Node есть WebSocket)
+  try {
+    const vm = require('vm');
+    const sb = { WebSocket: WebSocket, TextEncoder: TextEncoder, TextDecoder: TextDecoder, console: console,
+      setTimeout: setTimeout, clearTimeout: clearTimeout, setInterval: setInterval, clearInterval: clearInterval };
+    vm.createContext(sb);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, '..', 'common', 'net-transport.js'), 'utf8'), sb, { filename: 'net-transport.js' });
+    return sb;
+  } catch (e) { console.log('[объявление] мини-MQTT не загружен: ' + e.message); return null; }
+}
+const MQ = mqLoad();
+function mqPublish(retain) {            // адрес туннеля в топик (retain: '' — снять прежнее объявление)
+  if (!MQ || !mqAddr) return;
+  const payload = retain === '' ? '' : JSON.stringify({ url: mqAddr, map: MAP, t: Date.now() });
+  if (mq && mq.open) { MQ.mqSend(mq, 'pubr', TOPIC, payload); return; }
+  mq = MQ.mqConnect('mmopub' + Math.random().toString(36).slice(2, 8), function (m) {
+    MQ.mqSend(m, 'pubr', TOPIC, payload);
+    if (retain !== '') console.log('[объявление] адрес шарда в ' + TOPIC + ': ' + mqAddr + ' — клиент mmod подключится сам');
+  }, function () { mq = null; }, null);
+}
+
 // Ключ serveo: с зарегистрированным ключом туннель не закрывается через 10 минут (анонимный — 10 минут).
 function sshKeyEnsure() {
   try {
@@ -76,6 +102,8 @@ function tunnelStart() {
       if (m) {
         shown = true;
         const host = m[0].replace(/^https:\/\//, '');
+        mqAddr = 'wss://' + host;                 // объявляем адрес: клиент mmod подключится сам, даже если он случайный
+        mqPublish();
         console.log('');
         console.log('=== шард доступен снаружи ===');
         console.log('  wss://' + host + '          (WebSocket шарда: wss://' + host + '/ws?id=&name=&cls=)');
@@ -85,6 +113,7 @@ function tunnelStart() {
         console.log('  боты: node server/botrun.js --bots=3 --sec=10 --url=wss://' + host);
         if (useSub && host.toLowerCase().indexOf(SUB.toLowerCase() + '.') !== 0) {
           console.log('  ВНИМАНИЕ: поддомен ' + SUB + ' не выдан — ключ не зарегистрирован, адрес случайный и живёт 10 мин.');
+          console.log('  Клиент mmod находит этот адрес сам (объявление в мини-MQTT, топик ' + TOPIC + '), но после смены адреса 10 мин.');
           console.log('  Зарегистрируйте ключ (один раз, вход через Google/GitHub): ' + REG_URL);
           console.log('  После регистрации адрес станет постоянным: wss://' + SUB + '.serveo.net — клиент подключится сам.');
         } else if (useSub) {
@@ -113,12 +142,15 @@ function tunnelStart() {
     }
     console.log('туннель закрылся (код ' + c + '), переподключение через 3 с');
     shown = false;
-    setTimeout(function () { if (!stopped) tunnelStart(); }, 3000);
+    mqPublish('');                            // снять объявление: старый адрес больше не отвечает
+    mqAddr = '';
+    setTimeout(function () { if (!stopped) tunnelStart(); }, 5000);
   });
 }
 
 function stop() {
   stopped = true;
+  try { mqPublish(''); } catch (e) { /* объявление уже снято */ }
   try { if (tunnel) tunnel.kill(); } catch (e) { /* уже закрыт */ }
   try { if (shard) shard.kill(); } catch (e) { /* уже закрыт */ }
   process.exit(0);
@@ -128,4 +160,5 @@ process.on('SIGTERM', stop);
 
 console.log('запуск: шард на порту ' + PORT + ' + туннель ' + TUN + ' …');
 shardStart();
+setInterval(mqPublish, 8000);            // адрес в объявлении обновляем (t = время) — клиент отбрасывает устаревшие
 setTimeout(tunnelStart, 2500);           // даём шарду подняться, чтобы первый же запрос через туннель прошёл

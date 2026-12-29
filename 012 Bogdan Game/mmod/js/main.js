@@ -9,10 +9,14 @@ function mmoStoreSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 
 function mmoEl(id) { return document.getElementById(id); }
 
 // Адрес шарда клиент подставляет сам (поле «ШАРД» в лобби скрыто): ?s=<хост> из ссылки → MMO_SHARD_DEF на https (GitHub Pages)
-// → локальный ws://localhost:8088/ws. Перебор: первый шард, приславший своего героя (0x12), становится текущим.
+// → ОБЪЯВЛЕНИЕ адреса в мини-MQTT (MMO_SHARD_TOPIC: server/pub.js шлёт {url, map, t} — годится и для случайного туннеля)
+// → локальный ws://localhost:8088/ws. Пока шард молчит — автоповтор раз в MMO_SHARD_POLL с: адрес вписывать не нужно.
 const MMO_SHARD_DEF = ['wss://bogdanmmo.serveo.net', 'wss://bogdanmmo.serveousercontent.com'];
+const MMO_SHARD_TOPIC = 'mmo3/shard/bogdanmmo';   // топик объявления адреса живого шарда (server/pub.js)
 const MMO_SHARD_T = 4;                   // сколько ждать ответа шарда, с (потом — следующий адрес)
-let mmoShardT = 0, mmoShardTry = null;
+const MMO_SHARD_POLL = 15;               // пауза до нового круга поиска, с (шард подняли позже — подключимся сами)
+const MMO_SHARD_AGE = 120000;            // объявление адреса старше — шард уже не там
+let mmoShardT = 0, mmoShardPoll = 0, mmoShardTry = null, mmoShardMq = null, mmoShardOpt = null, mmoShardFound = '';
 function mmoShardParam() { try { return (new URLSearchParams(location.search).get('s') || '').trim(); } catch (e) { return ''; } }
 function mmoShardAuto() {                // адрес для поля лобби
   const p = mmoShardParam();
@@ -23,14 +27,61 @@ function mmoShardAuto() {                // адрес для поля лобб�
 function mmoShardList() {                // очередь адресов для подключения
   const p = mmoShardParam();
   if (p) return [p];
-  if (location.protocol === 'https:') return MMO_SHARD_DEF.slice();
+  if (location.protocol === 'https:') {
+    const l = MMO_SHARD_DEF.slice();
+    if (mmoShardFound && l.indexOf(mmoShardFound) < 0) l.unshift(mmoShardFound);   // живой туннель (из объявления) — первым
+    const f = mmoEl('mmUrl'), v = ((f && f.value) || '').trim();
+    if (v && l.indexOf(v) < 0) l.unshift(v);   // адрес вписан вручную (или сохранён с прошлого раза)
+    return l;
+  }
   const f = mmoEl('mmUrl');
-  return [((f && f.value) || '').trim() || mmoStoreGet('mmo_url', 'ws://localhost:8088/ws')];
+  const v = ((f && f.value) || '').trim() || mmoStoreGet('mmo_url', 'ws://localhost:8088/ws');
+  return v === 'ws://localhost:8088/ws' ? [v] : [v, 'ws://localhost:8088/ws'];   // запасной — локальный шард
 }
-function mmoShardStop() { if (mmoShardT) { clearTimeout(mmoShardT); mmoShardT = 0; } mmoShardTry = null; }
-function mmoShardGo(opt) {
-  mmoShardStop();
-  mmoShardTry = { list: mmoShardList(), i: 0, opt: opt, err: '' };
+function mmoShardClrT() {
+  if (mmoShardT) { clearTimeout(mmoShardT); mmoShardT = 0; }
+  if (mmoShardPoll) { clearTimeout(mmoShardPoll); mmoShardPoll = 0; }
+}
+function mmoShardMqStop() {              // отписка от объявлений адреса (mini-MQTT)
+  const mq = mmoShardMq;
+  mmoShardMq = null;
+  if (!mq) return;
+  mq.dead = true;
+  if (mq.tid) { clearInterval(mq.tid); mq.tid = 0; }
+  if (mq.ws) { try { mq.ws.close(); } catch (e) { /* уже закрыт */ } }
+  mq.ws = null; mq.open = false;
+}
+function mmoShardStop() { mmoShardClrT(); mmoShardTry = null; mmoShardMqStop(); }
+function mmoShardMqStart() {             // адрес живого туннеля от server/pub.js (только https-страница, без ?s=)
+  if (mmoShardMq || typeof mqConnect !== 'function' || mmoShardParam()) return;
+  if (typeof location === 'undefined' || location.protocol !== 'https:') return;
+  mmoShardMq = mqConnect('mmoq' + Math.random().toString(36).slice(2, 8), function (mq) {
+    mqSend(mq, 'sub', MMO_SHARD_TOPIC);
+  }, function () { mmoShardMq = null; }, function (topic, payload) {
+    if (topic !== MMO_SHARD_TOPIC) return;
+    let d = null;
+    try { d = JSON.parse(payload); } catch (e) { return; }       // пустой payload — объявление снято
+    if (!d || !d.url || (d.t && Date.now() - d.t > MMO_SHARD_AGE)) return;   // устаревшее объявление пропускаем
+    mmoShardAddr(String(d.url));
+  });
+}
+function mmoShardAddr(raw) {              // адрес из объявления — пробуем сразу, не дожидаясь таймера
+  const u = mmoUrlNorm(raw);
+  if (!u || !mmoShardOpt || mmo.phase === 'play') return;
+  mmoShardFound = raw;
+  const t = mmoShardTry;
+  if (!t) { mmoShardGo(mmoShardOpt, [raw]); return; }            // ждали повтора — подключаемся сразу
+  if (t.list[t.i - 1] === raw) return;                           // этот адрес уже пробуем
+  const j = t.list.indexOf(raw);
+  if (j >= 0) t.list.splice(j, 1);
+  t.list.splice(Math.max(0, t.i), 0, raw);
+  mmoShardNext();
+}
+function mmoShardGo(opt, list) {
+  mmoShardClrT();
+  mmoShardOpt = opt;
+  mmoShardTry = { list: (list || mmoShardList()).slice(), i: 0, opt: opt, err: '' };
+  mmoShardMqStart();
   mmoShardNext();
 }
 function mmoShardNext() {
@@ -38,13 +89,17 @@ function mmoShardNext() {
   if (!t) return;
   mmoShardT = 0;
   while (t.i < t.list.length && !mmoUrlNorm(t.list[t.i])) t.i++;
-  if (t.i >= t.list.length) {              // никто не ответил — показать поле «ШАРД» для ручного адреса
+  if (t.i >= t.list.length) {              // никто не ответил — автоповтор (шард могли поднять позже)
     const last = t.err || mmo.err || 'шард не ответил';
     mmoShardTry = null;
     mmoClose();
-    mmo.err = last + ' — впишите адрес шарда вручную';
+    mmo.err = last + ' — шард не отвечает, автоповтор через ' + MMO_SHARD_POLL + ' с';
     msgEl.textContent = mmo.err;
-    const row = mmoEl('mmUrlRow'); if (row) row.style.display = '';
+    const row = mmoEl('mmUrlRow'); if (row) row.style.display = '';   // свой адрес можно вписать и вручную
+    if (mmoShardOpt) mmoShardPoll = setTimeout(function () {          // ждём и пробуем снова (или сразу — по объявлению)
+      mmoShardPoll = 0;
+      if (mmoShardOpt && mmo.phase !== 'play') mmoShardGo(mmoShardOpt);
+    }, MMO_SHARD_POLL * 1000);
     return;                                // лобби покажет mmoFrame (display flex + сообщение)
   }
   const u = mmoUrlNorm(t.list[t.i]);
@@ -108,6 +163,7 @@ function mmoPickCls(id) {
 // Показать лобби (и закрыть соединение, если было)
 function mmoLobbyOpen(msg) {
   mmoShardStop();
+  mmoShardOpt = null;                      // выход в лобби вручную — автопереподключение не нужно
   mmoClose();
   mmo = mmoNew();
   mmo.phase = 'lobby';
@@ -159,13 +215,18 @@ function mmoFrame(ts) {
   mmoStep(dt);
   mmoRender(dt);
   // перебор адресов шарда: подключились — стоп; шард закрыл сокет — сразу следующий адрес
+  const lb = mmoEl('lobby');
   if (mmoShardTry && mmo.phase === 'play') mmoShardStop();
   else if (mmoShardTry && mmo.phase === 'lobby') {
     if (!mmoShardTry.err) mmoShardTry.err = mmo.err;
     mmoShardNext();
+  } else if (mmo.phase === 'lobby' && mmoShardOpt && !mmoShardPoll && lb && lb.style.display === 'none') {
+    const o = mmoShardOpt;                       // связь оборвалась в бою — вернуть панель и переподключиться самим
+    lb.style.display = 'flex';
+    mmoEl('mmMsg').textContent = (mmo.err || 'связь с шардом потеряна') + ' — переподключение…';
+    mmoShardPoll = setTimeout(function () { mmoShardPoll = 0; if (mmo.phase !== 'play') mmoShardGo(o); }, 2500);
   }
-  const lb = mmoEl('lobby');                     // связь оборвалась — вернуть панель с сообщением
-  if (mmo.phase === 'lobby' && lb && lb.style.display === 'none') {
+  if (mmo.phase === 'lobby' && lb && lb.style.display === 'none') {   // связь оборвалась — вернуть панель с сообщением
     lb.style.display = 'flex';
     mmoEl('mmMsg').textContent = mmo.err || 'отключено от шарда';
   }
