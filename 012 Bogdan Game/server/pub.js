@@ -25,8 +25,13 @@ const DATA = process.env.KM_DATA || path.join(ROOT, 'data');
 const URL_RE = /https:\/\/(?!console\.)[a-z0-9-]+\.(?:serveousercontent\.com|lhr\.life|serveo\.net)/i;   // адрес туннеля (не console.serveo.net из ссылки регистрации)
 const KEY = process.env.KM_SSH_KEY || path.join(DATA, 'serveo_key');
 const SUB = process.env.KM_SUB || 'bogdanmmo';   // постоянный поддомен (работает с зарегистрированным ключом)
+const SUBS = process.env.KM_SUB ? [SUB] : [SUB, SUB + '2', SUB + '3'];   // запасные имена: serveo держит поддомен за оборванной сессией
+let subIdx = 0;
+function curSub() { return SUBS[subIdx % SUBS.length]; }
 
-let shard = null, tunnel = null, stopped = false, randSub = false, subFails = 0, tunAt = 0, regWarn = false;
+let shard = null, tunnel = null, stopped = false, randSub = false, subFails = 0, tunAt = 0, regWarn = false, subBusy = 0;
+let tunFail = 0, lastHost = '';          // неудачные попытки туннеля (backoff) и последний выданный хост
+let lastSubUsed = '';                    // имя поддомена, которое просили в последней попытке
 
 // ---- ОБЪЯВЛЕНИЕ АДРЕСА ТУННЕЛЯ (мини-MQTT): браузерный клиент mmod ищет шард сам (MMO_SHARD_TOPIC в mmod/js/main.js) ----
 // Адрес случайного туннеля меняется каждые 10 минут — клиент узнаёт его из объявления {url, map, t} и подключается сам.
@@ -140,10 +145,13 @@ function shardPrepare() {               // запуск шарда с прове
 
 function tunnelStart() {
   try { fs.mkdirSync(DATA, { recursive: true }); } catch (e) { /* папка уже есть */ }
-  const useSub = !randSub && !!SUB;
+  const sub = curSub();
+  const useSub = !randSub && !!sub;
   tunAt = Date.now();
+  lastSubUsed = useSub ? sub : '';
   const args = ['-i', KEY, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'UserKnownHostsFile="' + path.join(DATA, 'known_hosts') + '"',
-    '-o', 'ServerAliveInterval=20', '-o', 'ExitOnForwardFailure=yes', '-R', (useSub ? SUB + ':' : '') + '80:127.0.0.1:' + PORT, TUN];
+    '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=15', '-o', 'ExitOnForwardFailure=yes',
+    '-R', (useSub ? sub + ':' : '') + '80:127.0.0.1:' + PORT, TUN];
   let shown = false;
   tunnel = spawn('ssh', args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
   tunnel.on('error', function (e) {
@@ -155,8 +163,9 @@ function tunnelStart() {
     if (!shown) {
       const m = s.match(URL_RE);
       if (m) {
-        shown = true;
+        shown = true; subBusy = 0; tunFail = 0;
         const host = m[0].replace(/^https:\/\//, '');
+        lastHost = host;
         mqAddr = 'wss://' + host;                 // объявляем адрес: клиент mmod подключится сам, даже если он случайный
         mqPublish();
         console.log('');
@@ -166,11 +175,11 @@ function tunnelStart() {
         console.log('      показывает страницу-предупреждение «Continue to Site» — эта ссылка её пропускает и ставит cookie;');
         console.log('      WebSocket предупреждение не трогает, боты подключаются как есть)');
         console.log('  боты: node server/botrun.js --bots=3 --sec=10 --url=wss://' + host);
-        if (useSub && host.toLowerCase().indexOf(SUB.toLowerCase() + '.') !== 0) {
-          console.log('  ВНИМАНИЕ: поддомен ' + SUB + ' не выдан — ключ не зарегистрирован, адрес случайный и живёт 10 мин.');
+        if (useSub && host.toLowerCase().indexOf(sub.toLowerCase() + '.') !== 0) {
+          console.log('  ВНИМАНИЕ: поддомен ' + sub + ' не выдан — ключ не зарегистрирован, адрес случайный и живёт 10 мин.');
           console.log('  Клиент mmod находит этот адрес сам (объявление в мини-MQTT, топик ' + TOPIC + '), но после смены адреса 10 мин.');
           console.log('  Зарегистрируйте ключ (один раз, вход через Google/GitHub): ' + REG_URL);
-          console.log('  После регистрации поддомен ' + SUB + ' закрепляется за ключом: адрес больше не меняется (клиент подключится сам).');
+          console.log('  После регистрации поддомен ' + sub + ' закрепляется за ключом: адрес больше не меняется (клиент подключится сам).');
         } else if (useSub) {
           console.log('  адрес постоянный: браузерный клиент подключается сам (MMO_SHARD_DEF в mmod/js/main.js).');
         }
@@ -179,6 +188,16 @@ function tunnelStart() {
           console.log('    ' + PUBKEY);
         }
         console.log('');
+      }
+    }
+    if (/remote port forwarding failed/i.test(s)) {    // поддомен ещё держит ПРЕЖНЕЕ соединение serveo — это не отказ ключа
+      const was = curSub();
+      subBusy = Date.now();
+      if (SUBS.length > 1 && !randSub) {
+        subIdx = (subIdx + 1) % SUBS.length;
+        console.log('[туннель] поддомен ' + was + ' ещё занят (serveo не отпустил прежнее соединение) — пробую ' + curSub());
+      } else {
+        console.log('[туннель] поддомен ' + was + ' ещё занят (serveo не отпустил прежнее соединение) — повтор позже');
       }
     }
     if (/need to register your SSH public key|request your subdomain/i.test(s) && !regWarn) {
@@ -203,14 +222,18 @@ function tunnelStart() {
   tunnel.stderr.on('data', scan);
   tunnel.on('exit', function (c) {
     if (stopped) return;
-    if (!shown && useSub && Date.now() - tunAt < 12000) {   // поддомен не приняли — после двух таких попыток случайный
-      if (++subFails >= 2) { randSub = true; console.log('[туннель] поддомен ' + SUB + ' не принят serveo — адрес будет случайным'); }
+    const busy = !!subBusy && Date.now() - subBusy < 90000;   // поддомен держит прежнее соединение serveo — ждём, не сдаёмся
+    if (!busy && useSub && shown && lastHost &&
+        lastHost.toLowerCase().indexOf(lastSubUsed.toLowerCase() + '.') !== 0) {   // serveo выдал случайный адрес вместо поддомена — ключ не принят
+      if (++subFails >= 2) { randSub = true; console.log('[туннель] поддомен ' + lastSubUsed + ' не принят serveo — адрес будет случайным'); }
     }
-    console.log('туннель закрылся (код ' + c + '), переподключение через 3 с');
+    tunFail++;
+    const delay = busy ? 20 : Math.min(60, 5 * Math.max(1, tunFail));   // backoff: частые переподключения serveo рвёт по таймауту
+    console.log('туннель закрылся (код ' + c + '), переподключение через ' + delay + ' с');
     shown = false;
     mqPublish('');                            // снять объявление: старый адрес больше не отвечает
     mqAddr = '';
-    setTimeout(function () { if (!stopped) tunnelStart(); }, 3000);
+    setTimeout(function () { if (!stopped) tunnelStart(); }, delay * 1000);
   });
 }
 
