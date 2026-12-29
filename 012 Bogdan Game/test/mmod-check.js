@@ -21,7 +21,7 @@ rpg.ok = function (cond, msg) {
 const ok = rpg.ok;
 const hr = () => Number(process.hrtime.bigint()) / 1e6;
 
-// Все функции протокола — глобальные (common/mmod-bin.js подключён в rpg/index.html)
+// Все функции протокола — глобальные (common/mmod-bin.js выполнен в песочнице рядом с библиотекой)
 const M = vm.runInContext(`({
   MM: MM, mmW: mmW, mmR: mmR, MM_POS_K: MM_POS_K, MMOD_PROTO: MMOD_PROTO,
   inputP: mmInputPack, inputU: mmInputUnpack, actP: mmActPack, actU: mmActUnpack,
