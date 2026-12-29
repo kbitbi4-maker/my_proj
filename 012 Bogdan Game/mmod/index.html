@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#070a10">
+<title>MMO: Проклятие Безумного Короля</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #070a10; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none; overscroll-behavior: none;
+  }
+  #stage {
+    position: fixed; inset: 0;
+    display: grid; place-items: center;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    box-sizing: border-box;
+  }
+  #game {
+    width: min(100vw, calc(100vh * 16 / 9));
+    width: min(100vw, calc(100dvh * 16 / 9));
+    height: min(100vh, calc(100vw * 9 / 16));
+    height: min(100dvh, calc(100vw * 9 / 16));
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    -ms-interpolation-mode: nearest-neighbor;
+    display: block;
+    background: #000;
+    box-shadow: 0 0 0 3px #16202c, 0 0 60px rgba(0, 0, 0, 0.9);
+    touch-action: none;
+  }
+  #lobby { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 5; }
+  #panel {
+    width: min(600px, 94vw); box-sizing: border-box; padding: 16px 20px 14px;
+    background: #0d141e; color: #dfe9f2;
+    border: 4px solid #22303f; box-shadow: 0 0 0 4px #070a10, 0 10px 40px rgba(0, 0, 0, .7);
+    font-family: "Lucida Console", "Courier New", monospace;
+  }
+  #back {
+    position: fixed; top: 10px; left: 10px; padding: 6px 10px;
+    font-family: "Lucida Console", "Courier New", monospace; font-size: 11px; letter-spacing: 1px;
+    color: #dfe9f2; background: #0d141e; text-decoration: none;
+    border: 3px solid #22303f; box-shadow: 0 0 0 3px #070a10;
+  }
+  #back:hover { border-color: #ffe66a; color: #ffe66a; }
+  #panel h1 { font-size: 15px; letter-spacing: 1px; color: #ffe66a; margin: 0 0 4px; text-shadow: 2px 2px 0 #08101a; }
+  #panel .sub { font-size: 10px; color: #7f95ae; line-height: 14px; margin-bottom: 10px; }
+  #panel label.row { display: block; font-size: 11px; color: #9fb3c8; margin-bottom: 9px; }
+  #panel input, #panel select {
+    width: 100%; box-sizing: border-box; margin-top: 4px; padding: 7px 8px;
+    font-family: inherit; font-size: 12px; color: #dfe9f2; background: #070a10;
+    border: 2px solid #22303f; outline: none;
+  }
+  #panel input:focus, #panel select:focus { border-color: #ffe66a; }
+  #mmCls { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  #mmCls button {
+    flex: 1 1 90px; font-family: inherit; font-size: 11px; padding: 8px 4px;
+    color: #dfe9f2; background: #131d2a; border: 3px solid #22303f; cursor: pointer;
+  }
+  #mmCls button.sel { border-color: #ffe66a; color: #ffe66a; }
+  #mmGo {
+    width: 100%; margin-top: 2px; font-family: inherit; font-size: 14px; letter-spacing: 2px; padding: 11px;
+    color: #08101a; background: #8fe6a0; border: 3px solid #2c6a3c; cursor: pointer;
+  }
+  #mmGo:hover { background: #a8f2b4; }
+  #mmMsg { margin-top: 9px; font-size: 11px; color: #e08f8f; min-height: 14px; line-height: 15px; }
+  .hint { margin-top: 8px; font-size: 10px; color: #5f7890; line-height: 15px; }
+  .hint b { color: #9fb3c8; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" width="800" height="450"></canvas></div>
+<div id="lobby">
+  <a id="back" href="../index.html">◀ МЕНЮ</a>
+  <div id="panel">
+    <h1>MMO: ПРОКЛЯТИЕ БЕЗУМНОГО КОРОЛЯ</h1>
+    <div class="sub">Онлайн-мир на шарде Node.js: земля, города и монстры приходят с сервера чанками 32×32,
+      свой герой предсказывается локально и сверяется с подтверждениями сервера.</div>
+    <label class="row">ШАРД (WEBSOCKET)
+      <input id="mmUrl" spellcheck="false" autocomplete="off" placeholder="wss://ваш-шард.serveousercontent.com/ws"></label>
+    <label class="row">ИМЯ ГЕРОЯ
+      <input id="mmName" maxlength="24" spellcheck="false" autocomplete="off"></label>
+    <label class="row">КЛАСС</label>
+    <div id="mmCls"></div>
+    <label class="row">КАРТА ШАРДА <select id="mmMap"></select></label>
+    <button id="mmGo" type="button">ПОДКЛЮЧИТЬСЯ</button>
+    <div id="mmMsg"></div>
+    <div class="hint">Локальный шард: <b>node server/server.js</b> → <b>ws://localhost:8088/ws</b>.<br>
+      Внешний доступ: <b>node server/pub.js</b> — печатает <b>wss://…</b> (годится и со страницы GitHub Pages).<br>
+      В игре: <b>WASD / стрелки</b> — ходьба, <b>Esc</b> — выйти к выбору шарда. Карта шарда должна совпадать с его KM_MAP.</div>
+  </div>
+</div>
+<!-- общие модули: утилиты, спрайты, UI, бинарный протокол ММО -->
+<script src="../common/util.js"></script>
+<script src="../common/sprite.js"></script>
+<script src="../common/ui.js"></script>
+<script src="../common/mmod-bin.js"></script>
+<!-- ядро «Ролевой» (модели, изометрия) + её модели: тем же движком рисуется мир MMO -->
+<script src="../rpg/js/core.js"></script>
+<script src="../rpg/models/terrain/tile_void.js"></script>
+<script src="../rpg/models/terrain/tile_grass.js"></script>
+<script src="../rpg/models/terrain/tile_darkgrass.js"></script>
+<script src="../rpg/models/terrain/tile_dirt.js"></script>
+<script src="../rpg/models/terrain/tile_cobble.js"></script>
+<script src="../rpg/models/terrain/tile_stone.js"></script>
+<script src="../rpg/models/terrain/tile_water.js"></script>
+<script src="../rpg/models/terrain/tile_shallow.js"></script>
+<script src="../rpg/models/terrain/tile_sand.js"></script>
+<script src="../rpg/models/terrain/tile_rock.js"></script>
+<script src="../rpg/models/props/prop_tree.js"></script>
+<script src="../rpg/models/props/prop_pine.js"></script>
+<script src="../rpg/models/props/prop_deadtree.js"></script>
+<script src="../rpg/models/props/prop_rock.js"></script>
+<script src="../rpg/models/props/prop_bush.js"></script>
+<script src="../rpg/models/props/prop_nature.js"></script>
+<script src="../rpg/models/props/prop_farm.js"></script>
+<script src="../rpg/models/props/prop_cliff.js"></script>
+<script src="../rpg/models/props/prop_grave.js"></script>
+<script src="../rpg/models/props/prop_pillar.js"></script>
+<script src="../rpg/models/props/prop_wall.js"></script>
+<script src="../rpg/models/props/prop_wall_variants.js"></script>
+<script src="../rpg/models/props/prop_build.js"></script>
+<script src="../rpg/models/props/prop_decor.js"></script>
+<script src="../rpg/models/props/prop_furn.js"></script>
+<script src="../rpg/models/props/prop_pot.js"></script>
+<script src="../rpg/models/props/prop_house.js"></script>
+<script src="../rpg/models/props/prop_campfire.js"></script>
+<script src="../rpg/models/props/prop_forge.js"></script>
+<script src="../rpg/models/props/prop_barrel.js"></script>
+<script src="../rpg/models/props/prop_chest.js"></script>
+<script src="../rpg/models/props/prop_exit.js"></script>
+<script src="../rpg/models/hero_warrior.js"></script>
+<script src="../rpg/models/hero_warrior2.js"></script>
+<script src="../rpg/models/hero_warrior3.js"></script>
+<script src="../rpg/models/hero_warrior_hd.js"></script>
+<script src="../rpg/models/hero_archer.js"></script>
+<script src="../rpg/models/hero_archer_hd.js"></script>
+<script src="../rpg/models/hero_mage.js"></script>
+<script src="../rpg/models/hero_cleric.js"></script>
+<script src="../rpg/models/hero_enemy.js"></script>
+<script src="../rpg/models/mon_zombie.js"></script>
+<script src="../rpg/models/mon_skeleton.js"></script>
+<script src="../rpg/models/mon_skeleton_hd.js"></script>
+<script src="../rpg/models/mon_skelarcher.js"></script>
+<script src="../rpg/models/mon_ghoul.js"></script>
+<script src="../rpg/models/mon_imp.js"></script>
+<script src="../rpg/models/mon_demon.js"></script>
+<script src="../rpg/models/mon_spider.js"></script>
+<script src="../rpg/models/mon_bat.js"></script>
+<script src="../rpg/models/mon_cultist.js"></script>
+<script src="../rpg/models/mon_ogre.js"></script>
+<script src="../rpg/models/mon_necromancer.js"></script>
+<script src="../rpg/models/boss_madking.js"></script>
+<script src="../rpg/models/boss_gravelord.js"></script>
+<script src="../rpg/models/boss_spiderqueen.js"></script>
+<script src="../rpg/models/boss_flameduke.js"></script>
+<!-- таблицы и карта «Ролевой» (та же ленивая карта v3 собирается из чанков шарда) + её отрисовка -->
+<script src="../rpg/js/data.js"></script>
+<script src="../rpg/js/preset.js"></script>
+<script src="../rpg/js/world.js"></script>
+<script src="../rpg/js/render.js"></script>
+<!-- сам MMO-клиент: связь и мир, отрисовка, запуск и ввод -->
+<script src="js/client.js"></script>
+<script src="js/render.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

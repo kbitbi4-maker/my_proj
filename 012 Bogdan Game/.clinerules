@@ -69,6 +69,22 @@ rpg/                  режим «РОЛЕВАЯ» (Diablo-подобная act
 models/hero_enemy.js blueSword/blueArcher — те же кадры воина/лучника в СИНЕЙ расцветке (войска Торгарда, kind:'mon')
   models/mon_*.js     11 монстров (14x16…18x20, scale 2; necromancer поднимает зомби/скелетов) + mon_skeleton_hd.js (56x64, scale 0.5)
   models/boss_*.js    4 босса (20x24, scale 3)
+mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ (страница шарда; работает по file:// и с GitHub Pages)
+  index.html          лобби (адрес шарда, имя, класс, карта) + canvas 800x450; скрипты: common/*, mmod-bin.js,
+                      rpg/js/core.js, модели «Ролевой» (terrain/props/hero/mon/boss), rpg/js/data.js, preset.js,
+                      world.js, render.js, затем js/client.js, js/render.js, js/main.js
+  js/client.js        MMO_VERSION, MMO_IN_T=1/15, MMO_HERO_R=0.3, MMO_SNAP_ERR=1.25, MMO_DIRS, MMO_MAPS (war 512², level2 256²):
+                      mmo (состояние), mmoConnect({url,id,name,cls,map})/mmoClose/mmoSend/mmoAct, mmoRecv (0x10/0x11/0x12/0x13/0x15),
+                      mmoMapReset/mmoChunkIn (чанк 0x15 → map.cd+map.objects ленивой карты v3 + проходимость mmoWalkAt),
+                      mmoWalkDecode/mmoMove/mmoDirOf (копии kwWalkDecode/kwMove/kwDirOf шарда), mmoStep (ввод 15 Гц, предсказание,
+                      интерполяция чужих, метрики), mmoEntDef/mmoEntNew (тип 0..3 = герой по mmoClsList, 16+i = MON_ORDER[i]),
+                      mmoSyncSelf (сверка с 0x10 по истории своей позиции с поправкой на rtt/2)
+  js/render.js        mmoRender (drawTerrain/mapQueryObjs/propGeom+drawPropGeom/propModelId «Ролевой»; сущности — drawSpriteEnt
+                      в общем списке rpgDrawBuf по rpgObjCmp; кольцо своего героя, полосы HP, крыша своей группы скрывается),
+                      mmoDrawHud, mmoDrawWait, mmoDrawTitle, mmoCamUpdate
+  js/main.js          mmoInit/mmoFrame (цикл), лобби: mmoLobbyBuild/mmoPickCls/mmoLobbyOpen/mmoGo (localStorage mmo_url/
+                      mmo_name/mmo_cls/mmo_map/mmo_id — постоянный id героя для хранилища шарда), ввод: mmoKeyDown/mmoKeyUp
+                      (WASD/стрелки = маска 1/2/4/8, Esc — выход к лобби)
 test/headless-check.js  автопроверки логики «ДИНО» в Node (заглушки canvas)
 test/net-check.js       сетевая «петля» «ДИНО»: 2 экземпляра с фальшивым DataChannel
 test/balance-sim.js     бот-симулятор баланса «ДИНО» (3 профиля реакции)
@@ -556,9 +572,15 @@ AOI 31,8 из 32, монстров active 55, шагов 25 374; `server-check` 
 M8 бой на шарде (0x05/0x14, урон/смерть через `ai.kill`, опыт/добыча) + экономика (1 Гц + timestamp) и рынок.
 M9 1000 ботов (9×111): ≤2 МБ/с суммарно, тик ≤33 мс, интернет-тест 3–5 клиентов.
 M10 9 шардов + шлюз, handoff героя, межкоролевский рынок. M11 деплой VPS (wss/TLS, бэкапы, мониторинг). M12 3000 ботов на VPS → задел на 5000.
-БРАУЗЕРНЫЙ MMO-КЛИЕНТ: папки `mmod/` ещё нет; протокол готов (`common/mmod-bin.js` + `server/ws.js`,
-`ws://host:8088/ws?id=&name=&cls=`). GitHub Pages — статика по https, поэтому со страницы GitHub клиент может
-подключиться только к `wss://` (TLS на шарде — M11; для теста с ноутбука — туннель с сертификатом или локальный вход).
+БРАУЗЕРНЫЙ MMO-КЛИЕНТ (сделано): `mmod/` — лобби (адрес шарда, имя, класс, карта шарда) → WebSocket
+`ws(s)://host/ws?id=&name=&cls=`; `js/client.js` (протокол `common/mmod-bin.js`: ввод 0x01 15 Гц, 0x10/0x11/0x12/0x13/0x15;
+предсказание `kwMove`, сверка 0x10 по истории позиции с поправкой на rtt/2; чанк 0x15 → ленивая карта v3 «Ролевой»),
+`js/render.js` (движок «Ролевой»: drawTerrain/объекты по индексу/спрайты drawSpriteEnt, HUD), `js/main.js` (лобби, ввод, цикл).
+Проверено headless-прогоном (шард in-process + фейковый WebSocket, 60 Гц кадры против 20 Гц тика): 9 стартовых чанков, расхождение
+предсказания ≤0,43 тайла, 0 телепортов, ввод = 90 Б/с (6 Б × 15 Гц), приём ≈460 Б/с, все объекты чанков и сущности находят
+модели; карта шарда задаётся в лобби (`MMO_MAPS`, должна совпадать с KM_MAP сервера — размер карты в пакетах не передаётся).
+GitHub Pages — статика по https, поэтому со страницы GitHub клиент подключается только к `wss://` (туннель serveo от
+`server/pub.js`; TLS на шарде — M11).
 ВНЕШНИЙ ДОСТУП (сделано): `server/pub.js` — шард + ssh-туннель serveo.net → `wss://<...>.serveousercontent.com`
 (валидный TLS, годится для страницы на GitHub Pages; нужен клиент OpenSSH). Замер 3 ботов через туннель: RTT до тика
 253 мс (макс 318 — путь двойной: игрок → узел serveo → ssh → компьютер), без чанков 242 Б/с, 0 рассинхронов.
@@ -625,4 +647,4 @@ GitHub Pages пинг не добавляет
   зеркалирование файлов проекта в клон `012 Bogdan Game/` (`robocopy . "<клон>\012 Bogdan Game" /MIR /XD .git /NFL /NDL /NJH /NJS /NP`),
   затем `git -C <клон> add -A`, коммит («012 Bogdan Game: <суть обновления>») и `git -C <клон> push origin main`
   (логин/токен берутся из Windows Credential Manager — `git:https://github.com`). После пуша временный клон удалить.
-- В папку игры на GitHub входят `common/ dino/ rpg/ test/ index.html README.md MMO_PLAN.md .gitignore .clinerules` (`test/frames/` — в `.gitignore`).
+- В папку игры на GitHub входят `common/ dino/ rpg/ mmod/ server/ test/ index.html README.md MMO_PLAN.md .gitignore .clinerules` (`test/frames/` — в `.gitignore`).
