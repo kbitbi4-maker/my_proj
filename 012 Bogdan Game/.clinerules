@@ -51,7 +51,9 @@ server/               ШАРД ММО на Node (без npm; шлёт бинар
                       (xpNeed, heroNew/Stats/Recalc/GainXp/Spend/Equip/Mitigate/Skill, heroBuffAdd/Sum, abilityDef, abilScale, abilChoices,
                       applyAbilityPick, giveReward, doCraft, questCheck, lootCan, recipeHero, rpgHitR, tuneApply/Snapshot/GetVal/SetVal/Table)
   kingdom.js          kingdomCreate({map,store,mapFile}) → join/step/start/stop/stats/onStep/players/ents/mon/walkAt + dev (devMapJSON, applyMap,
-                      devTuneSnap, devTuneApply, devModelSet, broadcastModels, modelsList); 20 Гц, kwMove/kwDirOf/kwWalkDecode/kwStepVec; modelSizes
+                      devTuneSnap, devTuneApply, devModelSet, broadcastModels, modelsList); 20 Гц по настенным часам (start() —
+                      setTimeout с коррекцией дрейфа: setInterval(50) на Windows даёт ~62 мс / 16–17 Гц и очередь входа копится),
+                      kwMove/kwDirOf/kwWalkDecode/kwStepVec; modelSizes
                       (size в «Ролевой» лежит на модели), tuneSet/tuneField/tuneRefresh (пересчёт живых монстров/героев + сброс sentH); spawnMapMons;
                       лаг-компенсация удара героя (mpos/lagBack, pl.lagView, K_LAG_MAX)
   ai.js               aiCreate({M,walkAt,move,dirOf,chUpd,ents,players,aoi,gov,hit}) → add/step/kill/CLEAR/defOf/count/list/table/stats/posAt — ИИ монстров (LOD),

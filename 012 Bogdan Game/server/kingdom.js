@@ -1047,9 +1047,21 @@ function kingdomCreate(opt) {
 
   function start() {
     if (timer) return;
-    timer = setInterval(function () { step(K_DT); }, 1000 / K_TICK);
+    // Тик 20 Гц по НАСТЕННЫМ часам с коррекцией дрейфа: setInterval(50) на Windows из-за гранулярности таймера
+    // срабатывает через ~62 мс (16–17 Гц) — шард отставал от клиента (он шлёт входы ровно 20 Гц, накапливая
+    // реальное время кадров), очередь входа (K_IN_Q) переполнялась и удар/движение применялись с задержкой
+    // ~0,7 с (в HUD это «задержка 800 мс»). Догон — не больше 4 шагов подряд, долгий простой не копим.
+    let next = Date.now();
+    function loop() {
+      const now = Date.now();
+      let n = 0;
+      while (now >= next && n < 4) { step(K_DT); next += 1000 / K_TICK; n++; }
+      if (now - next > 4 * (1000 / K_TICK)) next = now + 1000 / K_TICK;
+      timer = setTimeout(loop, Math.max(0, next - now));
+    }
+    loop();
   }
-  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+  function stop() { if (timer) { clearTimeout(timer); timer = null; } }
 
   function stats() {
     const arr = tickMs.slice().sort(function (a, b) { return a - b; });
