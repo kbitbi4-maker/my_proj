@@ -269,8 +269,8 @@ ok(S('mmo.touch.on') === true && S('MMO_TOUCH.btns.length') === 8,
 S('mmo.touch.on = false;');
 frames(3, 0);
 
-/* ---------- 7. Долгая сессия: сверка 0x10 после 255-го входа и сущности «на сейчас» ---------- */
-console.log('--- 7. Долгая сессия: сверка 0x10 (seq в пакете 8-битный), экстраполяция чужих сущностей ---');
+/* ---------- 7. Долгая сессия: сверка 0x10 после 255-го входа и интерполяция чужих сущностей ---------- */
+console.log('--- 7. Долгая сессия: сверка 0x10 (seq в пакете 8-битный), интерполяция чужих сущностей ---');
 const seq0 = S('mmo.self.seq'), sync0 = S('mmo.syncN');
 S('mmo.keys.left = true');
 frames(900, 3);                                 // 300 шагов ввода (15 с) — счётчик seq переходит через 255
@@ -285,6 +285,10 @@ ok(Math.hypot(ent.x - S('mmo.self.x'), ent.y - S('mmo.self.y')) < 0.5 && S('mmo.
   Math.hypot(ent.x - S('mmo.self.x'), ent.y - S('mmo.self.y')).toFixed(2) + ' тайла, ошибка сверки ' +
   S('mmo.syncErr').toFixed(3) + ')');
 {
+  // Чужие сущности рисуются ИНТЕРПОЛЯЦИЕЙ по буферу точек шарда: картинка отстаёт на задержку интерполяции
+  // (≈0,15–0,3 с — как в Source/Dota 2), зато движение плавное при любом пинге. Отставание ограничено; у далёких
+  // (кольца LOD 2–3, за экраном) оно больше — проверяем тех, кто рядом с героем (то, что видит игрок).
+  const hx = S('mmo.self.x'), hy = S('mmo.self.y');
   const cl = JSON.parse(S('JSON.stringify(Array.from(mmo.ents.values()).map(function (e) { return [e.id, e.x, e.y]; }))'));
   const em = k.ents();
   const ds = [];
@@ -292,14 +296,36 @@ ok(Math.hypot(ent.x - S('mmo.self.x'), ent.y - S('mmo.self.y')) < 0.5 && S('mmo.
   for (const a of cl) {
     const e = em.get(a[0]);
     if (!e) continue;
+    if (Math.hypot(a[1] - hx, a[2] - hy) > 45) continue;
     ds.push(Math.hypot(e.x - a[1], e.y - a[2]));
     n++;
   }
   ds.sort(function (a, b) { return a - b; });
   const med = ds.length ? ds[Math.floor(ds.length / 2)] : 0, worst = ds.length ? ds[ds.length - 1] : 0;
-  // раньше клиент рисовал сущность на один интервал дельт назад: медиана ≈ 0,25 с × скорость = 0,75–1,5 тайла
-  ok(n > 0 && med < 0.5 && worst < 2.0, 'чужие сущности рисуются «на сейчас»: ' + n + ' сущностей, отставание от шарда медиана ' +
-    med.toFixed(2) + ' / макс. ' + worst.toFixed(2) + ' тайла (интерполяция давала медиану ≈ 1 тайл)');
+  ok(n > 0 && med < 2.0 && worst < 4.0, 'чужие сущности рядом рисуются интерполяцией (отставание на задержку буфера): ' +
+    n + ' сущностей, медиана ' + med.toFixed(2) + ' / макс. ' + worst.toFixed(2) + ' тайла');
+  // Плавность: сдвиг сущности между кадрами клиента (1/60 с) не больше одного шага движения (скорость ≤ 6,4 тайла/с)
+  const smp = [];
+  for (let i = 0; i < 90; i++) {
+    if (i % 3 === 0) k.step();
+    flush();
+    S('mmoStep(1/60); mmoRender(1/60);');
+    smp.push(JSON.parse(S('JSON.stringify(Array.from(mmo.ents.values()).map(function (e) { return [e.id, e.x, e.y]; }))')));
+  }
+  const prev = new Map();
+  let maxStep = 0, sumStep = 0, cnt = 0;
+  for (const s of smp) {
+    for (const a of s) {
+      const p = prev.get(a[0]);
+      prev.set(a[0], [a[1], a[2]]);
+      if (!p) continue;
+      const d = Math.hypot(a[1] - p[0], a[2] - p[1]);
+      if (d > maxStep) maxStep = d;
+      sumStep += d; cnt++;
+    }
+  }
+  ok(cnt > 100 && maxStep < 0.5, 'движение чужих сущностей плавное: макс. сдвиг ' + maxStep.toFixed(3) +
+    ' тайла за кадр клиента (средний ' + (sumStep / Math.max(1, cnt)).toFixed(4) + ', кадров-замеров ' + cnt + ')');
 }
 
 console.log('----------------------------------------');

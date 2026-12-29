@@ -7,6 +7,10 @@
 // умение/цель/F/крафт/очко характеристики/выбор умения; урон монстрам и героям, смерть/респавн монстров
 // (server/ai.js), опыт/золото/материалы/квесты — герою, события боя 0x14 в AOI, состояние героя/кошелька/квестов —
 // пакетами 0x16 (только изменившиеся записи). Транспорт клиента — любой объект {send(u8)}: ws-сокет или in-process бот.
+// СЕТЬ — модель Source/Dota 2: шард авторитетен (герои и монстры живут на его тиках, ИИ видит pl.ent, а не
+// предсказание клиента); клиент предсказывает только своё движение (usercmd со seq), чужие сущности рисует
+// интерполяцией по буферу точек с задержкой, а свои действия видит ответом шарда (события 0x14). Удар героя
+// разрешается с лаг-компенсацией: позиции монстров перематываются на задержку обзора клиента (pl.lagView).
 'use strict';
 const MMOD = require('../common/mmod-bin.js');
 const rpgMap = require('./rpg-map.js');
@@ -19,7 +23,7 @@ const K_AOI = 3;               // радиус AOI в чанках (видимо
 const K_MAX_ENT = 48;          // лимит сущностей на клиента (в бою 64 — этап 3)
 const K_LOD = [2, 5, 12];      // тиков на отправку дельт: кольцо ≤1 → 10 Гц, 2 → 4 Гц, 3 → 1,7 Гц
 const K_LOD_LIGHT = [3, 5, 10]; // облегчённый LOD стоп-крана: ≈8/4/2 Гц
-const K_LOD_MON = [3, 8, 12];   // тиков на дельты МОНСТРОВ (kind 1): кольцо ≤1 → 6,7 Гц (бой), 2 → 2,5 Гц, 3 → 1,7 Гц
+const K_LOD_MON = [3, 8, 12];   // тиков на дельты МОНСТРОВ (kind 1): кольцо ≤1 → 6,7 Гц (бой и интерполяция), 2 → 2,5 Гц, 3 → 1,7 Гц
 const K_LOD_MON_LIGHT = [5, 10, 15]; // ... у монстров в облегчённом режиме стоп-крана: 4/2/1,3 Гц
 const K_MAX_ENT_LIGHT = 32;    // облегчённый лимит AOI стоп-крана (обычный K_MAX_ENT = 48)
 const K_GOV_BPS = 1536;        // стоп-кран: трафик > 1,5 КБ/с на бота → облегчённый режим
@@ -35,6 +39,7 @@ const K_PARTY_R = 8;           // радиус отряда: лечение/ба
 const K_IFRAMES = 0.32;        // с: неуязвимость героя после удара (как hurtHero «Ролевой»)
 const K_SLOTS = ['basic', 'q', 'e', 'r'];   // слоты умений героя: 0 — обычная атака, 1..3 — Q/E/R
 const K_IN_Q = 12;             // предел очереди ввода (0,6 с при 20 Гц): старые входы отбрасываются
+const K_LAG_MAX = 0.6;         // с: предел лаг-компенсации удара героя (перемотка позиций монстров)
 
 // ---- RLE чанка (легенда mapRunEnc) → проходимость 32×32 ----
 function kwWalkDecode(rle, walkCh) {
@@ -168,7 +173,7 @@ function kingdomCreate(opt) {
   const monAi = AI.aiCreate({
     M: M, walkAt: walkAt, move: kwMove, dirOf: kwDirOf, chUpd: chUpd, ents: ents, players: players,
     aoi: K_AOI, gov: function () { return govLvl; },
-    ppos: function (pl) { return pl.pp || pl.ent; },                // позиция героя, которую видит его игрок (предсказание)
+    ppos: function (pl) { return pl.ent; },                        // авторитетная позиция героя на шарде (не предсказание клиента)
     hit: function (e, pl, def) { hurtHero(pl, def.dmg || 5); }      // удар монстра: урон/смерть считает шард
   });
   const mons = monAi.list();
@@ -381,26 +386,30 @@ function kingdomCreate(opt) {
     pl.iframes = K_IFRAMES;
     pl.ent.hp = MMOD.mmHpPct(h.hp, h.maxHp);
     stat.hurtN++;
-    const pv = pl.pp || pl.ent;
-    evNear(pv.x, pv.y, MM_EV.HURT, pl.ent.id, Math.min(65535, real));
+    evNear(pl.ent.x, pl.ent.y, MM_EV.HURT, pl.ent.id, Math.min(65535, real));
     if (h.hp <= 0) heroDown(pl);
     return left;
   }
   function heroDown(pl) {
     const h = pl.h;
     h.dead = true; h.downT = K_HERO_DOWN; h.shield = 0; h.shieldT = 0;
-    const pv = pl.pp || pl.ent;
-    evNear(pv.x, pv.y, MM_EV.DOWN, pl.ent.id, 0);
+    evNear(pl.ent.x, pl.ent.y, MM_EV.DOWN, pl.ent.id, 0);
   }
 
   // ---- Умения героя (0x05 вид CAST): таблица и формулы «Ролевой» (heroSkill/abilScale/heroStats) ----
   const castBuf = [];
+  // ---- Лаг-компенсация удара героя (как в Source/Dota 2): попадание проверяется по монстрам там, где их видел
+  //      игрок — позиции перематываются на задержку обзора клиента (RTT + задержка интерполяции, pl.lagView).
+  //      Сама симуляция (ИИ, движение) остаётся авторитетной и по перемотке не живёт.
+  let lagBack = 0;                                             // тиков назад (0 — без перемотки)
+  function mpos(m) { return lagBack > 0 ? monAi.posAt(m, lagBack) : m; }
   function nearMonsters(x, y, r, out) {                        // живые монстры в радиусе (с запасом на хитбокс)
     out.length = 0;
     for (let i = 0; i < mons.length; i++) {
       const m = mons[i];
       if (m.dead) continue;
-      const dx = m.x - x, dy = m.y - y, d = Math.sqrt(dx * dx + dy * dy);
+      const p = mpos(m);
+      const dx = p.x - x, dy = p.y - y, d = Math.sqrt(dx * dx + dy * dy);
       if (d <= r + Math.max(0, FX.rpgHitR(monAi.defOf(m)) - 0.35)) out.push(m);
     }
     return out;
@@ -420,8 +429,8 @@ function kingdomCreate(opt) {
     let hits = 0;
     nearMonsters(e.x, e.y, range + 0.9, castBuf);
     for (let i = 0; i < castBuf.length && hits < maxT; i++) {
-      const m = castBuf[i];
-      const dx = m.x - e.x, dy = m.y - e.y, d = Math.hypot(dx, dy) || 0.001;
+      const m = castBuf[i], mp = mpos(m);
+      const dx = mp.x - e.x, dy = mp.y - e.y, d = Math.hypot(dx, dy) || 0.001;
       if (d > range + FX.rpgHitR(monAi.defOf(m))) continue;
       if (m !== tgt && d > 0.7 && (dx * pl.faceX + dy * pl.faceY) / d < arcDot) continue;
       dealTo(pl, m, sk); hits++;
@@ -436,22 +445,23 @@ function kingdomCreate(opt) {
       let best = null, bd = 1e9;
       nearMonsters(e.x, e.y, range + 0.4, castBuf);
       for (let i = 0; i < castBuf.length; i++) {
-        const m = castBuf[i], dx = m.x - e.x, dy = m.y - e.y, d = Math.hypot(dx, dy) || 0.001;
+        const m = castBuf[i], mp = mpos(m), dx = mp.x - e.x, dy = mp.y - e.y, d = Math.hypot(dx, dy) || 0.001;
         const sc = d + ((dx * pl.faceX + dy * pl.faceY) / d < 0 ? 6 : 0);
         if (sc < bd) { bd = sc; best = m; }
       }
       tgt = best;
     }
     if (!tgt) return 0;
-    const d0 = Math.hypot(tgt.x - e.x, tgt.y - e.y);
+    const tp = mpos(tgt);
+    const d0 = Math.hypot(tp.x - e.x, tp.y - e.y);
     if (d0 > range + 1.2) return 0;                            // вне дальности
     let hits = 0;
     dealTo(pl, tgt, sk); hits++;
     if (sk.blast) {                                            // огненный шар/метеор: взрыв по площади у цели
-      nearMonsters(tgt.x, tgt.y, sk.blast, castBuf);
+      nearMonsters(tp.x, tp.y, sk.blast, castBuf);
       for (let i = 0; i < castBuf.length; i++) if (castBuf[i] !== tgt) { dealTo(pl, castBuf[i], sk); hits++; }
     } else if ((sk.count || 1) > 1 || sk.pierce) {             // залп/пробивающая: ещё враги рядом с целью
-      nearMonsters(tgt.x, tgt.y, 1.6, castBuf);
+      nearMonsters(tp.x, tp.y, 1.6, castBuf);
       const extra = Math.min(Math.max(0, castBuf.length - 1), (sk.count || 1) - 1 + (sk.pierce || 0));
       for (let i = 0, n = 0; i < castBuf.length && n < extra; i++) {
         if (castBuf[i] === tgt) continue;
@@ -473,7 +483,7 @@ function kingdomCreate(opt) {
     const e = pl.ent;
     let ux = pl.faceX, uy = pl.faceY, dist = sk.range || 4;
     if (tgt) {
-      const dx = tgt.x - e.x, dy = tgt.y - e.y, d = Math.hypot(dx, dy) || 1;
+      const tp = mpos(tgt), dx = tp.x - e.x, dy = tp.y - e.y, d = Math.hypot(dx, dy) || 1;
       ux = dx / d; uy = dy / d; dist = Math.min(dist, Math.max(0, d - 0.4));
     }
     const hitSet = [];
@@ -533,10 +543,11 @@ function kingdomCreate(opt) {
     const instant = kind === 'dash' || kind === 'nova' || kind === 'heal' || kind === 'buff' || kind === 'shield';
     h.cd[slot] = (sk.cd || h.def.basic.cd) / (instant ? 1 : ((h.stats && h.stats.aspd) || 1));
     const e = pl.ent;
+    lagBack = Math.max(0, Math.round((pl.lagView || 0) * K_TICK));   // перемотка монстров на задержку обзора клиента
     let tgt = tgtId ? ents.get(tgtId) : null;
     if (tgt && (tgt.kind !== 1 || tgt.dead)) tgt = null;
     let fx = pl.faceX || 0, fy = pl.faceY || 1;
-    if (tgt) { const dx = tgt.x - e.x, dy = tgt.y - e.y, d = Math.hypot(dx, dy) || 1; fx = dx / d; fy = dy / d; }
+    if (tgt) { const tp = mpos(tgt), dx = tp.x - e.x, dy = tp.y - e.y, d = Math.hypot(dx, dy) || 1; fx = dx / d; fy = dy / d; }
     else if (pl.aimAng != null) { fx = Math.cos(pl.aimAng); fy = Math.sin(pl.aimAng); }
     pl.faceX = fx; pl.faceY = fy;
     const dr = kwDirOf(fx, fy);
@@ -556,6 +567,7 @@ function kingdomCreate(opt) {
       h.hp = Math.min(h.maxHp, h.hp + add);
       evSelf(pl, MM_EV.HEAL, e.id, Math.round(add));
     }
+    lagBack = 0;
     return true;
   }
 
@@ -647,7 +659,7 @@ function kingdomCreate(opt) {
       vis: new Map(), sentCh: new Map(), cand: [], buf: [], ownSent: false, chcx: -1, chcy: -1, winB: 0,
       h: null, loot: null, kills: 0, questIdx: 0, opened: {}, iframes: 0, faceX: 0, faceY: 1,
       sentH: [], sentL: [], sentQ: [], bufH: [], bufL: [], bufQ: [], bufD: [],
-      pp: null,                                                  // предсказанная позиция героя (клиент видит её; см. predStep)
+      lagView: 0,                                                // задержка обзора клиента (RTT + интерполяция), с — лаг-компенсация удара
       qm: new Uint8Array(32), qs: new Uint16Array(32), qh: 0, qt: 0     // очередь входов (маска + seq), один вход за тик
     };
     heroInit(pl, (hero && hero.data && hero.data.cls === cls) ? hero.data : null, o.sk);
@@ -682,6 +694,7 @@ function kingdomCreate(opt) {
         pl.qm[pl.qt & 31] = o.mask; pl.qs[pl.qt & 31] = o.seq; pl.qt++;
         pl.inN++;
         pl.aimAng = o.aim >= 255 ? null : o.aimAng;            // прицел (радианы в осях тайлов) или авто-цель
+        pl.lagView = Math.min(K_LAG_MAX, (o.flags & 255) / 100); // задержка обзора клиента (RTT + интерполяция), с
       } else if (t === MM.ACT) {
         const o = MMOD.mmActUnpack(u8, kAct);
         if (!o) return;
@@ -750,7 +763,7 @@ function kingdomCreate(opt) {
       stat.despawnN++;
       sendTo(pl, MMOD.mmDespawnPack(kv[0]));
     }
-    // 3. Дельты 0x11: кольцо ≤1 — 10 Гц, 2 — 5 Гц, 3 — 2 Гц; только изменившиеся; сдвиг int8 от прошлой посылки
+    // 3. Дельты 0x11: кольцо ≤1 — 10 Гц, 2 — 4–5 Гц, 3 — 2 Гц; только изменившиеся; сдвиг int8 от прошлой посылки
     let bn = 0;
     for (let i = 0; i < cand.length; i++) {
       const o = cand[i].e, ring = cand[i].ring, s = pl.vis.get(o.id);
@@ -825,21 +838,7 @@ function kingdomCreate(opt) {
       pl.faceX = mv.mx / l; pl.faceY = mv.my / l;
       chUpd(e);
     }
-    // 2a. Предсказанная позиция героя (pl.pp): позиция шарда + переигровка НЕприменённых входов из очереди той же
-    //     kwMove и тем же dt — это ровно то место, где героя видит его игрок (клиент предсказывает так же). ИИ
-    //     монстров ведёт/бьёт по ней (opt.ppos), поэтому на экране монстр подходит и замахивается там, где герой,
-    //     а не там, где герой был задержку сети назад.
-    for (const pl of players.values()) {
-      let px = pl.ent.x, py = pl.ent.y;
-      const sp = M.classes[pl.cls].speed;
-      for (let s = pl.qh; s < pl.qt; s++) {
-        const mv = kwMove(walkAt, px, py, pl.qm[s & 31], sp, dt);
-        if (mv) { px = mv.x; py = mv.y; }
-      }
-      if (!pl.pp) pl.pp = { x: px, y: py };
-      pl.pp.x = px; pl.pp.y = py;
-    }
-    // 3. Монстры: LOD (active/simulated/dormant), агр, dead reckoning и удары по героям — до AOI
+    // 3. Монстры: LOD (active/simulated/dormant), агр, преследование и удары по героям — до AOI
     monAi.step(dt, tick);
     // 4. AOI, спавн/деспавн, дельты, своё подтверждение, статы 0x16
     for (const pl of players.values()) aoiStep(pl);

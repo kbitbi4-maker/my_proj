@@ -8,7 +8,7 @@
 const MMOD_PROTO = 1;
 // Версия шарда/клиента (один файл у обоих): шард шлёт её в приветствии 0x17 при входе, клиент показывает
 // предупреждение, если шард старее (например, на порту остался процесс со старым кодом — боя не будет).
-const MMOD_VER = '0.5.1';
+const MMOD_VER = '0.5.2';
 const MM = {
   INPUT: 0x01, ACT: 0x05,                                        // клиент -> сервер
   SELF: 0x10, DELTA: 0x11, SPAWN: 0x12, DESPAWN: 0x13, EVENT: 0x14,
@@ -150,7 +150,9 @@ function mmAngDec(v) { return v >= 255 ? null : (v / 255) * 2 * Math.PI; }
 function mmHpPct(hp, max) { return max > 0 ? mmCl(Math.round(hp * 100 / max), 0, 100) : 0; }
 function mmHpNib(pct) { return mmCl(Math.round(pct * 15 / 100), 0, 15); } // hp×4 бит для строя отряда (0..15)
 
-/* ---------- C→S 0x01: ввод (маска клавиш, прицел, флаги, seq) — 6 Б ---------- */
+/* ---------- C→S 0x01: ввод (маска клавиш, прицел, задержка обзора, seq) — 6 Б ---------- */
+// flags (он же lag) — оценка задержки обзора клиента в 1/100 с: RTT + задержка интерполяции чужих сущностей.
+// По ней шард перематывает позиции монстров при проверке попадания (лаг-компенсация удара героя, 0 — без неё).
 function mmInputPack(mask, aim, flags, seq) {
   mmWReset(MM.INPUT); mmWU8(mask); mmWU8(mmAngEnc(aim)); mmWU8(flags | 0); mmWU16(seq & 65535);
   return mmWOut();

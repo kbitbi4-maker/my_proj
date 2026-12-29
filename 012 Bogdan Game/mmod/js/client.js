@@ -11,20 +11,25 @@
 // запись seqHist[seq] — то же состояние, что и у шарда, при любой задержке и джиттере сети. По 0x10 (в нём
 // номер подтверждённого входа) расхождение считается от подтверждённого состояния с переигровкой своих
 // неподтверждённых шагов и гасится плавно (MMO_COR_T) — без телепортов и «откатов» (рывков).
-// СОГЛАСОВАНИЕ С МИРОМ (шард видит то же, что игрок): свой герой предсказан на «сейчас + задержка», поэтому
-// чужие сущности рисуются не с отставанием интерполяции, а «на сейчас» — точка шарда + экстраполяция её
-// скоростью на половину RTT (mmoStep, п.5). Шард со своей стороны ведёт ИИ монстров на предсказанную позицию
-// героя (переигровка очереди входов, kingdom.js) и шлёт дельты монстров рядом с игроком 6,7 Гц (K_LOD_MON).
+// МОДЕЛЬ СЕТИ (как Source/Dota 2): шард авторитетен, у клиента три независимых слоя:
+// 1) свой герой — предсказание движения по usercmd (выше): управление отзывается сразу при любом пинге;
+// 2) чужие герои и монстры — ИНТЕРПОЛЯЦИЯ по буферу точек шарда с задержкой (mmoStep п.5): мир рисуется на
+//    задержку интерполяции назад (≈2 интервала дельт), поэтому движение плавное при любом пинге и джиттере;
+// 3) свои действия (удар/умение/снаряд) — по ОТВЕТУ шарда (событие 0x14 CAST/HIT): шард обработал — увидели.
+// В входе (0x01) шлём задержку обзора (RTT + интерполяция) — по ней шард перематывает монстров при проверке
+// попадания (лаг-компенсация удара героя, kingdom.js): бьём по тому, что видели, а не по тому, что «сейчас».
 'use strict';
-const MMO_VERSION = '0.5.0';
+const MMO_VERSION = '0.5.1';
 const MMO_STEP_DT = 1 / 20;            // шаг предсказания = шаг тика шарда (K_TICK=20), один шаг на один вход
 const MMO_HERO_R = 0.3;                // радиус тела героя — как K_HERO_R шарда
 const MMO_SNAP_ERR = 1.25;             // ошибка предсказания (тайлы), после которой герой встаёт на позицию сервера
 const MMO_SYNC_EPS = 0.2;              // меньше — считаем квантованием позиции шарда (1/4 тайла)
 const MMO_COR_T = 0.12;                // с: постоянная сглаживания поправки позиции (визуально без рывка)
 const MMO_IN_MAX = 5;                  // максимум шагов предсказания за кадр (после паузы вкладки не копим долг)
-const MMO_ENT_TAU = 0.06;              // с: сглаживание позиции чужой сущности (цель — «сейчас» шарда, см. mmoStep п.5)
-const MMO_ENT_AGE_MAX = 0.4;           // с: предел экстраполяции сущности вперёд (защита от «улёта» по инерции)
+const MMO_ENT_DLY_MIN = 0.12;          // с: минимальная задержка интерполяции чужих сущностей (буфер точек шарда)
+const MMO_ENT_DLY_MAX = 0.6;           // с: максимум (медленные кольца LOD — сущность далеко/за экраном)
+const MMO_ENT_JUMP = 3.5;              // тайлов: скачок точки шарда (рывок умения/респавн) — не интерполируем
+const MMO_ENT_SMOOTH = 0.045;          // с: мягкое сглаживание отрисованной позиции (джиттер/поправки буфера)
 const MMO_F_OWN = 1, MMO_F_HERO = 2;   // флаги 0x12: своя сущность / герой (иначе монстр)
 const MMO_DIRS = ['down', 'up', 'left', 'right'];   // ракурсы: 0 вниз, 1 вверх, 2 влево, 3 вправо (kwDirOf)
 const MMO_SLOTS = ['basic', 'q', 'e', 'r'];         // слоты умений: 0 — обычная атака, 1..3 — Q/E/R
@@ -76,6 +81,7 @@ function mmoNew() {
     inAcc: 0, sendN: 0, actN: 0,
     t: 0, camX: 0, camY: 0, camSet: false, fps: 0,
     rtt: 0, rttMin: 0, rttN: 0,
+    entDly: 0.2,                       // с: задержка интерполяции чужих сущностей рядом (задержка обзора для шарда)
     bytesIn: 0, bytesOut: 0, pktIn: 0, pktOut: 0, bps: 0, _b0: 0, _sec: 0,
     syncN: 0, syncErr: 0, syncMax: 0, syncSnap: 0,
     saw: { self: 0, delta: 0, spawn: 0, despawn: 0, chunk: 0, event: 0, stats: 0, models: 0 },
@@ -234,10 +240,26 @@ function mmoChunkIn(o) {
 }
 
 // ---- сущности ----
+// Буфер точек шарда (snaps) — основа интерполяции чужих сущностей: каждая дельта кладёт точку со временем
+// приёма, рисуем на задержку dly (≈1,5 интервала дельт этой сущности) — плавно при любом пинге и джиттере.
 function mmoEntNew(o) {
   return { id: o.id, type: o.mtype, hero: !!(o.flags & MMO_F_HERO), x: o.x, y: o.y,
-           px: o.x, py: o.y, pt: mmo.t, vx: 0, vy: 0, intT: 0.25,   // точка шарда, её время и скорость (mmoStep п.5)
+           snaps: [{ t: mmo.t, x: o.x, y: o.y, dir: 0 }], intT: 0.15, dly: MMO_ENT_DLY_MIN,
            dir: 0, hp: o.hp, movT: 0, anim: 'idle', animT: 0, flip: false, flash: 0, atk: 0 };
+}
+// Новая точка шарда в буфер: интервал дельт (LOD кольца сущности) и потолок буфера. Шард шлёт дельты только
+// по изменению, поэтому после стоянки (или на первом пакете после спавна) приходит разрыв больше задержки
+// отрисовки — тогда перед новой точкой ставим «якорь» (прежняя позиция на задержку раньше), иначе интерполяция
+// прыгала бы в конец длинного отрезка.
+function mmoSnapPush(e, x, y, dir) {
+  const sn = e.snaps, last = sn[sn.length - 1];
+  const dtE = mmo.t - last.t;
+  if (dtE > 0.02 && dtE < 0.55) e.intT += (dtE - e.intT) * (dtE > e.intT ? 0.6 : 0.2);   // LOD-интервал дельт
+  if (dtE > e.dly * 1.1)
+    sn.push({ t: mmo.t - Math.min(0.55, Math.max(e.intT, e.dly)), x: last.x, y: last.y, dir: last.dir });
+  sn.push({ t: mmo.t, x: x, y: y, dir: dir | 0 });
+  while (sn.length > 2 && mmo.t - sn[0].t > 1.2) sn.shift();
+  if (sn.length > 24) sn.shift();
 }
 function mmoSelfDef() { return (typeof HERO_CLASSES === 'object' && HERO_CLASSES[mmo.cls]) || null; }
 function mmoEntDef(e) {                // строка таблицы «Ролевой» по типу сущности шарда (для спрайта)
@@ -386,9 +408,11 @@ function mmoEv(o) {
       rsfx.levelup();
       mmoFx({ kind: 'ring', x: s.x, y: s.y, r: 1.6, dur: 0.6, col: '#ffe66a' });
     }
-  } else if (k === MM_EV.CAST) {             // применение умения: анимация удара и полёт снаряда (визуал клиента)
-    if (own) { s.anim = 'attack'; s.animT = 0; s.atkT = 0.28; }
-    else if (e) { e.atk = 0.28; mmoOtherCastFx(e, v); }
+  } else if (k === MM_EV.CAST) {             // применение умения (ответ шарда): анимация удара и полёт снаряда
+    if (own) {
+      s.anim = 'attack'; s.animT = 0; s.atkT = 0.28;
+      mmoCastFx(mmoSkill(mmo.hero, MMO_SLOTS[v]), mmo.target);   // свой выстрел — по подтверждению шарда
+    } else if (e) { e.atk = 0.28; mmoOtherCastFx(e, v); }
   } else if (k === MM_EV.HEAL) {             // лечение
     if (own) mmoFloat(s.x, s.y, '+' + v, '#8fe6a0', 0.7);
     else if (e) mmoFloat(e.x, e.y, '+' + v, '#8fe6a0', 0.7);
@@ -501,16 +525,8 @@ function mmoRecv(u8) {
       p.x = d.x; p.y = d.y;
       const e = mmo.ents.get(d.id);
       if (!e) continue;
-      if (e.px !== d.x || e.py !== d.y) {                         // новая точка шарда: интервал LOD и скорость
-        const dtE = mmo.t - e.pt;
-        if (dtE > 0.03 && dtE < 2) {
-          e.intT += (Math.min(0.8, dtE) - e.intT) * 0.35;         // измеренный интервал дельт этой сущности
-          const nvx = (d.x - e.px) / dtE, nvy = (d.y - e.py) / dtE;
-          e.vx += (nvx - e.vx) * 0.7; e.vy += (nvy - e.vy) * 0.7; // сглаженная скорость (тайлы/с) — экстраполяция
-        }
-        e.px = d.x; e.py = d.y; e.pt = mmo.t;
-      }
-      e.dir = d.dir;
+      const lp = e.snaps[e.snaps.length - 1];                     // точка шарда в буфер интерполяции (mmoStep п.5)
+      if (lp.x !== d.x || lp.y !== d.y || lp.dir !== d.dir) mmoSnapPush(e, d.x, d.y, d.dir);
       if (d.hp >= 0) e.hp = d.hp;
     }
   } else if (t === MM.EVENT) {
@@ -635,7 +651,9 @@ function mmoMonShot(hx, hy) {
   mmoShotAdd(best.x, best.y, hx, hy, mmoEntDef(best).proj, (mmoEntDef(best).pspeed || 12) * 1.6, 0);
 }
 
-// Применить умение (slotI: 0 basic, 1 Q, 2 E, 3 R) по цели/цели кликом/прицелу; КД и мана предсказываются локально
+// Применить умение (slotI: 0 basic, 1 Q, 2 E, 3 R) по цели/цели кликом/прицелу. Шард обработает действие сам
+// (с задержкой сети) и пришлёт событие CAST/HIT — по нему клиент и рисует удар/снаряд (mmoEv). Здесь только
+// отправка 0x05 и локальный КД/мана как «заявка» (отказ шарда NOMANA сбрасывает КД — mmoEv).
 function mmoCast(slotI, tgtId) {
   const h = mmo.hero, s = mmo.self;
   if (!h || h.dead || mmo.menu || !s.ready) return false;
@@ -650,8 +668,6 @@ function mmoCast(slotI, tgtId) {
   if (sk.mp) h.mp = Math.max(0, h.mp - sk.mp);
   const instant = sk.kind === 'dash' || sk.kind === 'nova' || sk.kind === 'heal' || sk.kind === 'buff' || sk.kind === 'shield';
   h.cd[slot] = (sk.cd || h.def.basic.cd) / (instant ? 1 : ((h.stats && h.stats.aspd) || 1));
-  s.anim = 'attack'; s.animT = 0; s.atkT = 0.28;
-  mmoCastFx(sk, t);                                 // полёт стрелы/болта/огненного шара рисует клиент
   return true;
 }
 function mmoSelect(id) {                 // захват цели кликом по врагу / снятие (id = 0)
@@ -829,7 +845,9 @@ function mmoInputStep(aimA) {
   s.mask = mmo.menu ? 0 : mmoMoveMask();          // при открытой панели герой стоит
   s.seq = (s.seq + 1) & 65535;
   mmo.sentAt[s.seq & 255] = mmoNowMs();
-  if (mmoSend(mmInputPack(s.mask, aimA, 0, s.seq))) mmo.sendN++;
+  // задержка обзора клиента (RTT + интерполяция) → шард перематывает монстров при проверке попадания
+  const lag = Math.min(2.55, (mmo.rttMin || 0) / 1000 + mmo.entDly);
+  if (mmoSend(mmInputPack(s.mask, aimA, Math.round(lag * 100), s.seq))) mmo.sendN++;
   const mv = mmoMove(s.sx, s.sy, s.mask, s.speed, MMO_STEP_DT);
   if (mv) { s.sx = mv.x; s.sy = mv.y; }
   const i = s.seq & 127, r = mmo.seqHist[i] || (mmo.seqHist[i] = {});
@@ -894,28 +912,42 @@ function mmoStep(dt) {
   s.flip = s.dir === 2;
   // 4. Атака и умения по удержанию (ПРОБЕЛ / мышь / тач): цель кликом → ближайший враг в радиусе → прицел
   if (h && !h.dead && !mmo.menu) mmoAutoCast();
-  // 5. Чужие сущности — «на сейчас»: свой герой предсказан вперёд на задержку сети, поэтому монстры и чужие
-  //    герои рисуются не с отставанием интерполяции, а в момент «сейчас»: последняя точка шарда + её скорость ×
-  //    (возраст точки + половина RTT). Позиция подтягивается сглаживанием (MMO_ENT_TAU) без рывков; дальше
-  //    одного-двух интервалов дельт вперёд не заглядываем (стоит монстр — скорость гаснет, точка возвращается).
-  //    Так картинка боя совпадает с тем, что считает шард в момент нашего удара (и удары не уходят в молоко).
-  const lead = Math.min(0.35, (mmo.rttMin || 0) / 2000);
+  // 5. Чужие сущности — ИНТЕРПОЛЯЦИЯ по буферу точек шарда (как в Source/Dota 2): рисуем на задержку
+  //    интерполяции назад (≈1,4 интервала дельт этой сущности + запас на джиттер), поэтому перемещение плавное
+  //    при любом пинге. Вперёд не угадываем: буфер опустел — стоим на последней точке (шард шлёт дельты только
+  //    по изменению). Большие скачки (рывок/респавн) не размазываем. Задержка сущностей рядом (mmo.entDly)
+  //    уходит в вход — лаг-компенсация удара на шарде.
+  let nearDly = 0;
   for (const e of mmo.ents.values()) {
-    const tau = MMO_ENT_TAU;
-    let age = mmo.t - e.pt + lead + tau;                       // на сколько секунд вперёд экстраполируем
-    const ageMax = Math.min(MMO_ENT_AGE_MAX, e.intT * 1.5 + lead + tau);
-    if (age > ageMax) { age = ageMax; const dk = Math.exp(-dt / 0.1); e.vx *= dk; e.vy *= dk; }
-    else if (age < 0) age = 0;
-    const gx = e.px + e.vx * age, gy = e.py + e.vy * age;
-    const k = 1 - Math.exp(-dt / tau);
+    const want = Math.min(MMO_ENT_DLY_MAX, Math.max(MMO_ENT_DLY_MIN, e.intT * 1.4 + 0.05));
+    e.dly += (want - e.dly) * Math.min(1, dt * 1.5);
+    const rt = mmo.t - e.dly, sn = e.snaps;
+    let i = sn.length - 1;
+    while (i > 0 && sn[i].t > rt) i--;
+    const a = sn[i], b = sn[i + 1];
+    let gx = a.x, gy = a.y, gd = a.dir;
+    // rt между точками a и b — линейная интерполяция (буфер опустел — стоим на последней точке: шард шлёт
+    // дельты только по изменению, «догадки» вперёд давали рывки при возврате)
+    if (b) {
+      let k = (rt - a.t) / Math.max(0.001, b.t - a.t);
+      k = k < 0 ? 0 : (k > 1 ? 1 : k);
+      if (Math.hypot(b.x - a.x, b.y - a.y) <= MMO_ENT_JUMP) {
+        gx = a.x + (b.x - a.x) * k; gy = a.y + (b.y - a.y) * k;
+        gd = k >= 0.5 ? b.dir : a.dir;
+      }
+    }
     const px = e.x, py = e.y;
-    e.x += (gx - e.x) * k; e.y += (gy - e.y) * k;
+    const ks = 1 - Math.exp(-dt / MMO_ENT_SMOOTH);              // мягкое сглаживание: ровный ход и без рывков
+    e.x += (gx - e.x) * ks; e.y += (gy - e.y) * ks;
+    e.dir = gd;
+    if (!nearDly || want < nearDly) { if (Math.hypot(gx - s.x, gy - s.y) < 22) nearDly = want; }
     if (Math.abs(e.x - px) + Math.abs(e.y - py) > 0.0006) e.movT = 0.18;      // реально едет — кадр походки
     else if (e.movT > 0) e.movT = Math.max(0, e.movT - dt);
     e.anim = e.atk > 0 ? 'attack' : (e.movT > 0 ? 'walk' : 'idle');
     e.animT += dt;
     e.flip = e.dir === 2;
   }
+  mmo.entDly += ((nearDly || MMO_ENT_DLY_MIN) - mmo.entDly) * Math.min(1, dt);   // задержка обзора для шарда
   // 6. Подсказка F (объект с действием рядом) — 4 раза в секунду
   if (!(mmo.nearT > 0)) { mmo.nearT = 0.25; mmo.near = h && !h.dead ? mmoNearAct(s.x, s.y) : ''; }
   else mmo.nearT -= dt;

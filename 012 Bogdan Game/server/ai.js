@@ -8,8 +8,11 @@
 //   simulated (1) — игрок ближе K_MON_SIM_R чанков: шаг на каждый K_MON_SIM_T-й тик (2 Гц; в облегчённом режиме
 //                  стоп-крана 1 Гц) — блуждание у спавн-точки; вне AOI, поэтому шаг на K_DT (без «прыжков» сквозь стены);
 //   dormant   (0) — игроков рядом нет: сущность стоит на спавн-точке, живёт только таймер респавна.
-// Dead reckoning: цель пересчитывается раз в секунду (K_MON_TGT тиков), движение между пересчётами идёт по
-// сохранённой цели; при отклонении (застрял / ушёл за поводок K_MON_LEASH) — пересчёт сразу.
+// Цель (кому агриться) пересчитывается раз в секунду (K_MON_TGT тиков); точка подхода к живой цели — КАЖДЫЙ тик
+// active (chase): монстр идёт к герою непрерывно, без «залипания» на точке секундной давности. При отклонении
+// (застрял / ушёл за поводок K_MON_LEASH) — пересчёт цели сразу. ИИ видит только авторитетные позиции шарда
+// (ppos = pl.ent), предсказание клиента в него не подмешивается — монстры не «магнитятся» к герою игрока.
+// История позиций (K_MON_HIST тиков) — для лаг-компенсации удара героя (posAt, см. kingdom.js cast).
 // Бой: e.hpCur — настоящее HP (для пакетов — процент e.hp, как раньше), e.stun/e.slow — оглушение/замедление от
 // умений героя. Смерть — kill(e, t) (респавн у спавн-точки по таймеру), опыт/добычу выдаёт шард (kingdom.js).
 // Метрики — в kingdom.stats(): monN/monActive/monSim/monDorm/monMoves/monRepick/monResp.
@@ -25,6 +28,7 @@ const K_MON_LOD_T = 20;         // тиков между пересчётами 
 const K_MON_SIM_R = 6;          // чанков: дальше — dormant
 const K_MON_STUCK = 0.6;        // с без движения к цели → пересчёт цели (коррекция dead reckoning)
 const K_MON_RESPAWN = 20;       // с до респавна убитого монстра (встаёт у спавн-точки в dormant)
+const K_MON_HIST = 16;          // тиков истории позиций (0,8 с при 20 Гц) — лаг-компенсация удара героя
 
 const DEF_MON = { name: 'МОНСТР', hp: 40, dmg: 5, speed: 3, range: 1.25, keep: 4.2, kind: 'melee', atkCd: 1.5,
                   windup: 0.35, xp: 0, gold: 0, loot: null };
@@ -48,6 +52,7 @@ function aiCreate(opt) {
   for (let i = 0; i < MO.length; i++) defs[i] = MT[MO[i]] || DEF_MON;
   const mons = [];
   const st = { active: 0, sim: 0, dorm: 0, moves: 0, repick: 0, stuck: 0, resp: 0, aggroN: 0, wind: 0, hits: 0 };
+  let lastTick = 0;
 
   function defOf(e) { return defs[e.type - 16] || DEF_MON; }
 
@@ -57,8 +62,20 @@ function aiCreate(opt) {
     e.lod = 0; e.homeX = e.x; e.homeY = e.y; e.mhp = def.hp; e.hpCur = def.hp; e.spd = def.speed;
     e.tx = e.x; e.ty = e.y; e.wt = 0; e.stuckT = 0; e.aggro = 0; e.dead = 0; e.respawnT = 0;
     e.tpl = null; e.wind = 0; e.atkCd = 0; e.rec = 0; e.stun = 0; e.slow = 0;
+    e.hx = new Float32Array(K_MON_HIST); e.hy = new Float32Array(K_MON_HIST);   // история позиций (posAt)
+    e.hk = new Int32Array(K_MON_HIST); e.hk.fill(-1);
     mons.push(e);
     return e;
+  }
+
+  // Плавное преследование (active): точка подхода к живой цели пересчитывается каждый тик — монстр идёт к герою
+  // непрерывно (никаких «залипаний» на точке, взятой секунду назад); дальнобойные держат дистанцию keep
+  function chase(e, def, pl) {
+    const p = ppos(pl);
+    const keep = def.kind === 'ranged' ? (def.keep || 4.2) : Math.max(0.7, (def.range || 1.25) - 0.4);
+    const dx = p.x - e.x, dy = p.y - e.y;
+    if (dx * dx + dy * dy > keep * keep) { e.tx = p.x; e.ty = p.y; }        // сближение
+    else { e.tx = e.x; e.ty = e.y; }                                        // на дистанции удара — стоим и бьём
   }
 
   // Цель монстра (dead reckoning): агр — ближайший живой игрок в радиусе K_MON_AGGRO (идём к нему, дальнобойные —
@@ -76,11 +93,8 @@ function aiCreate(opt) {
       }
     }
     if (tgt) {
-      const p = ppos(tgt);
-      const keep = def.kind === 'ranged' ? (def.keep || 4.2) : Math.max(0.7, (def.range || 1.25) - 0.4);
       e.aggro = 1; st.aggroN++; e.tpl = tgt;
-      if (Math.sqrt(bd) > keep) { e.tx = p.x; e.ty = p.y; }        // сближение
-      else { e.tx = e.x; e.ty = e.y; }                             // на дистанции удара — стоим и бьём
+      chase(e, def, tgt);
       return;
     }
     e.aggro = 0; e.tpl = null;
@@ -143,6 +157,7 @@ function aiCreate(opt) {
         e.wind = def.windup || 0.35; e.atkCd = def.atkCd || 1.5; st.wind++;
         return;
       }
+      chase(e, def, pl);                                       // цель жива — точка подхода обновляется каждый тик
     }
     moveTo(e, dt);
     if (e.stuckT > K_MON_STUCK) { e.stuckT = 0; st.stuck++; pickTarget(e); }   // застрял — коррекция цели
@@ -190,6 +205,7 @@ function aiCreate(opt) {
 
   // Тик ИИ (вызывается из kingdom.step до AOI, чтобы дельты 0x11 ушли с новой позицией)
   function step(dt, tick) {
+    lastTick = tick;
     if (tick % K_MON_LOD_T === 0) lodUpdate();
     const simT = (opt.gov && opt.gov()) ? K_MON_SIM_T_LIGHT : K_MON_SIM_T;
     for (let i = 0; i < mons.length; i++) {
@@ -202,11 +218,25 @@ function aiCreate(opt) {
       }
       if (e.lod === 2) activeStep(e, dt, tick);
       else if (e.lod === 1 && (tick + e.id) % simT === 0) simStep(e, tick, dt);
+      const hi = tick & (K_MON_HIST - 1);        // история позиций (лаг-компенсация удара героя)
+      e.hx[hi] = e.x; e.hy[hi] = e.y; e.hk[hi] = tick;
     }
   }
 
   return {
     add: add, step: step, kill: kill, clear: clear, defOf: defOf,
+    // Позиция монстра back тиков назад (лаг-компенсация: удар героя считается по тому, что видел игрок)
+    posAt: function (e, back) {
+      if (!(back > 0) || !e.hk) return { x: e.x, y: e.y };
+      const want = lastTick - back;
+      let bx = e.x, by = e.y, bt = -1;
+      for (let i = 0; i < K_MON_HIST; i++) {
+        const t = e.hk[i];
+        if (t < 0 || t > want || t <= bt) continue;
+        bt = t; bx = e.hx[i]; by = e.hy[i];
+      }
+      return { x: bx, y: by };
+    },
     count: function () { return mons.length; },
     list: function () { return mons; },
     table: function () { return defs; },
@@ -217,6 +247,7 @@ function aiCreate(opt) {
 module.exports = {
   aiCreate: aiCreate, hash01: hash01, K_MON_AGGRO: K_MON_AGGRO, K_MON_LEASH: K_MON_LEASH, K_MON_TGT: K_MON_TGT,
   K_MON_SIM_T: K_MON_SIM_T, K_MON_SIM_T_LIGHT: K_MON_SIM_T_LIGHT, K_MON_SIM_R: K_MON_SIM_R,
-  K_MON_LOD_T: K_MON_LOD_T, K_MON_RESPAWN: K_MON_RESPAWN, K_MON_STUCK: K_MON_STUCK, K_MON_WANDER: K_MON_WANDER
+  K_MON_LOD_T: K_MON_LOD_T, K_MON_RESPAWN: K_MON_RESPAWN, K_MON_STUCK: K_MON_STUCK, K_MON_WANDER: K_MON_WANDER,
+  K_MON_HIST: K_MON_HIST
 };
 

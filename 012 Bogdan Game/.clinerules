@@ -24,9 +24,9 @@ mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ
                       /dev/info) + canvas 800x450; скрипты: common/{util,sprite,ui,audio,net-transport,mmod-bin}.js, rpg/js/core.js + модели «Ролевой»
                       (terrain/props/hero/mon/boss), rpg/js/{data,preset,party,world,render}.js, js/{client,touch,ui,render,dev/dev,main}.js
   js/client.js        MMO_VERSION, состояние mmo, mmoChunkIn (в т.ч. ЗАМЕНА чанка при повторном 0x15), mmoModelsApply (0x19), предсказание/сверка 0x10
-                      (номер входа в пакете 8-битный — сравнивается младший байт), чужие сущности «на сейчас» (точка шарда px/py/pt
-                      + скорость vx/vy → экстраполяция на RTT/2),
-                      снаряды/эффекты, бой по удержанию, mmoNearAct/mmSpend/mmCraft/mmPickAbil
+                      (номер входа в пакете 8-битный — сравнивается младший байт), чужие сущности — интерполяция по буферу точек шарда
+                      (e.snaps + e.dly, mmoSnapPush), свои действия — по событию 0x14 CAST; снаряды/эффекты, бой по удержанию,
+                      mmoNearAct/mmSpend/mmCraft/mmPickAbil
   js/touch.js         MMO_TOUCH (mv 124/322, aim 694/322, 8 кнопок Q E R УД F ГЕ УМ II), mmoTouchDown/Move/Up, mmoTouchStick/Vec, mmoTouchBtnAct/State/Reset
   js/ui.js            mmoDrawHud, панели mmoDrawPanelChar/Abil/Craft/Quests/Pause (кнопки «СЕРВЕР (ПУЛЬТ)» и «РЕДАКТОР» при живом dev)/Mouse/Settings,
                       mmoDrawMenus, mmoUiAct (~devEditor, srvWin), mmoDrawTouchUI/Stick, mmoBtn/mmoUiHot/mmoPanelBox
@@ -52,8 +52,10 @@ server/               ШАРД ММО на Node (без npm; шлёт бинар
                       applyAbilityPick, giveReward, doCraft, questCheck, lootCan, recipeHero, rpgHitR, tuneApply/Snapshot/GetVal/SetVal/Table)
   kingdom.js          kingdomCreate({map,store,mapFile}) → join/step/start/stop/stats/onStep/players/ents/mon/walkAt + dev (devMapJSON, applyMap,
                       devTuneSnap, devTuneApply, devModelSet, broadcastModels, modelsList); 20 Гц, kwMove/kwDirOf/kwWalkDecode/kwStepVec; modelSizes
-                      (size в «Ролевой» лежит на модели), tuneSet/tuneField/tuneRefresh (пересчёт живых монстров/героев + сброс sentH); spawnMapMons
-  ai.js               aiCreate({M,walkAt,move,dirOf,chUpd,ents,players,aoi,gov,hit}) → add/step/kill/CLEAR/defOf/count/list/table/stats — ИИ монстров (LOD)
+                      (size в «Ролевой» лежит на модели), tuneSet/tuneField/tuneRefresh (пересчёт живых монстров/героев + сброс sentH); spawnMapMons;
+                      лаг-компенсация удара героя (mpos/lagBack, pl.lagView, K_LAG_MAX)
+  ai.js               aiCreate({M,walkAt,move,dirOf,chUpd,ents,players,aoi,gov,hit}) → add/step/kill/CLEAR/defOf/count/list/table/stats/posAt — ИИ монстров (LOD),
+                      преследование цели каждый тик (chase), история позиций K_MON_HIST (posAt — перемотка для лаг-компенсации)
   dev.js              devCreate({kdom,dataDir,mapName,dev}) → handle(req,res), token (server/data/dev_token), mapFile, tuneFile, loadTune, reload;
                       HTTP /dev/info|map|tune|model|reload, CORS + OPTIONS, только 127.0.0.1/::1 и локальный Host, x-dev-token; запись файлов с .bak
   ws.js               wsListen({port,host,onConn,status,http,web}) — свой RFC 6455 (http+crypto), /status, хук http (dev-API),
@@ -85,7 +87,8 @@ rpg/                  БИБЛИОТЕКА «РОЛЕВОЙ» (её грузят
   models/             terrain/tile_*.js (void — walk:false!), props/prop_*.js (98 объектов, ПОРЯДОК КЛЮЧЕЙ = индекс в пакете 0x15!), hero_*, mon_* (+ *_hd, warrior2/3), boss_*
 test/                 mmod-check.js (протокол), server-check.js (шард, 10 ботов), server-load.js (150), server-ai.js (ИИ), server-fight.js (бой/прокачка),
                       server-dev.js (dev-API: токен, туннель, карта, таблицы, модели, файлы), server-agent.js (пульт: статус, старт/стоп/перезапуск,
-                      лог, токен, защита), mmod-client.js (headless клиент), mmod-dev.js (headless dev-режим)
+                      лог, токен, защита), mmod-client.js (headless клиент), mmod-ping.js (клиент при пинге 2×150 мс + джиттер),
+                      mmod-dev.js (headless dev-режим)
 MMO_PLAN.md           план ММО-масштабирования (цифры, архитектура, вехи S/D/M9–M12, промт для следующего чата)
 ```
 
@@ -114,7 +117,7 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
 - `common/mmod-bin.js`: `MM` (0x01 INPUT/0x05 ACT клиент→сервер; 0x10 SELF, 0x11 DELTA, 0x12 SPAWN, 0x13 DESPAWN, 0x14 EVENT, 0x15 CHUNK, 0x16 STATS, 0x17 CHAT,
   0x18 SQUAD, **0x19 MODELS** — сервер→клиент), `MM_ACT` (CAST/TARGET/USE/CRAFT/STAT/ABIL), `MM_EV` (HIT/KILL/HURT/DOWN/UP/LVL/CAST/HEAL/CRAFT/NOMANA/REST/QUEST/CHEST/FORGE),
   `MM_ST` (LVL..DOWN; SQ/SE/SR — умения; GW/GA — экипировка), `MM_ST_KIND` (HERO/LOOT/QUEST), `MMOD_VER` — версия шарда/клиента; приветствие 0x17 `mmChatPack(3,0,0,'MMO <ver>')`.
-  Размеры: ввод 6 Б, свой герой 10, дельта 7,5 Б (5,5 со сдвигом), спавн 10, деспавн 2, событие 6, статы 39, чат 62, отряд 25, модели 0x19 — запись `kind(1)+ix(1)+model(str)+size(2)+body(2)`
+  Размеры: ввод 6 Б (`flags` = задержка обзора клиента в 1/100 с — лаг-компенсация удара), свой герой 10, дельта 7,5 Б (5,5 со сдвигом), спавн 10, деспавн 2, событие 6, статы 39, чат 62, отряд 25, модели 0x19 — запись `kind(1)+ix(1)+model(str)+size(2)+body(2)`
   (17 записей ≈ 180 Б; шлётся при входе и после правок dev-режима).
 - Шард: тик 20 Гц; видимость — окно чанков 7×7 (`K_AOI=3`), ближнее 3×3 — каждые 2 тика (10 Гц), кольцо 2 — 5 тиков (4 Гц), кольцо 3 — 12 тиков (1,7 Гц), лимит `K_MAX_ENT=48`
   с гистерезисом `K_HYST=225`; `K_LOD=[2,5,12]`, `K_LOD_MON=[3,8,12]` (монстры рядом — 6,7 Гц: бой), `K_SELF_T=10`, `K_SAVE_T=100`, `K_HERO_DOWN=10`, `K_PARTY_R=8`, `K_IFRAMES=0.32`, `K_SLOTS=['basic','q','e','r']`, `K_IN_Q=12`.
@@ -122,9 +125,12 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
 - ВВОД как usercmd: очередь входов (`pl.qm/qs/qh/qt`, предел `K_IN_Q=12`), ровно один вход за тик той же `kwMove` с dt=1/20 → предсказание клиента (`seqHist`) совпадает шаг-в-шаг;
   `0x10` подтверждает `seq` (в пакете он 8-битный — `mmSelfPack` шлёт `seq & 255`, обе стороны сверяют младший байт); свой id — из `0x12` с `K_F_OWN`;
   позиции квантуются 1/4; дельты — int8-сдвиг от последней отправленной позиции.
-- ЛАГ-КОМПЕНСАЦИЯ БОЯ: `pl.pp` — предсказанная позиция героя (позиция шарда + переигровка НЕприменённых входов очереди той же `kwMove`/dt, шаг 2a `step()`);
-  это ровно то место, где героя видит его игрок. `aiCreate({ppos})` ведёт и бьёт монстров по `pl.pp` (pickTarget/стена удара/strike), события HURT/DOWN тоже
-  из `pl.pp`. Монстры рисуются клиентом «на сейчас» (экстраполяция на RTT/2) — удар героя на шарде считается по тем же позициям, что видел игрок.
+- СЕТЬ (модель Source/Dota 2): шард авторитетен — ИИ монстров видит только `pl.ent` (`ppos`), монстры преследуют цель каждый тик (`ai.js chase`,
+  без «залипания» на точке секундной давности); клиент предсказывает только своё движение; чужие сущности рисует интерполяцией по буферу точек
+  с задержкой; свои действия (анимация/снаряд/цифры) видит ответом шарда (0x14 CAST/HIT).
+- ЛАГ-КОМПЕНСАЦИЯ УДАРА ГЕРОЯ: клиент кладёт в `flags` пакета 0x01 задержку обзора (`rttMin/1000 + mmo.entDly`, 1/100 с) → шард держит `pl.lagView`
+  (≤`K_LAG_MAX=0.6` с) и в `cast()` перематывает монстров на `round(lagView*20)` тиков (`lagBack`/`mpos()`, `monAi.posAt(m,back)`, история
+  `K_MON_HIST=16`): попадание считается по тому, что видел игрок, а симуляция и ИИ остаются авторитетными.
 - Бой и прокачка: герой игрока — `heroNew` «Ролевой» (`heroInit/heroRecalc`, прогресс в хранилище); `doAct`: CAST (`castMelee/castShoot/castNova/castDash/castHeal/castBuff/castShield`),
   TARGET, USE (`nearProp`: костёр — отдых, кузница — панель крафта, сундук — золото+материал раз на игрока), CRAFT, STAT, ABIL; `hurtMonster` (благо ×1.5 по нежити, крит ×1.75, stun/slow),
   `killMon` → `ai.kill` + `rewardKill` (`withRg`), `hurtHero` (`heroMitigate`, щит, i-frames) → `heroDown`; падение 10 с → 60% HP; реген маны/HP; `syncStats` 0x16 раз в 3 тика (только изменившиеся записи).
@@ -135,15 +141,17 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
   heapMB/rssMB + `ver`, `pid`, `store`, `port`, `mapFile`, `tuneN`, `mapN`.
 
 ### Браузерный клиент `mmod/`
-- Константы (`js/client.js`): `MMO_VERSION`, `MMO_STEP_DT=1/20`, `MMO_SYNC_EPS=0.2`, `MMO_COR_T=0.12`, `MMO_IN_MAX=5`, `MMO_ENT_TAU=0.06`,
-  `MMO_ENT_AGE_MAX=0.4`, `MMO_HERO_R=0.3`, `MMO_SNAP_ERR=1.25`, `MMO_DIRS`, `MMO_SLOTS/MMO_SLOT_KEYS`,
+- Константы (`js/client.js`): `MMO_VERSION`, `MMO_STEP_DT=1/20`, `MMO_SYNC_EPS=0.2`, `MMO_COR_T=0.12`, `MMO_IN_MAX=5`, `MMO_ENT_DLY_MIN=0.12`,
+  `MMO_ENT_DLY_MAX=0.6`, `MMO_ENT_JUMP=3.5`, `MMO_ENT_SMOOTH=0.045`, `MMO_HERO_R=0.3`, `MMO_SNAP_ERR=1.25`, `MMO_DIRS`, `MMO_SLOTS/MMO_SLOT_KEYS`,
   `MMO_SLOT_BINDS/MMO_BIND_NAME` (назначение ЛКМ/ПКМ), `MMO_MAPS` (war 512², level2 256² — должна совпадать с `KM_MAP` сервера), `MMO_HERO_DOWN=10`.
 - Состояние `mmo`: hero/loot/quest/target/aim/held/mouse/mouseBind/touch/menu/btns/fx/floats/near/badPkts; `mmoConnect({url,id,name,cls,sk,map})`/`mmoClose`/`mmoSend`/`mmoAct`; `mmoRecv` (0x10..0x19);
   `mmoMapReset/mmoChunkIn` (чанк 0x15 → `map.cd` + объекты ленивой карты v3 + `mmoWalkAt` + миникарта; ПОВТОРНЫЙ чанк — замена: объекты его клеток удаляются и кладутся заново);
   `mmoModelsApply` (0x19 → `tuneSetVal` модель/размер/тело, скорость своего класса — `mmo.self.speed`); `mmoStep` (ввод 20 Гц фиксированным шагом `mmoInputStep`, `seqHist`, гашение `corX/corY`, автоатака/умения
-  по удержанию, подсказка F, метрики); чужие — «на сейчас»: последняя точка шарда (`e.px/py/pt`) + экстраполяция сглаженной скоростью
-  (`e.vx/vy`, оценка по дельтам) на `mmo.t - pt + mmo.rttMin/2000 + MMO_ENT_TAU`, сглаживание `MMO_ENT_TAU`, предел `MMO_ENT_AGE_MAX`,
-  скорость гаснет, когда дельт нет; снаряды рисует клиент (`mmo.shots`, `mmoShotAdd/Fan/Skill`, `mmoCastFx`, `mmoOtherCastFx`, `mmoMonShot`);
+  по удержанию, подсказка F, метрики); чужие сущности — ИНТЕРПОЛЯЦИЯ по буферу точек шарда (`e.snaps [{t,x,y,dir}]` + `e.dly`): рисуем момент
+  `rt = mmo.t - e.dly` (dly ≈ 1,4 интервала дельт + 0.05, `MMO_ENT_DLY_MIN..MAX`), линейная интерполяция между точками, разрыв больше dly —
+  «якорь» (прежняя позиция на задержку раньше, `mmoSnapPush`), скачок > `MMO_ENT_JUMP` не размазываем, буфер опустел — стоим (вперёд не угадываем),
+  мягкое сглаживание `MMO_ENT_SMOOTH`; `mmo.entDly` (задержка сущностей рядом) уходит в `flags` входа; свои удар/снаряд — по событию 0x14 CAST
+  (`mmoCast` только отправляет 0x05 и ставит КД/ману как заявку; снаряды `mmo.shots`, `mmoShotAdd/Fan/Skill`, `mmoCastFx`, `mmoOtherCastFx`, `mmoMonShot`);
   `mmoSyncSelf` (rewind + replay неподтверждённых шагов от позиции шарда; сверка по младшему байту `seq`).
 - `js/ui.js`: HUD (герой+HP/мана/опыт, умения, кошелёк, квест, счётчики мира, живая версия шарда; у прямого адреса — пометка «· ПРЯМО»), панели C/T/V/J/Esc/мышь/настройки; в паузе — кнопка «РЕДАКТОР (DEV)» при `mmodev.avail && tokenOk`.
 - `js/main.js`: `mmoInit/mmoFrame`; адрес шарда `?s=` → ПРЯМОЕ ПОДКЛЮЧЕНИЕ (`mmoPageOriginWs` — страница отдана шардом; галочка `#mmLocal` → `MMO_LOCAL_URL`) → `MMO_SHARD_DEF` → MQTT `mmo3/shard/bogdanmmo` → `MMO_LOCAL_URL`; `mmoLocalProbe` (`GET localhost:8088/status` → `#mmLocalSt`, ссылка `#mmLocalOpen` на страницу с шарда); лобби, ввод, тач; dev-хуки (`mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe`).
