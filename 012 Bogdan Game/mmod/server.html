@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ПУЛЬТ ШАРДА — MMO: Проклятие Безумного Короля</title>
+<style>
+  html, body { margin: 0; padding: 0; min-height: 100%; background: #070a10; color: #dfe9f2;
+    font-family: "Lucida Console", "Courier New", monospace; }
+  body { padding: 12px 14px 20px; box-sizing: border-box; }
+  #head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  #title { font-size: 16px; letter-spacing: 2px; color: #ffe66a; text-shadow: 2px 2px 0 #08101a; }
+  #ver { font-size: 10px; letter-spacing: 1px; color: #8fe6a0; }
+  #box { border: 3px solid #22303f; background: #0d141e; padding: 12px 14px; box-shadow: 0 0 0 3px #070a10; }
+  .big { font-size: 18px; letter-spacing: 2px; font-weight: bold; text-shadow: 2px 2px 0 #08101a; }
+  .big.on { color: #8fe6a0; }
+  .big.off { color: #e08f8f; }
+  .big.wait { color: #ffe66a; }
+  .sub { font-size: 10px; line-height: 15px; color: #9fb3c8; margin: 6px 0 10px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 14px; margin-bottom: 12px; }
+  .kv { display: flex; gap: 8px; font-size: 11px; border-bottom: 1px dashed #1c2836; padding-bottom: 3px; }
+  .kv b { flex: 0 0 150px; color: #7f95ae; font-weight: normal; font-size: 10px; letter-spacing: 1px; }
+  .kv span { color: #dfe9f2; }
+  #btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  button { font-family: inherit; font-size: 12px; letter-spacing: 1px; padding: 9px 12px; cursor: pointer;
+    color: #dfe9f2; background: #16222f; border: 3px solid #2c4a66; }
+  button:hover { border-color: #ffe66a; color: #ffe66a; }
+  button.go { color: #08101a; background: #8fe6a0; border-color: #2c6a3c; }
+  button.go:hover { background: #a8f2b4; color: #08101a; }
+  button.stop { color: #08101a; background: #e08f8f; border-color: #7a3b3b; }
+  button.stop:hover { background: #f0a5a5; color: #08101a; }
+  button.mini { font-size: 10px; padding: 4px 8px; border-width: 2px; }
+  a.btn { font-size: 10px; letter-spacing: 1px; padding: 4px 8px; text-decoration: none;
+    color: #dfe9f2; background: #16222f; border: 2px solid #2c4a66; }
+  a.btn:hover { border-color: #ffe66a; color: #ffe66a; }
+  #pubRow { display: none; font-size: 11px; color: #8fb8e8; margin-bottom: 6px; user-select: text; }
+  #tokRow { font-size: 11px; color: #9fb3c8; }
+  #tok { color: #ffe66a; user-select: text; }
+  #msg { min-height: 15px; font-size: 11px; color: #c9a24a; margin-top: 8px; }
+  #logBox { margin-top: 12px; border: 3px solid #22303f; background: #0a1119; }
+  #logHead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 10px; letter-spacing: 1px;
+    color: #7f95ae; padding: 6px 10px; background: #0d141e; border-bottom: 3px solid #22303f; }
+  #logHead label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+  #log { margin: 0; padding: 8px 10px; height: 290px; overflow: auto; font-family: inherit; font-size: 11px;
+    line-height: 15px; color: #c8d4e2; white-space: pre-wrap; word-break: break-word; user-select: text; }
+  .hint { margin-top: 10px; font-size: 10px; line-height: 15px; color: #5f7890; }
+  .hint b { color: #9fb3c8; }
+</style>
+</head>
+<body>
+<div id="head">
+  <div id="title">🖥 ПУЛЬТ ШАРДА</div>
+  <div id="ver">проверка пульта…</div>
+</div>
+<div id="box">
+  <div class="big wait" id="stBig">ПРОВЕРКА ПУЛЬТА…</div>
+  <div class="sub" id="stSub"></div>
+  <div id="grid">
+    <div class="kv"><b>ПУЛЬТ (АГЕНТ)</b><span id="kAgent">—</span></div>
+    <div class="kv"><b>ШАРД</b><span id="kShard">—</span></div>
+    <div class="kv"><b>ПОРТ / КАРТА</b><span id="kPort">—</span></div>
+    <div class="kv"><b>ИГРОКОВ</b><span id="kPl">—</span></div>
+    <div class="kv"><b>СУЩНОСТЕЙ</b><span id="kEnt">—</span></div>
+    <div class="kv"><b>ТИК (СРЕДНЕЕ / P95)</b><span id="kTick">—</span></div>
+    <div class="kv"><b>ТРАФИК</b><span id="kNet">—</span></div>
+    <div class="kv"><b>ПАМЯТЬ</b><span id="kMem">—</span></div>
+    <div class="kv"><b>ХРАНИЛИЩЕ / МОНСТРЫ</b><span id="kStore">—</span></div>
+  </div>
+  <div id="btns">
+    <button id="bLocal" class="go" title="node server/server.js: локальный шард с редакторами /dev/* (KM_DEV=1)">▶ ЗАПУСТИТЬ (ЛОКАЛЬНО, DEV)</button>
+    <button id="bPub" title="node server/pub.js: шард + туннель serveo, адрес объявляется в мини-MQTT">🌐 ЗАПУСТИТЬ + ТУННЕЛЬ</button>
+    <button id="bStop" class="stop" title="остановить шард (свой процесс или чужой на порту — по pid из /status)">■ ОСТАНОВИТЬ</button>
+    <button id="bRest" title="остановить и запустить снова в том же режиме">⟳ ПЕРЕЗАПУСК</button>
+    <a id="bStatus" class="btn" href="http://localhost:8088/status" target="_blank" rel="noopener">/status</a>
+  </div>
+  <div id="pubRow"></div>
+  <div id="tokRow">ТОКЕН /dev (редактор): <span id="tok">—</span> <button id="bTokCopy" class="mini">КОПИРОВАТЬ</button></div>
+  <div id="msg"></div>
+</div>
+<div id="logBox">
+  <div id="logHead">ЛОГ ШАРДА
+    <label><input type="checkbox" id="autoscroll" checked> прокрутка</label>
+    <label><input type="checkbox" id="paused"> пауза</label>
+    <button id="bLogClr" class="mini">ОЧИСТИТЬ ОКНО</button>
+  </div>
+  <pre id="log"></pre>
+</div>
+<div class="hint">Пульт — локальный агент <b>server/agent.js</b> (порт 8090): браузер сам процессы не запускает, он просит агента.
+  Запуск агента в консоли на этом ПК: <b>node server/agent.js</b>. Агент отвечает только локалхосту и страницам своего проекта,
+  POST требует заголовка <b>x-agent: 1</b>. Окно открывается кнопкой «СЕРВЕР» в лобби и в паузе игры; другой адрес пульта —
+  ссылкой: <b>server.html?agent=http://localhost:8090</b>. Шард, запущенный через <b>pub.js</b> (туннель), после «ОСТАНОВИТЬ»
+  поднимается снова — гасите его вместе с pub.js.</div>
+<script src="../common/util.js"></script>
+<script src="js/server.js"></script>
+</body>
+</html>

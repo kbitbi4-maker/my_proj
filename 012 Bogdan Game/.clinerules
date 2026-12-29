@@ -8,7 +8,8 @@
   (core/data/preset/party/world/ai/render, модели, карты) правятся в обеих копиях одинаково; `rpg/lib-list.js` — только здесь.
 - Стек: HTML+CSS+JS (ES6), Canvas 2D, без сборки и зависимостей; скрипты — обычные `<script src>` (общая глобальная область, БЕЗ ES-модулей).
 - Версии (в шапке итогового ответа одной строкой): `MMO_VERSION` (`mmod/js/client.js`), `MMOD_VER` (`common/mmod-bin.js` — версия шарда, шлётся в
-  приветствии 0x17), `RPG_VERSION` (`rpg/js/core.js` — версия библиотеки «Ролевой»), версия страницы входа в `index.html` (`#ver`).
+  приветствии 0x17), `AGENT_VER` (`server/agent.js` — пульт/серверное окно), `RPG_VERSION` (`rpg/js/core.js` — версия библиотеки «Ролевой»),
+  версия страницы входа в `index.html` (`#ver`).
 
 ## Структура (012)
 ```
@@ -25,11 +26,14 @@ mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ
   js/client.js        MMO_VERSION, состояние mmo, mmoChunkIn (в т.ч. ЗАМЕНА чанка при повторном 0x15), mmoModelsApply (0x19), предсказание/сверка 0x10,
                       снаряды/эффекты, бой по удержанию, mmoNearAct/mmSpend/mmCraft/mmPickAbil
   js/touch.js         MMO_TOUCH (mv 124/322, aim 694/322, 8 кнопок Q E R УД F ГЕ УМ II), mmoTouchDown/Move/Up, mmoTouchStick/Vec, mmoTouchBtnAct/State/Reset
-  js/ui.js            mmoDrawHud, панели mmoDrawPanelChar/Abil/Craft/Quests/Pause (кнопка «РЕДАКТОР» при живом dev)/Mouse/Settings, mmoDrawMenus, mmoUiAct
-                      (~devEditor), mmoDrawTouchUI/Stick, mmoBtn/mmoUiHot/mmoPanelBox
+  js/ui.js            mmoDrawHud, панели mmoDrawPanelChar/Abil/Craft/Quests/Pause (кнопки «СЕРВЕР (ПУЛЬТ)» и «РЕДАКТОР» при живом dev)/Mouse/Settings,
+                      mmoDrawMenus, mmoUiAct (~devEditor, srvWin), mmoDrawTouchUI/Stick, mmoBtn/mmoUiHot/mmoPanelBox
   js/render.js        mmoRender, mmoDrawShots, mmoDrawFx, mmoDrawHud→панели→тач, mmoDrawWait, mmoDrawTitle, mmoCamUpdate, mmoLeadRing, mmoTargetRing, mmoHpBar
   js/main.js          mmoInit/mmoFrame (кадр dev-режима вместо игры), адрес шарда (MMO_SHARD_DEF → MQTT-объявление → ws://localhost:8088/ws), лобби, ввод,
                       тач, колесо (кисть); хуки mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe
+  server.html/js      СЕРВЕРНОЕ ОКНО-ПУЛЬТ: mmod/server.html (состояние пульта/шарда, кнопки ЗАПУСТИТЬ(DEV)/+ТУННЕЛЬ/СТОП/ПЕРЕЗАПУСК, лог консоли,
+                      токен) + js/server.js (опрос /agent/status и /agent/log раз в 1 с, POST /agent/*) + js/srv.js (проба /agent/info → строка
+                      #mmoSrvSt в лобби, mmoSrvOpen → window.open('server.html?agent=…'), кнопки #mmSrvBtn/#mmSrvRow и пауза «СЕРВЕР»)
   js/dev/dev.js       DEV-РЕЖИМ: проба /dev/info, токен (localStorage mmo_devtok), ЛЕНИВАЯ загрузка js/dev/{editor,builder,charedit}.js, свой rg-совместимый
                       объект (map/keys/mouse/btns/t), меню (devmenu), «ПРИМЕНИТЬ» → POST /dev/map|tune, ввод (mmoDevKey/mmoDevPtr/mmoDevWheel), mmoDevExit
   js/dev/editor.js    dev-копия редактора уровней (кисти/палитры/штампы/слой/undo; «ПРИМЕНИТЬ НА ШАРД» → mmoDevApplyMap; edApply/edStartCam)
@@ -51,6 +55,11 @@ server/               ШАРД ММО на Node (без npm; шлёт бинар
   ws.js               wsListen({port,host,onConn,status,http}) — свой RFC 6455 (http+crypto), /status, хук http (dev-API)
   store.js            storeOpen(file) → {kind:'sqlite'|'json', get, put, count, close}
   bot.js / botrun.js  botCreate(kdom,…)/botNetCreate({url,map,…})/botStop, botWalkOf/botSpots; node server/botrun.js --bots=150 --sec=30 [--url=…] [--map=war] [--cluster]
+  agent.js            ПУЛЬТ ШАРДА (AGENT_VER 1.0.0; node server/agent.js, порт KM_AGENT_PORT=8090): agentCreate({port,agentPort,dataDir,map,origins})
+                      → handle(req,res), start/stop/restart (server.js с KM_DEV=1|0 ЛИБО pub.js), status (shard.run/our/pid/ver/st, pub — адрес
+                      туннеля из лога), logSince (кольцо 600 строк stdout+stderr шарда), token; GET /agent/info|status|log?since=N|token,
+                      POST /agent/start {mode:'local'|'pub',dev}|stop|restart; защита: локалхост + локальный Host, Origin (file://, локалхост,
+                      github.io проекта), POST — x-agent: 1
   pub.js              ВНЕШНИЙ ДОСТУП: шард (KM_DEV=0!) + ssh-туннель serveo + объявление адреса в MQTT
   server.js           node server/server.js (KM_PORT=8088, KM_MAP=war|level2, KM_DATA, KM_DEV=1|0, KM_TUNE, KM_MAP_FILE); приветствие 0x17 с версией,
                       /status с ver и pid, печать токена dev-режима, подхват tune.json и maps/<карта>.json с диска
@@ -69,7 +78,8 @@ rpg/                  БИБЛИОТЕКА «РОЛЕВОЙ» (её грузят
   maps/parts.js       35 префабов + хелперы; maps/arc.js buildArcMap; maps/level1..5.js; maps/war_data.js + maps/war.js (КАРТА ВОЙНЫ 512×512, 256 чанков)
   models/             terrain/tile_*.js (void — walk:false!), props/prop_*.js (98 объектов, ПОРЯДОК КЛЮЧЕЙ = индекс в пакете 0x15!), hero_*, mon_* (+ *_hd, warrior2/3), boss_*
 test/                 mmod-check.js (протокол), server-check.js (шард, 10 ботов), server-load.js (150), server-ai.js (ИИ), server-fight.js (бой/прокачка),
-                      server-dev.js (dev-API: токен, туннель, карта, таблицы, модели, файлы), mmod-client.js (headless клиент), mmod-dev.js (headless dev-режим)
+                      server-dev.js (dev-API: токен, туннель, карта, таблицы, модели, файлы), server-agent.js (пульт: статус, старт/стоп/перезапуск,
+                      лог, токен, защита), mmod-client.js (headless клиент), mmod-dev.js (headless dev-режим)
 MMO_PLAN.md           план ММО-масштабирования (цифры, архитектура, вехи S/D/M9–M12, промт для следующего чата)
 ```
 
@@ -137,11 +147,26 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
 - Клиент: проба `/dev/info` при открытии лобби; кнопка «РЕДАКТОР» (лобби `#mmoDev`, пауза) видна при живом dev; вход — `mmoDevEnter` (спросить токен, если не принят, `GET /dev/map`, ленивая загрузка `js/dev/*`);
   свой `rg`-объект (map/keys/mouse/btns/t), экраны `devmenu | editor | build | charedit`, «ПРИМЕНИТЬ НА ШАРД» → `POST /dev/map|tune`, Esc — назад/выход; выход возвращает игру (обычный кадр).
 
+### Серверное окно (пульт шарда) — управление шардом из браузера
+- Браузер сам процессы не запускает → между ним и шардом локальный агент `server/agent.js`: `node server/agent.js` (порт 8090, `KM_AGENT_PORT`).
+  `GET /agent/info|status` (состояние пульта и шарда + полный `/status` шарда в `shard.st`), `GET /agent/log?since=N` (кольцо 600 строк консоли шарда),
+  `GET /agent/token` (dev-токен), `POST /agent/start {mode:'local'|'pub', dev}` (`local` — `server.js` с `KM_DEV=1`, `pub` — `pub.js` с туннелем),
+  `POST /agent/stop` (свой процесс; чужой на порту — по `pid` из `/status`), `POST /agent/restart`. Защита: локалхост + локальный `Host`,
+  `Origin` (file://, локалхост, github.io проекта), POST — заголовок `x-agent: 1`; CORS + `Access-Control-Allow-Private-Network` для локальной сети.
+- Окно `mmod/server.html` (+ `js/server.js`): «ШАРД РАБОТАЕТ / НЕ ЗАПУЩЕН», агент (ver, pid, uptime), шард (pid, uptime, режим, dev), порт/карта,
+  игроки, сущности (монстры active/sim/dorm), тик avg/p95, трафик, память, хранилище, адрес туннеля `wss://…` из лога `pub.js`, кнопки
+  ЗАПУСТИТЬ (локально, DEV) / ЗАПУСТИТЬ + ТУННЕЛЬ / ОСТАНОВИТЬ / ПЕРЕЗАПУСК, живой лог (прокрутка/пауза/очистка окна), токен с «КОПИРОВАТЬ».
+  Без агента окно пишет «АГЕНТ (ПУЛЬТ) НЕ ЗАПУЩЕН» и команду запуска; адрес пульта — `?agent=<url>` или localStorage `mmo_agent`.
+- Клиент `js/srv.js`: `mmoAgentBase()`/`mmoAgentHttp`, `mmoSrvProbe` (раз в 4 с в лобби → строка `#mmoSrvSt`: пульт/шард/версия/pid/порт),
+  `mmoSrvOpen` → `window.open('server.html?agent=…', 'mmoSrvWin')`; кнопки: лобби `#mmSrvBtn` (в блоке `#mmoSrvBox`), строка «ШАРД» `#mmSrvRow`,
+  пауза — «🖥 СЕРВЕР (ПУЛЬТ)» (`srvWin` в `mmoUiAct`).
+
 ### Внешний доступ, запуск, вехи
 - `server/pub.js` — шард (`KM_DEV=0`) + ssh-туннель serveo (`KM_SUB=bogdanmmo`, ключ `server/data/serveo_key`, `KM_SSH_KEY`, `KM_TUNNEL_HOST`, `KM_PORT`, `KM_MAP`, `KM_DATA`, `KM_TOPIC`), объявление адреса в MQTT
   (`mmo3/shard/bogdanmmo`, `{url,map,t}`, retain 8 с), `shardPrepare` не даёт держать старый шард того же порта. Анонимный туннель живёт 10 минут; serveo показывает «Continue to Site» (WS идёт мимо).
 - `node server/server.js` — шард: `/ws?id=&name=&cls=(&sk=)`, приветствие 0x17, `/status` (ver, pid), `/dev/*` (KM_DEV=1), печать токена. **Старый процесс шарда держит старую логику — после правок `server/*` перезапустить**
-  (`taskkill /F /PID <pid из /status>` или `node server/pub.js` — сам завершит старый).
+  (`taskkill /F /PID <pid из /status>` или `node server/pub.js` — сам завершит старый); из браузера то же делают кнопки серверного окна (`server/agent.js`).
+  `node server/agent.js` — пульт (нужен, чтобы «СЕРВЕРНОЕ ОКНО» в лобби/паузе могло смотреть состояние шарда и запускать/гасить его).
 - Вехи: M1–M3 (карта v3, чанковый фасад), M4 (протокол), M5 (шард, 10 ботов), M6 (150 ботов), M7 (ИИ монстров), M8 (бой/прокачка на шарде) — сделаны;
   **S** (разделение 012/013, явный `rpg/lib-list.js`, развязка клиента от офлайн-кода, редакторы в `mmod/js/dev`, перенос UI-хелперов в `core.js`) — сделано;
   **D** (dev-режим: `/dev/*`, применение карты/таблиц/моделей на живой шард, 0x19, файлы с .bak, тесты `server-dev.js`/`mmod-dev.js`) — сделано.
@@ -174,13 +199,14 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
 ### Проверки и тесты: минимум, а не ритуал
 - По умолчанию после правки тесты НЕ запускаем (только если менялась логика/механика/протокол/шард/клиент или явно попросил пользователь). Максимум ОДНА проверка на задачу и один прогон:
   `node test/mmod-check.js` — протокол («Все проверки протокола ММО пройдены»); `node test/server-check.js` — шард (10 ботов, ~15 с); `node test/server-ai.js` — ИИ монстров (~5 с);
-  `node test/server-fight.js` — бой/прокачка (~10 с); `node test/server-dev.js` — dev-API (карта/таблицы/модели/токен, ~2 с); `node test/server-load.js` — 150 ботов;
+  `node test/server-fight.js` — бой/прокачка (~10 с); `node test/server-dev.js` — dev-API (карта/таблицы/модели/токен, ~2 с); `node test/server-agent.js` — пульт шарда (~10 с); `node test/server-load.js` — 150 ботов;
   `node test/mmod-client.js` — headless MMO-клиент (~4 с); `node test/mmod-dev.js` — headless dev-режим клиента (~1 с). Ручной прогон — `node server/botrun.js --bots=150 --sec=30`.
 - Правки комментариев, текстов UI без логики, README/`.clinerules`/`MMO_PLAN.md` — вообще без запусков. Не запускать повторные проверки «на всякий случай».
   Если проверка упала — чинить точечно по сообщению, не переписывать тест под сломанный код.
 
 ### Общие правила
 - ВЕРСИИ (держать синхронно, +1 после каждого фикса/апдейта): `MMO_VERSION` (`mmod/js/client.js`) — правки клиента; `MMOD_VER` (`common/mmod-bin.js`) — правки шарда/протокола;
+  `AGENT_VER` (`server/agent.js`) — правки пульта (серверного окна);
   `RPG_VERSION` (`rpg/js/core.js`) — правки библиотеки «Ролевой»; строка версий в `index.html` (`#ver`) — `MMO-клиент <MMO_VERSION> · шард <MMOD_VER> · библиотека «Ролевой» <RPG_VERSION>`.
 - В ИТОГОВОМ ОТВЕТЕ после правки кода в ШАПКЕ (первая строка) писать в ОДНОЙ строке: `MMO-клиент 0.x.x · ШАРД 0.x.x · библиотека «Ролевой» 1.x.x` (по факту).
 - ШАРД ММО: после правок `server/*` или `common/mmod-bin.js` — поднять `MMOD_VER`, ОБЯЗАТЕЛЬНО перезапустить шард (`taskkill /F /PID <pid из /status>` или `node server/pub.js` — сам делает это в `shardPrepare`)

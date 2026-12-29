@@ -215,6 +215,7 @@ function mmoLobbyOpen(msg) {
   mmoEl('mmMsg').textContent = msg || '';
   mmoTouchReset();
   if (typeof mmoDevProbe === 'function') mmoDevProbe();   // dev-API шарда рядом? (кнопка «РЕДАКТОР»)
+  if (typeof mmoSrvProbe === 'function') { mmoSrvProbe(); mmoSrvPoll(true); }   // пульт рядом? (строка «СЕРВЕР» в лобби)
 }
 function mmoGo() {
   const nm = (mmoEl('mmName').value || '').trim() || 'Герой';
@@ -436,6 +437,11 @@ function mmoInit() {
   mmoEl('mmGo').addEventListener('click', mmoGo);
   const devBtn = mmoEl('mmoDev');                // кнопка «РЕДАКТОР» — только при живом /dev/info шарда
   if (devBtn) devBtn.addEventListener('click', function () { if (typeof mmoDevEnter === 'function') mmoDevEnter(); });
+  const srvIds = ['mmSrvBtn', 'mmSrvRow'];       // кнопки «СЕРВЕР» (лобби и строка «ШАРД») — серверное окно-пульт шарда
+  for (let i = 0; i < srvIds.length; i++) {
+    const sb = mmoEl(srvIds[i]);
+    if (sb) sb.addEventListener('click', function () { if (typeof mmoSrvOpen === 'function') mmoSrvOpen(); });
+  }
   canvas.addEventListener('wheel', function (e) {
     if (typeof mmoDevWheel === 'function' && mmoDevWheel(e.deltaY || 0)) { if (e.preventDefault) e.preventDefault(); }
   }, { passive: false });

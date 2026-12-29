@@ -69,6 +69,14 @@
   }
   #mmGo:hover { background: #a8f2b4; }
   #mmMsg { margin-top: 9px; font-size: 11px; color: #e08f8f; min-height: 14px; line-height: 15px; }
+  #mmoSrvBox { margin-top: 10px; padding: 8px 10px; border: 2px solid #22303f; background: #0a1119; }
+  #mmoSrvSt { font-size: 10px; letter-spacing: 1px; color: #7f95ae; line-height: 15px; margin-bottom: 6px; }
+  #mmSrvBtn, #mmSrvRow {
+    width: 100%; font-family: inherit; font-size: 11px; letter-spacing: 1px; padding: 8px;
+    color: #dfe9f2; background: #16222f; border: 3px solid #2c4a66; cursor: pointer;
+  }
+  #mmSrvBtn:hover, #mmSrvRow:hover { border-color: #ffe66a; color: #ffe66a; }
+  #mmSrvRow { margin-top: 6px; font-size: 10px; padding: 6px; background: #101a25; border-width: 2px; }
   .hint { margin-top: 8px; font-size: 10px; color: #5f7890; line-height: 15px; }
   .hint b { color: #9fb3c8; }
 </style>
@@ -83,7 +91,8 @@
     <div class="sub">Онлайн-мир на шарде Node.js: земля, города и монстры приходят с сервера чанками 32×32,
       свой герой предсказывается локально и сверяется с подтверждениями сервера.</div>
     <label class="row" id="mmUrlRow">ШАРД (WEBSOCKET)
-      <input id="mmUrl" spellcheck="false" autocomplete="off" placeholder="wss://ваш-шард.serveousercontent.com/ws"></label>
+      <input id="mmUrl" spellcheck="false" autocomplete="off" placeholder="wss://ваш-шард.serveousercontent.com/ws">
+      <button id="mmSrvRow" type="button" title="серверное окно: состояние шарда, запуск/остановка, лог, токен (нужен пульт node server/agent.js)">🖥 СЕРВЕРНОЕ ОКНО (ПУЛЬТ)</button></label>
     <label class="row">ИМЯ ГЕРОЯ
       <input id="mmName" maxlength="24" spellcheck="false" autocomplete="off"></label>
     <label class="row">ГЕРОЙ</label>
@@ -92,11 +101,17 @@
     <label class="row">КАРТА ШАРДА <select id="mmMap"></select></label>
     <button id="mmGo" type="button">ИГРАТЬ</button>
     <button id="mmoDev" type="button" style="display:none;width:100%;margin-top:8px;font-family:inherit;font-size:12px;letter-spacing:1px;padding:9px;color:#08101a;background:#ffd24a;border:3px solid #7a5a10;cursor:pointer">⚒ РЕДАКТОР (DEV)</button>
+    <div id="mmoSrvBox">
+      <div id="mmoSrvSt">СЕРВЕР: проверяю пульт…</div>
+      <button id="mmSrvBtn" type="button" title="состояние шарда, кнопки запуска/остановки, лог консоли и токен (пульт: node server/agent.js)">🖥 СЕРВЕРНОЕ ОКНО (ПУЛЬТ)</button>
+    </div>
     <div id="mmMsg"></div>
     <div class="hint">Выберите героя и нажмите <b>ИГРАТЬ</b> — адрес шарда клиент находит сам: постоянные адреса
       <b>MMO_SHARD_DEF</b>, затем объявление живого туннеля в мини-MQTT (<b>MMO_SHARD_TOPIC</b>, его пишет <b>server/pub.js</b>).
       Шард молчит — клиент сам повторяет поиск каждые 15 с (обрыв связи в бою — переподключение через 2,5 с).<br>
       Свой шард: <b>node server/pub.js</b> — шард + туннель serveo; локально <b>node server/server.js</b> → <b>ws://localhost:8088/ws</b>.<br>
+      Состояние сервера и его запуск/остановка из браузера: <b>node server/agent.js</b> (пульт на 8090) → кнопка
+      <b>🖥 СЕРВЕРНОЕ ОКНО (ПУЛЬТ)</b> (состояние шарда, кнопки, лог консоли, токен редактора).<br>
       Другой адрес — ссылкой: <b>?s=хост</b> или в поле «ШАРД». Прогресс героя (уровень, статы, умения, экипировка,
       золото, квесты) хранится на шарде. Карта шарда должна совпадать с его KM_MAP.<br>
       В игре: <b>WASD/стрелки</b> — идти, <b>ПРОБЕЛ</b> — атака, <b>Q/E/R</b> — умения, клик по врагу — цель,
@@ -183,6 +198,8 @@
 <script src="js/render.js"></script>
 <!-- dev-режим: проба /dev/info шарда и ЛЕНИВАЯ загрузка редакторов (js/dev/editor.js|builder.js|charedit.js) -->
 <script src="js/dev/dev.js"></script>
+<!-- серверное окно: проба локального пульта шарда (server/agent.js) и его открытие -->
+<script src="js/srv.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
