@@ -100,8 +100,11 @@ server/                 ШАРД ММО на Node.js (без npm-зависим�
   bot.js              botCreate(kdom, {id,name,cls,x,y,r,ang}) + botNetCreate({url, map, ...}) + botStop(b) — in-process и сетевой
                       (WebSocket) клиент: круг, предсказание kwMove, сверка 0x10 (в сети — подтяжка), RTT по эху seq (b.ping),
                       байты по типам (b.byT); botWalkOf(M)/botSpots(M, walkAt, n, cluster) — проходимость и точки старта ботов
-  botrun.js           node server/botrun.js --bots=150 --sec=30 [--url=ws://host:8088] [--map=war] [--cluster] — нагрузочный
-                      прогон (in-process или по WebSocket), отчёт: трафик/тик/AOI/рассинхроны/RTT/heap, критерии M6, exit 1 при провале
+  botrun.js           node server/botrun.js --bots=150 --sec=30 [--url=ws://host:8088 | wss://<туннель>] [--map=war] [--cluster] —
+                      нагрузочный прогон (in-process или по WebSocket), отчёт: трафик/тик/AOI/рассинхроны/RTT/heap, критерии M6,
+                      exit 1 при провале; statusOf читает /status по http и https
+  pub.js              ВНЕШНИЙ ДОСТУП: node server/pub.js — шард + ssh-туннель serveo.net (-R 80:127.0.0.1:8088), печатает
+                      wss://<...>.serveousercontent.com (валидный TLS для страницы на GitHub Pages), переподключение туннеля
   server.js           запуск: node server/server.js (KM_PORT=8088, KM_MAP=war|level2, KM_DATA), ws://host:8088/ws?id=&name=&cls=
 MMO_PLAN.md             план ММО-масштабирования (9 королевств × 100–150 игроков): цифры, архитектура, вехи M1–M12, промт
 ```
@@ -556,6 +559,11 @@ M10 9 шардов + шлюз, handoff героя, межкоролевский 
 БРАУЗЕРНЫЙ MMO-КЛИЕНТ: папки `mmod/` ещё нет; протокол готов (`common/mmod-bin.js` + `server/ws.js`,
 `ws://host:8088/ws?id=&name=&cls=`). GitHub Pages — статика по https, поэтому со страницы GitHub клиент может
 подключиться только к `wss://` (TLS на шарде — M11; для теста с ноутбука — туннель с сертификатом или локальный вход).
+ВНЕШНИЙ ДОСТУП (сделано): `server/pub.js` — шард + ssh-туннель serveo.net → `wss://<...>.serveousercontent.com`
+(валидный TLS, годится для страницы на GitHub Pages; нужен клиент OpenSSH). Замер 3 ботов через туннель: RTT до тика
+253 мс (макс 318 — путь двойной: игрок → узел serveo → ssh → компьютер), без чанков 242 Б/с, 0 рассинхронов.
+Быстрый туннель Cloudflare не годится: `*.trycloudflare.com` отдаёт NXDOMAIN. GitHub Pages пинг не добавляет
+(с него только файлы страницы); низкий пинг в своём регионе — прямой wss (проброс 443 + сертификат) или VPS (M11).
 Стоп-краны: худший клиент >1,5 КБ/с (без статики чанков) или тик >8 мс → `gov=1` (LOD 3/5/10 + лимит 32), возврат через 3 с покоя;
 тик >33 мс → королевство в отдельный процесс; зона >3 КБ/с → лимит 32/инстансы.
 

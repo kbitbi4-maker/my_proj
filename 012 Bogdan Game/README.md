@@ -9,7 +9,7 @@ index.html      выбор режима (лаунчер)
 common/         общее: util.js sprite.js ui.js audio.js net-transport.js
 dino/           «ДИНО: Три Мира» — аркада (index.html + js/*)
 rpg/            «РОЛЕВАЯ» — action-RPG (index.html + js/* + models/* + maps/*)
-server/         шард ММО на Node.js (без npm-зависимостей): ws.js kingdom.js rpg-map.js store.js bot.js server.js
+server/         шард ММО на Node.js (без npm-зависимостей): ws.js kingdom.js rpg-map.js store.js bot.js ai.js server.js pub.js
 test/           автопроверки в Node
 ```
 
@@ -127,3 +127,16 @@ node test/balance-sim.js      # бот-симулятор баланса «ДИ�
 node test/render-frames.js    # кадры «ДИНО» в PNG -> test/frames/
 node test/rpg-check.js        # «Ролевая»: модели, карта, бой, уровни, крафт, квесты, босс, редакторы
 ```
+
+## Шард ММО: игра по сети с внешних устройств
+```bash
+node server/server.js        # шард: ws://host:8088/ws?id=&name=&cls=, статус http://host:8088/status
+node server/pub.js           # шард + ssh-туннель serveo.net -> печатает публичный wss://<...>.serveousercontent.com
+node server/botrun.js --bots=3 --sec=10 --url=wss://<...>   # проверка внешнего подключения ботами (RTT, трафик)
+```
+Страница игры на GitHub Pages идёт по https, поэтому браузер пускает только `wss://` с валидным сертификатом —
+туннель из `pub.js` даёт такой адрес без аккаунта и настроек роутера (нужен клиент OpenSSH, в Windows это
+«Возможности Windows → Клиент OpenSSH»). Цена — лишний узел в пути: замер на 3 ботах дал RTT до тика 253 мс (макс 318).
+Низкий пинг в своём регионе даёт прямое подключение (проброс порта 443 + сертификат) или шард на VPS (веха M11).
+Сам GitHub Pages пинг не портит: с него грузятся только файлы страницы, игровой трафик идёт напрямую к шарду.
+Авторизации у шарда пока нет — адрес туннеля случаен и живёт, пока запущен `pub.js`.

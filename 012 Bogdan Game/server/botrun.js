@@ -118,7 +118,8 @@ function statusOf(url) {
     let u;
     try { u = new URL(url.replace(/^ws/, 'http')); } catch (e) { resolve(null); return; }
     u.pathname = '/status'; u.search = '';
-    const req = require('http').get(u, function (res) {
+    const mod = u.protocol === 'https:' ? require('https') : require('http');   // внешний шард за туннелем — wss/https
+    const req = mod.get(u, function (res) {
       let s = '';
       res.on('data', function (c) { s += c; });
       res.on('end', function () { let o = null; try { o = JSON.parse(s); } catch (e) { o = null; } resolve(o); });
