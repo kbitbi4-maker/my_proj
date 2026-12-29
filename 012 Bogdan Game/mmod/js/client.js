@@ -41,6 +41,7 @@ function mmoNew() {
     phase: 'lobby',                    // 'lobby' (выбор шарда) | 'conn' (подключение) | 'play' (в мире)
     url: '', id: '', name: '', cls: 'warrior', sk: '', mapName: MMO_MAP_DEF,
     ws: null, open: false, err: '',
+    srvVer: '', hello: false, noHelloT: 0, stale: false,   // приветствие 0x17: версия шарда; нет 4 с — шард старого кода
     map: null,                         // ленивая карта v3 (rpg/js/world.js) — собирается из чанков 0x15
     chunks: new Map(),                 // ключ чанка 32×32 -> Uint8Array(1024) проходимости
     mini: null,                        // канва миникарты (2 px на тайл), чанки дорисовываются по 0x15
@@ -72,7 +73,7 @@ function mmoNew() {
     bytesIn: 0, bytesOut: 0, pktIn: 0, pktOut: 0, bps: 0, _b0: 0, _sec: 0,
     syncN: 0, syncErr: 0, syncMax: 0, syncSnap: 0,
     saw: { self: 0, delta: 0, spawn: 0, despawn: 0, chunk: 0, event: 0, stats: 0 },
-    oSelf: {}, oDel: {}, oSp: {}, oDe: {}, oCh: {}, oEv: {}, oIn: {}, oSt: {}
+    oSelf: {}, oDel: {}, oSp: {}, oDe: {}, oCh: {}, oEv: {}, oIn: {}, oSt: {}, oChat: {}
   };
 }
 
@@ -486,6 +487,14 @@ function mmoRecv(u8) {
     if (o.kind === MM_ST_KIND.HERO) mmoHeroApply(o);
     else if (o.kind === MM_ST_KIND.LOOT) mmoLootApply(o);
     else if (o.kind === MM_ST_KIND.QUEST) mmoQuestApply(o);
+  } else if (t === MM.CHAT) {
+    const o = mmChatUnpack(u8, mmo.oChat);
+    if (!o) return;
+    if (o.kind === 3 && o.text.indexOf('MMO ') === 0) {     // приветствие шарда: версия сервера
+      mmo.hello = true; mmo.srvVer = o.text.slice(4); mmo.stale = false;
+      if (mmo.srvVer !== MMOD_VER)
+        mmoSay('ВЕРСИЯ ШАРДА ' + mmo.srvVer + ' ≠ КЛИЕНТА ' + MMOD_VER + ' — ОБНОВИТЕ СТРАНИЦУ (CTRL+F5)', 5);
+    }
   }
 }
 
@@ -709,6 +718,8 @@ function mmoStep(dt) {
   mmoUpdateFx(dt);
   const s = mmo.self;
   if (mmo.phase !== 'play' || !s.ready) return;
+  // шард за 4 с не прислал приветствие с версией → на порту старый код (без боя): показать предупреждение в HUD
+  if (!mmo.hello) { mmo.noHelloT += dt; if (mmo.noHelloT > 4) mmo.stale = true; }
   const h = mmo.hero;
   // 0. Таймеры героя: предсказанные КД умений и анимация удара
   if (h) for (let i = 0; i < MMO_SLOTS.length; i++) { const sl = MMO_SLOTS[i]; if (h.cd[sl] > 0) h.cd[sl] = Math.max(0, h.cd[sl] - dt); }

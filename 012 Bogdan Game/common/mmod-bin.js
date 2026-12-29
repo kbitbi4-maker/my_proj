@@ -6,6 +6,9 @@
 // годен до следующего pack; длина пакета = mmW.i), чтение — через состояние mmR (mmR0 → mmRU8/mmRV…).
 // Файл — обычный <script src> (общая глобальная область), для Node отдаёт module.exports.
 const MMOD_PROTO = 1;
+// Версия шарда/клиента (один файл у обоих): шард шлёт её в приветствии 0x17 при входе, клиент показывает
+// предупреждение, если шард старее (например, на порту остался процесс со старым кодом — боя не будет).
+const MMOD_VER = '0.4.0';
 const MM = {
   INPUT: 0x01, ACT: 0x05,                                        // клиент -> сервер
   SELF: 0x10, DELTA: 0x11, SPAWN: 0x12, DESPAWN: 0x13, EVENT: 0x14,
@@ -399,7 +402,7 @@ function mmSquadUnpack(buf, out) {
 // ---- Node (сервер/тесты): те же функции через require ----
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    MMOD_PROTO: MMOD_PROTO, MM: MM, MM_ACT: MM_ACT, MM_EV: MM_EV, MM_ST: MM_ST, MM_ST_KIND: MM_ST_KIND,
+    MMOD_PROTO: MMOD_PROTO, MMOD_VER: MMOD_VER, MM: MM, MM_ACT: MM_ACT, MM_EV: MM_EV, MM_ST: MM_ST, MM_ST_KIND: MM_ST_KIND,
     MM_POS_K: MM_POS_K, MM_POS_MAX: MM_POS_MAX, MM_D_HP: MM_D_HP, MM_D_INST: MM_D_INST,
     mmW: mmW, mmR: mmR, mmWOut: mmWOut, mmPropIdx: mmPropIdx,
     mmPosEnc: mmPosEnc, mmPosDec: mmPosDec, mmAngEnc: mmAngEnc, mmAngDec: mmAngDec, mmHpPct: mmHpPct, mmHpNib: mmHpNib,

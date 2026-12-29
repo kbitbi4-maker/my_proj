@@ -82,6 +82,13 @@ function mmoDrawHud() {
     ctx.fillRect(RW / 2 - tw / 2, 100, tw, 20);
     text(mmo.msg, RW / 2, 104, 11, '#ffe66a', 'center');
   }
+  const warn = mmo.stale ? 'ШАРД СТАРОГО КОДА — ПЕРЕЗАПУСТИТЕ node server/pub.js'
+    : (mmo.hello && mmo.srvVer !== MMOD_VER ? 'ШАРД ' + mmo.srvVer + ' ≠ КЛИЕНТ ' + MMOD_VER + ' — CTRL+F5' : '');
+  if (warn) {
+    ctx.fillStyle = 'rgba(64,12,12,0.84)';
+    ctx.fillRect(RW / 2 - 164, 124, 328, 18);
+    text(warn, RW / 2, 128, 9, '#ff9a8a', 'center');
+  }
   if (mmo.near && !mmo.menu) text('[F] ' + mmo.near, RW / 2, RH - 104, 11, '#8fe6a0', 'center');
   if (h) {
     const slots = [{ k: 'basic', key: 'ПРОБЕЛ' }];
@@ -318,7 +325,7 @@ function mmoDrawPanelPause() {
   mmoBtn(x + 36, y + 220, w - 72, 26, 'НАСТРОЙКИ', 'openSettings', null, { size: 9 });
   mmoBtn(x + 36, y + 254, w - 72, 28, 'К ВЫБОРУ ГЕРОЯ (выход)', 'backLobby', null, { size: 9 });
   text('Онлайн-мир не встаёт на паузу — стоит только ваш герой', x + w / 2, y + h - 40, 7, '#7f95ae', 'center');
-  text('Карта: ' + ((MMO_MAPS[mmo.mapName] || {}).name || '—'), x + w / 2, y + h - 24, 8, '#7f95ae', 'center');
+  text('Карта: ' + ((MMO_MAPS[mmo.mapName] || {}).name || '—') + ' · шард ' + (mmo.srvVer || '—'), x + w / 2, y + h - 24, 8, '#7f95ae', 'center');
 }
 // Что делают кнопки мыши в бою (как в «Ролевой»): ЛКМ и ПКМ назначаются на автоатаку или умение (Q/E/R)
 function mmoDrawPanelMouse() {

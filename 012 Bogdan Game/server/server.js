@@ -7,6 +7,7 @@ const path = require('path');
 const K = require('./kingdom.js');
 const WS = require('./ws.js');
 const S = require('./store.js');
+const MMOD = require('../common/mmod-bin.js');
 
 const PORT = +(process.env.KM_PORT || 8088);
 const MAP = process.env.KM_MAP || 'war';
@@ -28,15 +29,20 @@ const server = WS.wsListen({
     });
     conn.onData = p.onData;
     conn.onClose = p.onClose;
+    conn.send(MMOD.mmChatPack(3, 0, 0, 'MMO ' + MMOD.MMOD_VER));   // приветствие: версия шарда (клиент сверяет и предупреждает)
     console.log('вход: ' + p.id + ' (' + conn.ip + '), игроков ' + kdom.players().size + ', сущностей ' + kdom.ents().size);
   },
   status: function () { return Object.assign({ store: store.kind, port: PORT }, kdom.stats()); }
 });
 server.on('error', function (e) {
-  console.error('порт ' + PORT + ' не открылся: ' + e.message);
+  if (e && e.code === 'EADDRINUSE')
+    console.error('порт ' + PORT + ' занят другим процессом (старый шард?) — запустите node server/pub.js (он сам завершит старый шард)');
+  else console.error('порт ' + PORT + ' не открылся: ' + e.message);
   process.exit(1);
 });
-server.on('listening', function () { console.log('шард слушает порт ' + PORT + ' (ws /ws, статус /status)'); });
+server.on('listening', function () {
+  console.log('шард слушает порт ' + PORT + ' (ws /ws, статус /status), версия ' + MMOD.MMOD_VER + ', pid ' + process.pid);
+});
 kdom.start();
 
 setInterval(function () {

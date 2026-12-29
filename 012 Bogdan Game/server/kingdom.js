@@ -872,7 +872,7 @@ function kingdomCreate(opt) {
     const ms = monAi.stats();
     const mu = process.memoryUsage();
     return {
-      map: opt.map || 'war', W: W, H: H, tick: tick, time: time, players: np, ents: ents.size,
+      map: opt.map || 'war', ver: MMOD.MMOD_VER || '', pid: process.pid, W: W, H: H, tick: tick, time: time, players: np, ents: ents.size,
       chunks: cdata.size, tickAvg: arr.length ? sum / arr.length : 0,
       tickP95: arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * 0.95))] : 0,
       tickMax: arr.length ? arr[arr.length - 1] : 0,

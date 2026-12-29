@@ -15,7 +15,8 @@
 'use strict';
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
+const { spawn, exec } = require('child_process');
+const MMOD = require('../common/mmod-bin.js');
 
 const PORT = +(process.env.KM_PORT || 8088);
 const TUN = process.env.KM_TUNNEL_HOST || 'serveo.net';
@@ -80,6 +81,60 @@ function shardStart() {
     if (stopped) return;
     console.log('шард завершился (код ' + c + '), перезапуск через 2 с');
     setTimeout(function () { if (!stopped) shardStart(); }, 2000);
+  });
+}
+
+// ---- ПОРТ ЗАНЯТ СТАРЫМ ШАРДОМ? Проверка перед запуском ----
+// Если на порту остался процесс с ПРЕЖНИМ кодом (например, запущенный до обновления), новый server.js не может
+// занять порт, а туннель годами ведёт к устаревшему шарду: игроки видят движение, но ни боя, ни маны нет.
+// Здесь такой шард распознаётся по /status (нет поля ver или другая версия) и завершается.
+function pidOnPort(cb) {                // pid слушающего процесс на PORT (netstat на Windows, lsof на остальных)
+  const cmd = process.platform === 'win32' ? 'netstat -ano -p tcp' : 'lsof -ti tcp:' + PORT;
+  exec(cmd, { timeout: 6000 }, function (err, out) {
+    let pid = 0;
+    if (out) {
+      if (process.platform === 'win32') {
+        const m = String(out).match(new RegExp(':' + PORT + '\\s+\\S+\\s+LISTENING\\s+(\\d+)', 'i'));
+        if (m) pid = +m[1];
+      } else {
+        const m = String(out).trim().match(/\d+/);
+        if (m) pid = +m[0];
+      }
+    }
+    cb(pid);
+  });
+}
+function shardStatus(cb) {              // /status шарда на порту (null — порт свободен или отвечает не шард)
+  let done = false;
+  const fin = function (v) { if (!done) { done = true; cb(v); } };
+  let req;
+  try {
+    req = require('http').get({ host: '127.0.0.1', port: PORT, path: '/status', timeout: 1500 }, function (res) {
+      let b = '';
+      res.setEncoding('utf8');
+      res.on('data', function (d) { b += d; });
+      res.on('end', function () { try { const j = JSON.parse(b); fin(j && j.W ? j : null); } catch (e) { fin(null); } });
+    });
+  } catch (e) { fin(null); return; }
+  req.on('timeout', function () { req.destroy(); fin(null); });
+  req.on('error', function () { fin(null); });
+}
+function shardPrepare() {               // запуск шарда с проверкой, что порт не держит СТАРЫЙ шард
+  shardStatus(function (st) {
+    if (!st) { shardStart(); return; }
+    if (st.ver === MMOD.MMOD_VER) {     // на порту уже этот же код — подключаем туннель к нему, второй шард не нужен
+      console.log('на порту ' + PORT + ' уже работает шард версии ' + st.ver + ' (pid ' + st.pid + ') — шард не запускаю, поднимаю только туннель');
+      return;
+    }
+    console.log('ВНИМАНИЕ: на порту ' + PORT + ' старый шард (' + (st.ver ? 'версия ' + st.ver : 'код без версии/боя') +
+      ', pid ' + (st.pid || '?') + ') — завершаю его и запускаю свежий ' + MMOD.MMOD_VER);
+    const kill = function (pid) {
+      if (!pid) { console.log('pid не найден — запускаю шард как есть (порт может остаться занят)'); shardStart(); return; }
+      exec((process.platform === 'win32' ? 'taskkill /F /PID ' : 'kill -9 ') + pid, function () {
+        setTimeout(shardStart, 600);
+      });
+    };
+    if (st.pid) kill(st.pid); else pidOnPort(kill);
   });
 }
 
@@ -158,7 +213,7 @@ function stop() {
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
 
-console.log('запуск: шард на порту ' + PORT + ' + туннель ' + TUN + ' …');
-shardStart();
+console.log('запуск: шард ' + MMOD.MMOD_VER + ' на порту ' + PORT + ' + туннель ' + TUN + ' …');
+shardPrepare();
 setInterval(mqPublish, 8000);            // адрес в объявлении обновляем (t = время) — клиент отбрасывает устаревшие
 setTimeout(tunnelStart, 2500);           // даём шарду подняться, чтобы первый же запрос через туннель прошёл
