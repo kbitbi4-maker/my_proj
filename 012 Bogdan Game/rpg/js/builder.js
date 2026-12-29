@@ -60,6 +60,8 @@ function builderStep(dt) {
     const lim = (map.w + map.h) * (TW / 2);
     bd.camX = clamp(bd.camX, -lim, lim);
     bd.camY = clamp(bd.camY, -lim / 2, lim);
+    const ct = isoToTile(bd.camX, bd.camY);   // v3-карта: поток чанков вокруг камеры (окно 3x3 + LRU)
+    mapEnsureAround(map, ct.x, ct.y);
   }
   if (!bd.camInit && map) { bd.camX = entSX(map.start); bd.camY = entSY(map.start) - 80; bd.camInit = true; }
   bd.hover = bdTileAt(rg.mouse.x, rg.mouse.y);

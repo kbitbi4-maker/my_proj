@@ -105,13 +105,13 @@ function findExitSpot(map, kind) {
       if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
       const x = Math.round(bx + dx), y = Math.round(by + dy);
       if (!mapIn(map, x, y) || !posFree(map, x, y)) continue;
-      const tid = map.tiles[y][x];
+      const tid = mapTileAt(map, x, y);
       if (tid === 'rock' || tid === 'water') continue;
       let ok = false;
       for (let q = 0; q < 4; q++) {
         const nx = x + nb[q][0], ny = y + nb[q][1];
         if (!mapIn(map, nx, ny)) continue;
-        const nt = map.tiles[ny][nx];
+        const nt = mapTileAt(map, nx, ny);
         if (kind === 'boat' ? ((tid === 'sand' || tid === 'shallow') && (nt === 'shallow' || nt === 'water'))
                              : (nt === 'rock' && tid !== 'sand')) ok = true;
       }
@@ -121,14 +121,35 @@ function findExitSpot(map, kind) {
     }
     if (best) break;
   }
-  if (!best && kind === 'boat') {                       // берега рядом нет — ищем ближайшие песок/отмель по всей карте
+  if (!best && kind === 'boat') {                       // берега рядом нет — ищем ближайшие песок/отмель (для v3 — по чанкам)
     let bd2 = 1e9;
-    for (let y = 1; y < map.h - 1; y++) for (let x = 1; x < map.w - 1; x++) {
-      const t = map.tiles[y][x];
-      if (t !== 'sand' && t !== 'shallow') continue;
-      if (!posFree(map, x, y)) continue;
-      const d = Math.hypot(x - bx, y - by);
-      if (d < bd2) { bd2 = d; best = { x: x, y: y }; }
+    if (map.chunked) {
+      const N = MAP_DCHUNK, cw = Math.ceil(map.w / N), chh = Math.ceil(map.h / N);
+      const b0x = Math.floor(bx / N), b0y = Math.floor(by / N);
+      for (let r = 0; r <= 12 && bd2 > r * N; r++) {          // кольца чанков от босса: дальше найденного не ищем
+        for (let cy = b0y - r; cy <= b0y + r; cy++) for (let cx = b0x - r; cx <= b0x + r; cx++) {
+          if (cx < 0 || cy < 0 || cx >= cw || cy >= chh) continue;
+          if (Math.max(Math.abs(cx - b0x), Math.abs(cy - b0y)) !== r) continue;
+          const rec = mapEnsureChunk(map, cx, cy);
+          if (!rec) continue;
+          for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+            const t = rec.tiles[j][i];
+            if (t !== 'sand' && t !== 'shallow') continue;
+            const x = cx * N + i, y = cy * N + j;
+            if (!mapIn(map, x, y) || !posFree(map, x, y)) continue;
+            const d = Math.hypot(x - bx, y - by);
+            if (d < bd2) { bd2 = d; best = { x: x, y: y }; }
+          }
+        }
+      }
+    } else {
+      for (let y = 1; y < map.h - 1; y++) for (let x = 1; x < map.w - 1; x++) {
+        const t = mapTileAt(map, x, y);
+        if (t !== 'sand' && t !== 'shallow') continue;
+        if (!posFree(map, x, y)) continue;
+        const d = Math.hypot(x - bx, y - by);
+        if (d < bd2) { bd2 = d; best = { x: x, y: y }; }
+      }
     }
   }
   if (!best) best = nearestFree(map, bx, by, 12);
@@ -141,8 +162,7 @@ function openExit() {
   const kind = rg.map.exitKind === 'boat' ? 'boat' : 'cliffPass';
   const p = findExitSpot(rg.map, kind === 'boat' ? 'boat' : 'cliff');
   const o = { k: kind, x: p.x, y: p.y };
-  rg.map.objects.push(o);
-  mapPropAdd(rg.map, o);                            // без сброса кэша земли (экран не мигает)
+  mapPropAdd(rg.map, o);                            // сам встанет в map.objects + дельта чанка (без мигания земли)
   rg.exit = o;
   rg.msg = (kind === 'boat' ? 'ЛОДКА У БЕРЕГА' : 'СКАЛЬНЫЙ ПРОХОД') + ' → ' + RPG_LEVELS[next].name + ' (F)';
   rg.msgT = 6;
@@ -172,11 +192,16 @@ function switchLeader() {
 // ---- Взаимодействие (F): костёр — отдых, кузница — крафт, сундук — добыча ----
 function nearProp(map, x, y, act) {
   let best = null, bd = 1.8;
-  for (let i = 0; i < map.objects.length; i++) {
-    const o = map.objects[i], def = RPG_PROPS[o.k];
-    if (!def || def.act !== act) continue;
-    const d = Math.hypot(o.x - x, o.y - y);
-    if (d < bd) { bd = d; best = o; }
+  const tx = Math.round(x), ty = Math.round(y);
+  for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {      // клетки вокруг героя (через фасад чанков)
+    const cell = mapCellObjs(map, tx + i, ty + j);
+    if (!cell) continue;
+    for (let k = 0; k < cell.length; k++) {
+      const o = cell[k], def = RPG_PROPS[o.k];
+      if (!def || def.act !== act || o.dead) continue;
+      const d = Math.hypot(o.x - x, o.y - y);
+      if (d < bd) { bd = d; best = o; }
+    }
   }
   return best;
 }
@@ -639,6 +664,13 @@ function rpgInit() {
       buildLevel2: typeof buildLevel2 === 'function' ? buildLevel2 : null,
       mapIn: mapIn, mapGet: mapGet, mapSet: mapSet, cellBlocked: cellBlocked, posFree: posFree, moveEnt: moveEnt,
       entSX: entSX, entSY: entSY, isoToTile: isoToTile, nearestFree: nearestFree,
+      // фасад чанков v3 (M2): тайлы/твёрдость/объекты/крыши, окно 3x3, LRU, дельта
+      mapTileAt: mapTileAt, mapTileSet: mapTileSet, mapSolidAt: mapSolidAt, mapCellObjs: mapCellObjs, mapRoofAt: mapRoofAt,
+      mapEnsureChunk: mapEnsureChunk, mapDropChunk: mapDropChunk, mapEnsureAround: mapEnsureAround,
+      mapQueryObjs: mapQueryObjs, mapPropAdd: mapPropAdd, mapPropGone: mapPropGone,
+      mapRoofGroupAt: mapRoofGroupAt, mapRoofSlopeAt: mapRoofSlopeAt, mapRoofPeakAt: mapRoofPeakAt,
+      mapChunkKey: mapChunkKey, MAP_DCHUNK: MAP_DCHUNK, MAP_CHUNK_KEEP: MAP_CHUNK_KEEP,
+      drawTerrainChunks: drawTerrainChunks,
       // бой и отряд
       runStart: runStart, openExit: openExit, nextArea: nextArea, findExitSpot: findExitSpot,
       abilChoices: abilChoices, applyAbilityPick: applyAbilityPick, abilityDef: abilityDef, heroSkill: heroSkill,

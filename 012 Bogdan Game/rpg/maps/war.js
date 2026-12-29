@@ -414,34 +414,23 @@ function warChunkObjs(cx, cy) {
   return out;
 }
 
-// ---- СБОРКА КАРТЫ ВОЙНЫ (фасад: сплошная карта из плана и чанков — для игры, тестов и редактора) ----
+// ---- СБОРКА КАРТЫ ВОЙНЫ (фасад: чанковая карта v3 из плана — сплошные массивы НЕ строятся) ----
 function buildWarMap() {
   const p = warPlan(), N = MAP_DCHUNK, W = p.W, H = p.H;
-  const m = mapNew(W, H);
+  const m = mapNewLazy(W, H);
   m.name = 'ВОЙНА ДВУХ КОРОЛЕВСТВ';
   m.exitKind = 'cliff';
   m.gen = 'war'; m.seed = p.seed;
   const cw = Math.ceil(W / N), ch = Math.ceil(H / N);
   for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
-    const s = mapRunDec(warChunkTiles(cx, cy));                 // тайлы чанка — как в формате v3
-    for (let j = 0; j < N; j++) {
-      const y = cy * N + j;
-      if (y >= H) break;
-      const row = m.tiles[y];
-      for (let i = 0; i < N; i++) {
-        const x = cx * N + i;
-        if (x >= W) break;
-        row[x] = TILE_LEGEND[s.charAt(j * N + i)] || 'void';
-      }
-    }
-    const objs = warChunkObjs(cx, cy);
+    const rle = warChunkTiles(cx, cy), objs = warChunkObjs(cx, cy);
     for (let i = 0; i < objs.length; i++) mapObjUnpack(objs[i], m);
+    m.cd[mapChunkKey(cx, cy)] = { cx: cx, cy: cy, rle: rle };
   }
   for (let i = 0; i < p.spawns.length; i++) {
     const s = p.spawns[i];
     m.spawns.push({ t: s.t, x: s.x, y: s.y, n: s.n || 1 });
   }
   m.start = { x: p.start.x, y: p.start.y };
-  mapRebuild(m);
   return m;
 }

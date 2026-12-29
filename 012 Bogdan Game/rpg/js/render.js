@@ -82,8 +82,8 @@ function propGeom(o, def, md, f, sx, sy, map) {
     // декор висит на стене: чем выше стена в этой клетке (o.h стены 1..4), тем выше поднят (уровень 1 → up)
     let lvl = propLvl(o);
     const mp = map || (typeof rg !== 'undefined' && rg ? rg.map : null);
-    if (mp && mp.ocells) {
-      const cell = mp.ocells[Math.round(o.y) * mp.w + Math.round(o.x)] || [];
+    if (mp) {
+      const cell = mapCellObjs(mp, o.x, o.y) || [];
       for (let i = 0; i < cell.length; i++) {
         const q = cell[i], qd = RPG_PROPS[q.k];
         if (q !== o && qd && qd.wall) { lvl = Math.max(lvl, propLvl(q)); break; }
@@ -99,13 +99,11 @@ function propGeom(o, def, md, f, sx, sy, map) {
     let hang = 0;                                // у свеса (eave) фартук свисает ниже плоскости ската
     if (def.roof) {
       const mp = map || (typeof rg !== 'undefined' && rg ? rg.map : null);
-      const sl = mp ? mapRoofSlope(mp) : null;
       const tj = Math.round(o.y), ti = Math.round(o.x);
-      const pkA = mp ? mapRoofPeak(mp) : null;                 // макс. скат группы: свес на верху стен, конёк выше
-      if (sl && ti >= 0 && tj >= 0 && ti < mp.w && tj < mp.h) {
-        const ci = tj * mp.w + ti, dd = sl[ci];
-        const pk = (pkA && pkA[ci]) || dd;
-        if (pk > dd) lift += (pk - dd) * (def.roofSlope || ROOF_SLOPE);
+      if (mp && ti >= 0 && tj >= 0 && ti < mp.w && tj < mp.h) {
+        const dd = mapRoofSlopeAt(mp, ti, tj);                 // скат клетки (0 — конёк, -1 — не крыша)
+        const pk = mapRoofPeakAt(mp, ti, tj) || dd;            // макс. скат группы: свес на верху стен, конёк выше
+        if (dd >= 0 && pk > dd) lift += (pk - dd) * (def.roofSlope || ROOF_SLOPE);
       }
       const baseH = (23 + (def.roofThk || 0)) * sc;            // высота арта без фартука свеса
       if (f.h > baseH) hang = f.h - baseH;
@@ -148,6 +146,8 @@ function drawMapObjects(map, t, vx, vy) {
   let n = 0;
   if (typeof vx === 'number') {
     n = mapQueryObjs(map, vx, vy, 260, 320, 460, list);
+  } else if (map.chunked) {                                 // v3-карта: объекты — по чанкам вокруг центра (0,0)
+    n = mapQueryObjs(map, 0, 0, 260, 320, 460, list);
   } else {
     const g = mapObjGrid(map);
     if (g) for (let i = 0; i < g.cells.length; i++) {
@@ -374,6 +374,7 @@ function renderPlay(dt) {
   ctx.fillStyle = '#070a0d';
   ctx.fillRect(0, 0, RW, RH);
   if (!map) return;
+  { const ct = isoToTile(rg.cam.x, rg.cam.y); mapEnsureAround(map, ct.x, ct.y); }   // v3: окно 3x3 чанка + LRU
   camUpdate(dt);
   let shx = 0, shy = 0;
   if (rg.shake > 0) { shx = (Math.random() - 0.5) * 14 * rg.shake; shy = (Math.random() - 0.5) * 14 * rg.shake; }
@@ -418,9 +419,8 @@ function renderPlay(dt) {
   if (lead) { leadSX = entSX(lead); leadSY = entSY(lead); }
   if (lead) {
     // герой ВНУТРИ здания (стоит на клетке под крышей) → крыша всего этого здания исчезает, видно помещение
-    const rgm = mapRoofGroups(map);
     const ltx = Math.round(lead.x), lty = Math.round(lead.y);
-    if (rgm && mapIn(map, ltx, lty)) hidRoofG = rgm[lty * map.w + ltx] || 0;
+    if (mapIn(map, ltx, lty)) hidRoofG = mapRoofGroupAt(map, ltx, lty) || 0;
   }
   for (let i = 0; i < list.length; i++) {
     const it = list[i];
@@ -429,8 +429,7 @@ function renderPlay(dt) {
       const md = RPG_MODELS[mid];
       if (!md) continue;
       if (it.def.roof && hidRoofG) {                              // крыша здания, внутри которого герой, не рисуется
-        const txi = Math.round(it.o.x), tyi = Math.round(it.o.y);
-        if (mapIn(map, txi, tyi) && map.roofG && map.roofG[tyi * map.w + txi] === hidRoofG) continue;
+        if (mapRoofGroupAt(map, Math.round(it.o.x), Math.round(it.o.y)) === hidRoofG) continue;
       }
       const f = rpgFrame(md, it.def.anim || 'idle', rg.t);
       const g = propGeom(it.o, it.def, md, f, it.sx, it.sy, map);

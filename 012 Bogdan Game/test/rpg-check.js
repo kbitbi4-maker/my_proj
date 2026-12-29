@@ -175,6 +175,76 @@ function runChecks() {
   let sameW = true;
   for (let y = 0; y < war.h && sameW; y += 7) for (let x = 0; x < war.w; x++) if (war.tiles[y][x] !== w3.tiles[y][x]) { sameW = false; break; }
   ok(sameW && w3.objects.length === war.objects.length, 'тайлы и объекты совпадают после round-trip v3 (' + w3.objects.length + ')');
+
+  /* ---------- 13. Чанковый поток v3 (M2): дельта-слой, крыши по окну, прогулка по 5120×5120 ---------- */
+  console.log('=== 13. Чанковый поток (M2): дельта и большая карта ===');
+  const propsD = D.RPG_PROPS;
+  const wl = D.mapFromJSON(JSON.parse(wtxt));
+  D.mapTileSet(wl, 100, 100, 'sand');
+  ok(D.mapTileAt(wl, 100, 100) === 'sand', 'mapTileSet пишет тайл в дельту — mapTileAt видит');
+  for (let i = 0; i < 64; i++) D.mapEnsureChunk(wl, 6 + (i % 8), 6 + ((i / 8) | 0));   // 64 чужих чанка — LRU выгружает старое
+  ok(!wl._cc[D.mapChunkKey(3, 3)], 'чанк (3,3) выгружен LRU');
+  ok(D.mapTileAt(wl, 100, 100) === 'sand', 'правка тайла пережила выгрузку чанка (дельта)');
+  const ob0 = wl.objects.find(function (o) { const d = propsD[o.k]; return d && (o.k === 'barrel' || o.k === 'pot' || o.k === 'grave'); });
+  if (ob0) {
+    const ox = Math.round(ob0.x), oy = Math.round(ob0.y), ccx = Math.floor(ox / 32), ccy = Math.floor(oy / 32);
+    D.mapEnsureChunk(wl, ccx, ccy);
+    const had = (D.mapCellObjs(wl, ox, oy) || []).indexOf(ob0) >= 0;
+    ob0.dead = true;
+    D.mapPropGone(wl, ob0);
+    const gone1 = !((D.mapCellObjs(wl, ox, oy) || []).indexOf(ob0) >= 0);
+    D.mapDropChunk(wl, ccx, ccy);
+    const gone2 = !((D.mapCellObjs(wl, ox, oy) || []).indexOf(ob0) >= 0);
+    ok(had && gone1 && gone2, 'mapPropGone: разрушенный объект убран и не вернулся после пересборки чанка');
+  }
+  const nb2o = { k: 'pot', x: 105, y: 105 };
+  D.mapPropAdd(wl, nb2o);
+  D.mapDropChunk(wl, 3, 3);
+  ok(wl.objects.indexOf(nb2o) >= 0 && (D.mapCellObjs(wl, 105, 105) || []).indexOf(nb2o) >= 0,
+    'mapPropAdd: объект в map.objects и в клетке (дельта пережила выгрузку чанка)');
+  const roofO = wl.objects.find(function (o) { const d = propsD[o.k]; return d && d.roof && d.ridge; });
+  if (roofO) {
+    const rx = Math.round(roofO.x), ry = Math.round(roofO.y);
+    ok(D.mapRoofAt(wl, rx, ry) === 1 && D.mapRoofGroupAt(wl, rx, ry) > 0 &&
+       D.mapRoofSlopeAt(wl, rx, ry) >= 0 && D.mapRoofPeakAt(wl, rx, ry) >= D.mapRoofSlopeAt(wl, rx, ry),
+      'крыши v3: клетка/группа/скат/подъём считаются по окну 3x3 чанка');
+  }
+  // Большая карта 5120x5120 = 160x160 чанков 32x32 (26,2 млн тайлов): храним только данные чанков
+  const bigData = { v: 3, name: 'СТРЕСС 5120', w: 5120, h: 5120, gen: 'test', seed: 7, chunks: [], spawns: [], boss: null, start: { x: 96, y: 96 } };
+  const B = Math.ceil(5120 / 32);
+  for (let cy = 0; cy < B; cy++) for (let cx = 0; cx < B; cx++) {
+    const objs = (cx % 8 === 4 && cy % 8 === 4) ? [['tree', cx * 32 + 16, cy * 32 + 16]] : [];
+    bigData.chunks.push([cx, cy, cy < 3 ? 'r1024' : 'g1024', objs]);
+  }
+  const big = D.mapFromJSON(bigData);
+  bigData.chunks.length = 0;
+  const mb = function (v) { return (v / 1048576).toFixed(1); };
+  const buf2 = [];
+  let maxChunks = 0, maxHeap = 0, bx2 = 96, by2 = 96, memMid = 0;
+  for (let i = 0; i < 4200; i++) {
+    bx2 += 1.2; by2 += 1.2;                                            // шаг ~1,2 тайла: из угла в угол карты
+    D.mapEnsureAround(big, bx2, by2);                                  // окно 3x3 чанка + LRU (как в playerUpdate)
+    D.cellBlocked(big, bx2 + 1.2, by2 + 1.2);
+    D.mapTileAt(big, bx2 + 2, by2 - 2);
+    D.mapSolidAt(big, bx2, by2);
+    D.mapCellObjs(big, bx2, by2);
+    D.mapQueryObjs(big, (bx2 - by2) * 32, (bx2 + by2) * 16 + 16, 220, 260, 380, buf2);
+    if (i % 8 === 0) D.drawTerrainChunks(big, (bx2 - by2) * 32, (bx2 + by2) * 16);
+    if (i % 100 === 0) {
+      const cn = Object.keys(big._cc).length;
+      if (cn > maxChunks) maxChunks = cn;
+      const hp = process.memoryUsage().heapUsed;
+      if (hp > maxHeap) maxHeap = hp;
+      if (i === 1000) memMid = hp;                                     // прогретая память (после сборки мусора V8)
+    }
+  }
+  if (typeof global.gc === 'function') global.gc();
+  const mem1 = process.memoryUsage().heapUsed;
+  ok(big.chunked === 1, '5120x5120: карта осталась чанковой (сплошные массивы не строились)');
+  ok(maxChunks <= D.MAP_CHUNK_KEEP, 'LRU чанков данных: максимум ' + maxChunks + ' (≤ ' + D.MAP_CHUNK_KEEP + ')');
+  ok(mem1 < 200 * 1048576, 'память после прогулки < 200 МБ: ' + mb(mem1) + ' МБ (пик ' + mb(maxHeap) + ' МБ)');
+  ok(mem1 - memMid < 40 * 1048576, 'память не растёт на прогулке: ' + mb(memMid) + ' → ' + mb(mem1) + ' МБ (+' + mb(mem1 - memMid) + ')');
+  ok(D.cellBlocked(big, 96, 96) === false && D.mapTileAt(big, 96, 96) === 'grass', 'фасад читает тайлы большой карты');
   
   console.log('----------------------------------------');
   console.log(failed ? ('ПРОВАЛЕНО: ' + failed) : 'Все проверки «Ролевой» пройдены.');

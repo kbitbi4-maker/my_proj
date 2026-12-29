@@ -63,6 +63,8 @@ function editorStep(dt) {
     const lim = (map.w + map.h) * (TW / 2);
     ed.camX = clamp(ed.camX, -lim, lim);
     ed.camY = clamp(ed.camY, -lim / 2, lim);
+    const ct = isoToTile(ed.camX, ed.camY);   // v3-карта: поток чанков вокруг камеры (окно 3x3 + LRU)
+    mapEnsureAround(map, ct.x, ct.y);
   }
   if (!ed.camInit && map) {
     ed.camX = entSX(map.start); ed.camY = entSY(map.start) - 40; ed.camInit = true;

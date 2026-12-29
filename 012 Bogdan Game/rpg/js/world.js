@@ -52,17 +52,19 @@ function mapNew(w, h) {
   return m;
 }
 function mapIn(m, x, y) { return x >= 0 && y >= 0 && x < m.w && y < m.h; }
-function mapGet(m, x, y) { x = Math.round(x); y = Math.round(y); return mapIn(m, x, y) ? m.tiles[y][x] : 'void'; }
-function mapSet(m, x, y, id) {
-  x = Math.round(x); y = Math.round(y);
-  if (!mapIn(m, x, y)) return;
-  m.tiles[y][x] = id;
-  m.dirty = true;
-}
+function mapGet(m, x, y) { return mapTileAt(m, x, y); }
+function mapSet(m, x, y, id) { mapTileSet(m, x, y, id); }
 // Пересчёт «твёрдых» клеток под объектами (дом, дерево, стена...) и сброс кэшей отрисовки.
 // map.ocells — быстрый поиск объекта по тайлу (снаряды/разрушаемые объекты): клетки хранят ссылки на объекты.
 function mapRebuild(map) {
-  if (map.chunked) mapEnsureAll(map);            // v3-карта: сперва собрать сплошные массивы из чанков
+  if (map.chunked) {                             // v3-карта: сплошные массивы НЕ строим — чанки пересоберутся по требованию
+    map._cc = null; map._ccN = 0; map._oi = null; map._rf = null; map._rfKey = -1;
+    map.canvas = null; map.chunks = null; map.mini = null; map._cb = null; map._chunkN = 0;
+    map._og = null; map._ogKey = -1; map._roofKey = -1; map._slopeKey = -1; map._peakKey = -1;
+    map.cacheKey = (map.cacheKey || 0) + 1;
+    map.dirty = false;
+    return;
+  }
   map.solid = [];
   for (let y = 0; y < map.h; y++) {
     const row = [];
@@ -106,13 +108,12 @@ function mapRebuild(map) {
 // Сброс состояния объектов перед новым забегом (разрушенные — снова целы, сундуки закрыты)
 function mapResetProps(map) {
   (map.objects || []).forEach(function (o) { delete o.dead; delete o.hp; });
+  if (map.deltas) for (const k in map.deltas) { if (map.deltas[k]) map.deltas[k].gone = null; }   // дельта: разрушенные снова целы
   mapRebuild(map);
 }
-// Объект в клетке (живой, из списка ocells)
+// Объект в клетке (живой, из списка ocells — через фасад чанков)
 function propInCell(map, x, y) {
-  const tx = Math.round(x), ty = Math.round(y);
-  if (!mapIn(map, tx, ty) || !map.ocells) return null;
-  const cell = map.ocells[ty * map.w + tx];
+  const cell = mapCellObjs(map, x, y);
   if (cell) for (let i = 0; i < cell.length; i++) if (!cell[i].dead) return cell[i];
   return null;
 }
@@ -121,10 +122,10 @@ function propInCell(map, x, y) {
 function shotBlocked(map, x, y) {
   const tx = Math.round(x), ty = Math.round(y);
   if (!mapIn(map, tx, ty)) return { prop: null, tile: true };
-  const tid = map.tiles[ty][tx], td = RPG_TILES[tid];
+  const tid = mapTileAt(map, tx, ty), td = RPG_TILES[tid];
   if (!td) return { prop: null, tile: true };
   if (td.walk === false && !td.shot) return { prop: null, tile: true };
-  const cell = map.ocells ? map.ocells[ty * map.w + tx] : null;
+  const cell = mapCellObjs(map, tx, ty);
   if (cell) {
     for (let i = 0; i < cell.length; i++) {
       const o = cell[i];
@@ -183,16 +184,40 @@ function mapPropTouch(map, o, def) {
     }
   }
 }
-// Объект разрушен (dead): убрать из клеток, «твёрдости» и индекса — без mapRebuild (земля не перерисовывается)
+// Объект разрушен/открыт (dead): убрать из клеток, «твёрдости» и индекса — без mapRebuild (земля не перерисовывается)
 function mapPropGone(map, o) {
   const def = RPG_PROPS[o.k];
-  if (!map || !def || !map.ocells) return;
+  if (!map || !def) return;
+  if (map.chunked) {                                // v3: пишем в дельту чанка — правка переживёт выгрузку чанка
+    const N = MAP_DCHUNK, cx = Math.floor(Math.round(o.x) / N), cy = Math.floor(Math.round(o.y) / N);
+    const dl = mapDelta(map, cx, cy);
+    if (dl.gone) { if (dl.gone.indexOf(o) < 0) dl.gone.push(o); } else dl.gone = [o];
+    mapChunksTouch(map, o, def);                    // загруженные чанки объекта пересоберутся без него
+    map.cacheKey = (map.cacheKey || 0) + 1;
+    map._rf = null; map._rfKey = -1;
+    return;
+  }
+  if (!map.ocells) return;
   mapPropTouch(map, o, def);
 }
-// Объект добавлен в готовую карту (лодка/проход после босса) — тоже без сброса кэша земли
+// Объект добавлен в готовую карту (лодка/проход после босса): сам встаёт в map.objects + дельта чанка (v3)
 function mapPropAdd(map, o) {
   const def = RPG_PROPS[o.k];
-  if (!map || !def || !map.ocells) { mapRebuild(map); return; }
+  if (!map || !def) { mapRebuild(map); return; }
+  if (map.objects && map.objects.indexOf(o) < 0) map.objects.push(o);
+  if (map.chunked) {
+    const N = MAP_DCHUNK, cx = Math.floor(Math.round(o.x) / N), cy = Math.floor(Math.round(o.y) / N);
+    const dl = mapDelta(map, cx, cy);
+    if (dl.add) { if (dl.add.indexOf(o) < 0) dl.add.push(o); } else dl.add = [o];
+    const idx = mapObjIndex(map), key = mapChunkKey(cx, cy);
+    const l = idx[key] || (idx[key] = []);
+    if (l.indexOf(o) < 0) l.push(o);
+    mapChunksTouch(map, o, def);
+    map.cacheKey = (map.cacheKey || 0) + 1;
+    map._rf = null; map._rfKey = -1;
+    return;
+  }
+  if (!map.ocells) { mapRebuild(map); return; }
   const ti = Math.round(o.x), tj = Math.round(o.y);
   if (mapIn(map, ti, tj)) {
     const ci = tj * map.w + ti;
@@ -238,13 +263,13 @@ function damageProp(o, dmg) {
   return true;
 }
 
-// ---- Проходимость: тайл (RPG_TILES[id].walk) + объекты (map.solid) ----
+// ---- Проходимость: тайл (RPG_TILES[id].walk) + объекты (mapSolidAt) ----
 function tileWalk(id) { const t = RPG_TILES[id]; return !t || t.walk !== false; }
 function cellBlocked(map, x, y) {
   const tx = Math.round(x), ty = Math.round(y);
   if (!mapIn(map, tx, ty)) return true;
-  if (!tileWalk(map.tiles[ty][tx])) return true;
-  return !!(map.solid[ty] && map.solid[ty][tx]);
+  if (!tileWalk(mapTileAt(map, tx, ty))) return true;
+  return mapSolidAt(map, tx, ty);
 }
 function posFree(map, x, y, r) {
   r = r || 0.3;
@@ -278,6 +303,7 @@ function entSY(e) { return (e.x + e.y) * (TH / 2) + TH / 2; }
 // В кадр попадают только объекты видимых клеток (≈1 тыс. из 33 тыс. на большой карте); экранные координаты
 // и порядок отрисовки считаются ОДИН раз на версию карты (map.cacheKey) — в кадре нет обхода всей карты,
 // нет аллокаций на каждый объект (меньше мусора для сборщика → нет «подлагиваний»).
+// v3-карты (chunked) хранят индекс НА ЧАНК (4x4 клетки на чанк 32x32) и строят его только для видимых чанков.
 const OBJ_CELL = 8;
 function rpgObjCmp(a, b) { return (a.lay - b.lay) || (a.y - b.y) || ((a.z || 0) - (b.z || 0)); }
 function mapObjGrid(map) {
@@ -303,24 +329,64 @@ function mapObjGrid(map) {
   map._ogKey = map.cacheKey;
   return map._og;
 }
+// Индекс объектов ЧАНКА v3-карты (клетки OBJ_CELL внутри чанка 32x32): строится по требованию и живёт в чанке
+function mapChunkGrid(map, rec) {
+  const per = MAP_DCHUNK / OBJ_CELL, key = rec.key, cells = new Array(per * per);
+  const list = mapObjIndex(map)[key];
+  const dl = map.deltas ? map.deltas[key] : null, gone = dl && dl.gone ? dl.gone : null;
+  if (list) {
+    const x0 = rec.cx * MAP_DCHUNK, y0 = rec.cy * MAP_DCHUNK;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i], def = RPG_PROPS[o.k];
+      if (!def || o.dead) continue;
+      if (gone && gone.indexOf(o) >= 0) continue;
+      const gx = Math.floor(o.x / OBJ_CELL) - Math.floor(x0 / OBJ_CELL);
+      const gy = Math.floor(o.y / OBJ_CELL) - Math.floor(y0 / OBJ_CELL);
+      if (gx < 0 || gy < 0 || gx >= per || gy >= per) continue;
+      const k = gy * per + gx;
+      let cell = cells[k];
+      if (!cell) cell = cells[k] = [];
+      const sy = entSY(o);
+      cell.push({ type: 'prop', o: o, def: def, sx: entSX(o), sy: sy, y: sy, lay: propLayer(o), z: propZ(def) });
+    }
+  }
+  for (let i = 0; i < cells.length; i++) if (cells[i]) cells[i].sort(rpgObjCmp);
+  rec.grid = cells; rec.gridKey = map.cacheKey;
+  return cells;
+}
+// Клетка пространственного индекса (cx,cy в единицах OBJ_CELL) — общий вход для сплошных и чанковых карт
+function mapObjCellAt(map, cx, cy) {
+  if (!map || cx < 0 || cy < 0) return null;
+  if (!map.chunked) {
+    const g = mapObjGrid(map);
+    if (!g || cx >= g.cw || cy >= g.ch) return null;
+    return g.cells[cy * g.cw + cx];
+  }
+  const per = MAP_DCHUNK / OBJ_CELL, qx = Math.floor(cx / per), qy = Math.floor(cy / per);
+  const rec = mapEnsureChunk(map, qx, qy);
+  if (!rec) return null;
+  if (!rec.grid || rec.gridKey !== map.cacheKey) mapChunkGrid(map, rec);
+  return rec.grid[(cy - qy * per) * per + (cx - qx * per)] || null;
+}
 // Объекты, чьи опорные точки попадают в видимый прямоугольник вокруг центра вида (vx,vy);
 // padX/padUp/padDown — поля кадра (высокие деревья/стены видны и за пределами ромба кадра).
 // Возвращает число записанных в out[] элементов (ссылки на элементы индекса — без копий и мусора).
 function mapQueryObjs(map, vx, vy, padX, padUp, padDown, out) {
-  const g = mapObjGrid(map);
-  if (!g) return 0;
+  if (!map) return 0;
+  const g = map.chunked ? null : mapObjGrid(map);
+  if (!map.chunked && !g) return 0;
+  const gcw = g ? g.cw : Math.ceil(map.w / OBJ_CELL), gch = g ? g.ch : Math.ceil(map.h / OBJ_CELL);
   const hvw = RW / (2 * RPG_ZOOM), hvh = RH / (2 * RPG_ZOOM);
   const x0 = vx - hvw - padX, x1 = vx + hvw + padX;
   const y0 = vy - hvh - padUp, y1 = vy + hvh + padDown;
   const a0 = x0 / (TW / 2), a1 = x1 / (TW / 2);
   const b0 = (y0 - TH / 2) / (TH / 2), b1 = (y1 - TH / 2) / (TH / 2);
-  const cx0 = Math.max(0, Math.floor((a0 + b0) / 2 / OBJ_CELL)), cx1 = Math.min(g.cw - 1, Math.floor((a1 + b1) / 2 / OBJ_CELL));
-  const cy0 = Math.max(0, Math.floor((b0 - a1) / 2 / OBJ_CELL)), cy1 = Math.min(g.ch - 1, Math.floor((b1 - a0) / 2 / OBJ_CELL));
+  const cx0 = Math.max(0, Math.floor((a0 + b0) / 2 / OBJ_CELL)), cx1 = Math.min(gcw - 1, Math.floor((a1 + b1) / 2 / OBJ_CELL));
+  const cy0 = Math.max(0, Math.floor((b0 - a1) / 2 / OBJ_CELL)), cy1 = Math.min(gch - 1, Math.floor((b1 - a0) / 2 / OBJ_CELL));
   let n = 0;
   for (let cy = cy0; cy <= cy1; cy++) {
-    const row = cy * g.cw;
     for (let cx = cx0; cx <= cx1; cx++) {
-      const cell = g.cells[row + cx];
+      const cell = g ? g.cells[cy * gcw + cx] : mapObjCellAt(map, cx, cy);
       if (!cell) continue;
       for (let i = 0; i < cell.length; i++) {
         const it = cell[i];
@@ -457,11 +523,11 @@ function drawTileEdge(g, cx, cy, tx, ty, dir, id, nb) {
 }
 // Все кромки-переходы тайла (вызывается после отрисовки базового тайла в кэше ландшафта)
 function tileBlends(g, map, tx, ty, sx, sy) {
-  const id = mapIn(map, tx, ty) ? map.tiles[ty][tx] : 'void';
+  const id = mapTileAt(map, tx, ty);
   if (!id || id === 'void' || !RPG_TILES[id]) return;
   for (let d = 0; d < 4; d++) {
     const nx = tx + (d === 0 ? 1 : d === 2 ? -1 : 0), ny = ty + (d === 1 ? 1 : d === 3 ? -1 : 0);
-    const nb = mapIn(map, nx, ny) ? map.tiles[ny][nx] : 'void';
+    const nb = mapTileAt(map, nx, ny);
     if (!nb || nb === 'void' || nb === id) continue;
     drawTileEdge(g, sx, sy, tx, ty, d, id, nb);
   }
@@ -488,7 +554,7 @@ function mapRockDepth(map, tx, ty) {
     const x = tx + R[i][0], y = ty + R[i][1];
     if (!mapIn(map, x, y)) continue;
     t++;
-    if (map.tiles[y][x] === 'rock') n++;
+    if (mapTileAt(map, x, y) === 'rock') n++;
   }
   return t ? n / t : 0;
 }
@@ -517,10 +583,12 @@ function drawRockPeak(g, map, tx, ty, sx, sy) {
 function mapChunkRow(map, rec) {
   const N = MAP_CHUNK, g = rec.g;
   const j = rec.j, x0 = rec.cx * N, y0 = rec.cy * N;
+  // канва 16x16 целиком лежит в одном чанке данных 32x32 — берём его один раз (без вызова фасада на тайл)
+  const ch = map.chunked ? mapEnsureChunk(map, x0 >> 5, y0 >> 5) : null;
   for (let i = 0; i < N; i++) {
     const tx = x0 + i, ty = y0 + j;
     const sx = (i - j + N) * (TW / 2), sy = (i + j) * (TH / 2) + TH / 2;
-    const id = mapIn(map, tx, ty) ? map.tiles[ty][tx] : 'void';
+    const id = ch ? ch.tiles[ty & 31][tx & 31] : mapTileAt(map, tx, ty);
     const t = RPG_TILES[id];
     if (!t) { isoFill(g, sx, sy, '#0a0d11'); continue; }
     if (id === 'rock') {
@@ -574,7 +642,8 @@ function drawTerrainChunks(map, vx, vy) {
   const N = MAP_CHUNK;
   const cw = 2 * N * (TW / 2), chh = 2 * N * (TH / 2) + TH;
   const hw = RW / (2 * RPG_ZOOM), hh = RH / (2 * RPG_ZOOM);   // мир отдалён (RPG_ZOOM)
-  const vx0 = vx - hw - 180, vx1 = vx + hw + 180, vy0 = vy - hh - 240, vy1 = vy + hh + 280;
+  // поле кадра — с запасом на полутайл ромба и кайму перехода (не тянем лишние чанки данных в окно 3x3)
+  const vx0 = vx - hw - 64, vx1 = vx + hw + 64, vy0 = vy - hh - 64, vy1 = vy + hh + 64;
   let tx0 = 999, tx1 = -999, ty0 = 999, ty1 = -999;
   for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
     const t = isoToTile(i ? vx1 : vx0, j ? vy1 : vy0);
@@ -641,7 +710,7 @@ function mapTerrainCanvas(map) {
   g.fillRect(0, 0, cw, ch);
   for (let ty = 0; ty < map.h; ty++) {
     for (let tx = 0; tx < map.w; tx++) {
-      const t = RPG_TILES[map.tiles[ty][tx]];
+      const t = RPG_TILES[mapTileAt(map, tx, ty)];
       const cx = (tx - ty + map.h) * (TW / 2);
       const cy = (tx + ty) * (TH / 2) + TH / 2;
       if (!t) { isoFill(g, cx, cy, '#0a0d11'); continue; }
@@ -661,8 +730,8 @@ function mapMiniCanvas(map) {
   g.fillStyle = '#0a0d11'; g.fillRect(0, 0, c.width, c.height);
   for (let ty = 0; ty < map.h; ty++) {
     for (let tx = 0; tx < map.w; tx++) {
-      const t = RPG_TILES[map.tiles[ty][tx]];
-      if (!t || map.tiles[ty][tx] === 'void') continue;
+      const tid = mapTileAt(map, tx, ty), t = RPG_TILES[tid];
+      if (!t || tid === 'void') continue;
       g.fillStyle = t.col || '#333';
       g.fillRect(tx * 2, ty * 2, 2, 2);
     }
@@ -697,12 +766,17 @@ function mapStamp(map, partId, ox, oy) {
   return true;
 }
 
-// ---- ЛЕНИВАЯ КАРТА v3: сплошные tiles/solid/ocells при чтении JSON НЕ строятся —
-// чанк собирается по требованию (mapEnsureChunk), а сплошные массивы — при первом обращении к ним
-// (map.tiles / map.solid / map.ocells…): старый код игры, редактор и тесты работают как раньше.
+// ---- ЧАНКОВЫЙ ФАСАД КАРТЫ v3: чанк 32x32 несёт тайлы + solid/ocells/крыши/индекс объектов, собирается
+// по требованию (mapEnsureChunk), окно 3x3 чанка вокруг героя (mapEnsureAround), LRU MAP_CHUNK_KEEP
+// (выгрузка освобождает память). Сплошные tiles/solid/ocells на всю карту НЕ выделяются: игра, рендер и
+// редактор читают через mapTileAt/mapTileSet/mapSolidAt/mapCellObjs/mapObjCellAt. Дельта-слой map.deltas
+// (по чанкам: правки тайлов, разрушенные/поставленные объекты) переживает выгрузку чанка.
+// v2-карты и собранные mapNew — сплошные (map.chunked не задан): фасад работает по их массивам.
+const MAP_CHUNK_KEEP = 25;                        // сколько чанков данных держим (окно 3x3 + запас на кадр)
 function mapNewLazy(w, h) {
   const m = { name: 'КАРТА', w: w, h: h, objects: [], spawns: [], boss: null, start: { x: 2, y: 2 },
-              gen: '', seed: 0, canvas: null, mini: null, cacheKey: 0, chunked: 1, cd: {}, _cc: null };
+              gen: '', seed: 0, canvas: null, mini: null, cacheKey: 0, chunked: 1, cd: {}, deltas: {},
+              _cc: null, _ccN: 0, _ctick: 0, _oi: null, _rf: null, _rfKey: -1 };
   const L = ['tiles', 'solid', 'ocells', 'roofCells', 'roofRidgeCells'];
   for (let i = 0; i < L.length; i++) (function (k) {
     Object.defineProperty(m, k, { configurable: true, enumerable: true,
@@ -711,25 +785,174 @@ function mapNewLazy(w, h) {
   })(L[i]);
   return m;
 }
-// Собрать чанк (cx,cy) из данных v3: 32x32 тайлов + объекты чанка (кэшируется в map._cc)
-function mapEnsureChunk(map, cx, cy) {
-  if (!map || !map.cd) return null;
-  const N = MAP_DCHUNK, key = mapChunkKey(cx, cy);
-  if (!map._cc) map._cc = {};
-  if (map._cc[key]) return map._cc[key];
-  const rec = map.cd[key];
-  if (!rec) return null;
-  const s = mapRunDec(rec.rle || '');
-  const tiles = [];
+// Дельта чанка (cx,cy): {t: {индекс 0..1023: id тайла}, gone: [разрушенные/открытые], add: [поставленные]}
+function mapDelta(map, cx, cy) {
+  if (!map.deltas) map.deltas = {};
+  const key = mapChunkKey(cx, cy);
+  return map.deltas[key] || (map.deltas[key] = { t: null, gone: null, add: null });
+}
+// Индекс объектов по чанку хранения (якорь объекта): key -> [объекты]; сбрасывается в mapRebuild
+function mapObjIndex(map) {
+  if (map._oi) return map._oi;
+  const N = MAP_DCHUNK, out = {}, list = map.objects || [];
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    const key = mapChunkKey(Math.floor(Math.round(o.x) / N), Math.floor(Math.round(o.y) / N));
+    (out[key] || (out[key] = [])).push(o);
+  }
+  map._oi = out;
+  return out;
+}
+// Сбросить загруженные чанки, которые задевает объект (пересоберутся с учётом правки)
+function mapChunksTouch(map, o, def) {
+  if (!map || !map._cc) return;
+  const N = MAP_DCHUNK;
+  let x0 = Math.round(o.x), x1 = x0, y0 = Math.round(o.y), y1 = y0;
+  if (def && def.block) {
+    x0 = Math.round(o.x - def.block.w / 2) - 1; x1 = Math.round(o.x + def.block.w / 2) + 1;
+    y0 = Math.round(o.y - def.block.h / 2) - 1; y1 = Math.round(o.y + def.block.h / 2) + 1;
+  }
+  for (let cy = Math.floor(y0 / N); cy <= Math.floor(y1 / N); cy++)
+    for (let cx = Math.floor(x0 / N); cx <= Math.floor(x1 / N); cx++) mapDropChunk(map, cx, cy);
+}
+// Сборка чанка (cx,cy): тайлы из RLE + дельта тайлов; объекты из индекса (±1 чанк) + дельта; solid/ocells/крыши
+function mapChunkBuild(map, cx, cy, key) {
+  const N = MAP_DCHUNK, N2 = N * N;
+  const d = map.cd ? map.cd[key] : null;
+  const s = mapRunDec(d && d.rle ? d.rle : '');
+  const rec = { cx: cx, cy: cy, key: key, tiles: [], solid: new Uint8Array(N2), ocells: new Array(N2),
+                roof: new Uint8Array(N2), ridge: new Uint8Array(N2), grid: null, gridKey: -1, use: ++map._ctick };
   for (let j = 0; j < N; j++) {
     const row = new Array(N);
     for (let i = 0; i < N; i++) row[i] = TILE_LEGEND[s.charAt(j * N + i)] || 'void';
-    tiles.push(row);
+    rec.tiles.push(row);
   }
-  map._cc[key] = { cx: cx, cy: cy, tiles: tiles, objs: rec.objs || [] };
-  return map._cc[key];
+  const dl = map.deltas ? map.deltas[key] : null;
+  if (dl && dl.t) for (const q in dl.t) { const k = q | 0; rec.tiles[(k / N) | 0][k % N] = dl.t[q]; }
+  const solid = rec.solid, ocells = rec.ocells, roof = rec.roof, ridge = rec.ridge;
+  const x0 = cx * N, y0 = cy * N, idx = mapObjIndex(map);
+  const list = [];
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const l = idx[mapChunkKey(cx + dx, cy + dy)];
+    if (l) for (let i = 0; i < l.length; i++) list.push(l[i]);
+  }
+  if (dl && dl.add) for (let i = 0; i < dl.add.length; i++) if (list.indexOf(dl.add[i]) < 0) list.push(dl.add[i]);
+  const gone = dl && dl.gone ? dl.gone : null;
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (o.dead || (gone && gone.indexOf(o) >= 0)) continue;
+    const def = RPG_PROPS[o.k];
+    if (!def) continue;
+    const ti = Math.round(o.x), tj = Math.round(o.y);
+    if (ti >= x0 && ti < x0 + N && tj >= y0 && tj < y0 + N) {          // якорь объекта — в этом чанке
+      const ci = (tj - y0) * N + (ti - x0);
+      if (!ocells[ci]) ocells[ci] = [];
+      ocells[ci].push(o);
+      if (def.roof) { roof[ci] = 1; if (def.ridge) ridge[ci] = 1; }
+    }
+    if (!def.block) continue;
+    const hw = def.block.w / 2, hh = def.block.h / 2;
+    for (let ty = Math.round(o.y - hh) - 1; ty <= Math.round(o.y + hh) + 1; ty++) {
+      if (ty < y0 || ty >= y0 + N) continue;
+      for (let tx = Math.round(o.x - hw) - 1; tx <= Math.round(o.x + hw) + 1; tx++) {
+        if (tx < x0 || tx >= x0 + N) continue;
+        if (!(Math.abs(tx - o.x) < hw - 0.01 && Math.abs(ty - o.y) < hh - 0.01)) continue;
+        const ci = (ty - y0) * N + (tx - x0);
+        solid[ci] = 1;
+        if (tx !== ti || ty !== tj) {
+          if (!ocells[ci]) ocells[ci] = [];
+          if (ocells[ci].indexOf(o) < 0) ocells[ci].push(o);
+        }
+      }
+    }
+  }
+  return rec;
 }
-// Собрать всю карту v3 в сплошные tiles/solid/ocells: по чанкам через mapEnsureChunk, затем mapRebuild
+// Загрузить/получить чанк данных (cx,cy); лишние чанки выгружаются (LRU) — память не растёт
+function mapEnsureChunk(map, cx, cy) {
+  if (!map || !map.chunked) return null;
+  const N = MAP_DCHUNK;
+  if (cx < 0 || cy < 0 || cx * N >= map.w || cy * N >= map.h) return null;
+  if (!map._cc) { map._cc = {}; map._ccN = 0; }
+  const key = mapChunkKey(cx, cy);
+  let rec = map._cc[key];
+  if (rec) { rec.use = ++map._ctick; return rec; }
+  rec = mapChunkBuild(map, cx, cy, key);
+  map._cc[key] = rec; map._ccN = (map._ccN || 0) + 1;
+  if (map._ccN > MAP_CHUNK_KEEP) mapChunkPrune(map);
+  return rec;
+}
+// Выгрузка чанка данных: массивы освобождаются, дельта и данные чанка (cd) остаются
+function mapDropChunk(map, cx, cy) {
+  if (!map || !map._cc) return;
+  const key = mapChunkKey(cx, cy), rec = map._cc[key];
+  if (!rec) return;
+  rec.tiles = null; rec.solid = null; rec.ocells = null; rec.roof = null; rec.ridge = null; rec.grid = null;
+  delete map._cc[key];
+  map._ccN = Math.max(0, (map._ccN || 1) - 1);
+}
+// LRU: оставить MAP_CHUNK_KEEP самых свежих чанков данных
+function mapChunkPrune(map) {
+  if (!map || !map._cc) return;
+  const keys = Object.keys(map._cc);
+  if (keys.length <= MAP_CHUNK_KEEP) { map._ccN = keys.length; return; }
+  keys.sort(function (a, b) { return map._cc[a].use - map._cc[b].use; });
+  const drop = keys.length - MAP_CHUNK_KEEP;
+  for (let i = 0; i < drop; i++) { const r = map._cc[keys[i]]; if (r) mapDropChunk(map, r.cx, r.cy); }
+}
+// Окно 3x3 чанка вокруг точки (x,y в тайлах) + LRU; зовётся из playerUpdate и renderPlay.
+// Тот же чанк становится центром окна крыш (mapRoofField): одна таблица крыш на кадр вместо сплошной.
+function mapEnsureAround(map, x, y) {
+  if (!map || !map.chunked) return;
+  const N = MAP_DCHUNK, cx = Math.floor(x / N), cy = Math.floor(y / N);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) mapEnsureChunk(map, cx + dx, cy + dy);
+  if ((map._ccN || 0) > MAP_CHUNK_KEEP) mapChunkPrune(map);
+  if (map._rfcx !== cx || map._rfcy !== cy) { map._rfcx = cx; map._rfcy = cy; map._rf = null; }
+}
+// ---- ФАСАД ЧТЕНИЯ/ПРАВКИ КЛЕТОК (сплошные и чанковые карты одинаково) ----
+function mapTileAt(map, x, y) {
+  const tx = Math.round(x), ty = Math.round(y);
+  if (!map || tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) return 'void';
+  if (!map.chunked) return map.tiles[ty][tx];
+  const rec = mapEnsureChunk(map, tx >> 5, ty >> 5);
+  return rec ? rec.tiles[ty & 31][tx & 31] : 'void';
+}
+function mapTileSet(map, x, y, id) {
+  const tx = Math.round(x), ty = Math.round(y);
+  if (!map || !mapIn(map, tx, ty)) return;
+  if (!map.chunked) { map.tiles[ty][tx] = id; map.dirty = true; return; }
+  const N = MAP_DCHUNK, cx = tx >> 5, cy = ty >> 5, key = mapChunkKey(cx, cy);
+  const dl = mapDelta(map, cx, cy);
+  if (!dl.t) dl.t = {};
+  dl.t[(ty & 31) * N + (tx & 31)] = id;                      // дельта тайла — переживёт выгрузку чанка
+  const rec = map._cc ? map._cc[key] : null;
+  if (rec) { rec.tiles[ty & 31][tx & 31] = id; }
+  map.chunks = null;                                         // канва ландшафта перерисуется
+  map._rf = null; map._rfKey = -1;
+  map.dirty = true;
+}
+function mapSolidAt(map, x, y) {
+  const tx = Math.round(x), ty = Math.round(y);
+  if (!map || tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) return false;
+  if (!map.chunked) return !!(map.solid && map.solid[ty] && map.solid[ty][tx]);
+  const rec = mapEnsureChunk(map, tx >> 5, ty >> 5);
+  return !!(rec && rec.solid[(ty & 31) * MAP_DCHUNK + (tx & 31)]);
+}
+function mapCellObjs(map, x, y) {
+  const tx = Math.round(x), ty = Math.round(y);
+  if (!map || tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) return null;
+  if (!map.chunked) return map.ocells ? map.ocells[ty * map.w + tx] : null;
+  const rec = mapEnsureChunk(map, tx >> 5, ty >> 5);
+  return rec ? rec.ocells[(ty & 31) * MAP_DCHUNK + (tx & 31)] : null;
+}
+function mapRoofAt(map, x, y) {
+  const tx = Math.round(x), ty = Math.round(y);
+  if (!map || tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) return 0;
+  if (!map.chunked) return (map.roofCells && map.roofCells[ty * map.w + tx]) ? 1 : 0;
+  const rec = mapEnsureChunk(map, tx >> 5, ty >> 5);
+  return rec ? rec.roof[(ty & 31) * MAP_DCHUNK + (tx & 31)] : 0;
+}
+// Собрать всю карту v3 в сплошные tiles/solid/ocells (совместимость: тесты, утилиты, старый код)
 function mapEnsureAll(map) {
   if (!map || !map.chunked) return map;
   const N = MAP_DCHUNK, W = map.w, H = map.h;
@@ -737,6 +960,8 @@ function mapEnsureAll(map) {
   for (let y = 0; y < H; y++) { const row = new Array(W); for (let x = 0; x < W; x++) row[x] = 'void'; tiles.push(row); }
   const cw = Math.ceil(W / N), chh = Math.ceil(H / N);
   for (let cy = 0; cy < chh; cy++) for (let cx = 0; cx < cw; cx++) {
+    const key = mapChunkKey(cx, cy);
+    if (!(map.cd && map.cd[key]) && !(map.deltas && map.deltas[key])) continue;   // пустой чанк — сразу void
     const ch = mapEnsureChunk(map, cx, cy);
     if (!ch) continue;
     for (let j = 0; j < N; j++) {
@@ -749,7 +974,7 @@ function mapEnsureAll(map) {
   map.chunked = 0;
   const L = ['tiles', 'solid', 'ocells', 'roofCells', 'roofRidgeCells'];   // снять ленивые свойства
   for (let i = 0; i < L.length; i++) { const d = Object.getOwnPropertyDescriptor(map, L[i]); if (d && d.get) delete map[L[i]]; }
-  map._cc = null; map.cd = null;                                            // данные чанков больше не нужны
+  map._cc = null; map._ccN = 0; map.cd = null; map.deltas = null; map._oi = null;   // данные чанков больше не нужны
   map.tiles = tiles;
   mapRebuild(map);
   return map;
@@ -780,7 +1005,7 @@ function mapObjUnpack(o, m) {
   return ob;
 }
 function mapToJSON(map) {
-  if (map.chunked) mapEnsureAll(map);                          // v3-карта: сперва собрать из чанков
+  if (map.chunked) return mapJSONChunked(map);                 // v3-карта: прямо из чанков + дельт (без сплошных массивов)
   const W = map.w, H = map.h, N = MAP_DCHUNK;
   const cw = Math.ceil(W / N), ch = Math.ceil(H / N);
   const byChunk = {};                                          // объекты — по чанкам своей клетки
@@ -826,7 +1051,54 @@ function mapToJSON(map) {
     start: { x: map.start.x, y: map.start.y }
   };
 }
-// Загрузка v3: только данные чанков (RLE тайлов + объекты) — сплошные массивы собираются лениво
+// Сохранение v3-карты (chunked) прямо из данных чанков + дельт: сплошные массивы тайлов не строятся
+function mapJSONChunked(map) {
+  const W = map.w, H = map.h, N = MAP_DCHUNK;
+  const cw = Math.ceil(W / N), ch = Math.ceil(H / N);
+  const byChunk = {};                                          // объекты — по чанкам своей клетки
+  (map.objects || []).forEach(function (o) {
+    if (o.dead) return;
+    const cx = Math.floor(Math.round(o.x) / N), cy = Math.floor(Math.round(o.y) / N);
+    const key = mapChunkKey(cx, cy);
+    const b = byChunk[key] || (byChunk[key] = { cx: cx, cy: cy, list: [] });
+    b.list.push(mapObjPack(o));
+  });
+  const chunks = [], done = {};
+  const dlAll = map.deltas || {};
+  for (let cy = 0; cy < ch; cy++) {
+    for (let cx = 0; cx < cw; cx++) {
+      const key = mapChunkKey(cx, cy), rec = map.cd ? map.cd[key] : null, b = byChunk[key];
+      const dl = dlAll[key];
+      done[key] = 1;
+      if (!rec && !b && !(dl && dl.t)) continue;               // пустой чанк не пишем
+      let rle = rec ? (rec.rle || '') : '';
+      let s = mapRunDec(rle);                                  // 1024 символа легенды
+      if (dl && dl.t) {                                        // правки тайлов из дельты — поверх RLE
+        let out = '';
+        for (let q = 0; q < N * N; q++) {
+          const t = dl.t[q];
+          out += TILE_CHAR[t != null ? t : (TILE_LEGEND[s.charAt(q)] || 'void')] || '.';
+        }
+        s = out; rle = mapRunEnc(s);
+      }
+      const any = /[^.]/.test(s);
+      if (!any && !b) continue;
+      chunks.push([cx, cy, rle, b ? b.list : []]);
+    }
+  }
+  for (const key in byChunk) {                                 // объекты за краем карты — своим чанком
+    if (done[key]) continue;
+    const b = byChunk[key];
+    chunks.push([b.cx, b.cy, '', b.list]);
+  }
+  return {
+    v: 3, name: map.name, w: W, h: H, gen: map.gen || '', seed: map.seed || 0, chunks: chunks,
+    spawns: map.spawns.map(function (s) { return { t: s.t, x: s.x, y: s.y, n: s.n || 1 }; }),
+    boss: map.boss ? { t: map.boss.t, x: map.boss.x, y: map.boss.y } : null,
+    start: { x: map.start.x, y: map.start.y }
+  };
+}
+// Загрузка v3: данные чанков (RLE тайлов) + объекты в map.objects — сплошные массивы собираются лениво
 function mapFromJSON3(data) {
   const m = mapNewLazy(data.w, data.h);
   m.name = String(data.name || 'КАРТА');
@@ -834,14 +1106,13 @@ function mapFromJSON3(data) {
   (data.chunks || []).forEach(function (c) {
     if (!c || c.length < 2) return;
     const cx = c[0] | 0, cy = c[1] | 0;
-    const raw = c[3] || [], objs = [];
+    const raw = c[3] || [];
     for (let i = 0; i < raw.length; i++) {
       const o = raw[i];
       if (!RPG_PROPS[Array.isArray(o) ? o[0] : o.k]) continue;
-      objs.push(o);
       mapObjUnpack(o, m);
     }
-    m.cd[mapChunkKey(cx, cy)] = { cx: cx, cy: cy, rle: String(c[2] || ''), objs: objs };
+    m.cd[mapChunkKey(cx, cy)] = { cx: cx, cy: cy, rle: String(c[2] || '') };
   });
   (data.spawns || []).forEach(function (s) { if (MONSTERS[s.t] || BOSSES[s.t]) m.spawns.push({ t: s.t, x: num(s.x, 0), y: num(s.y, 0), n: Math.max(1, s.n | 0) || 1 }); });
   if (data.boss && BOSSES[data.boss.t]) m.boss = { t: data.boss.t, x: num(data.boss.x, 0), y: num(data.boss.y, 0) };
@@ -887,12 +1158,12 @@ function mapClearSaved() {
 // Разрушаемые объекты рядом с точкой (для урона по площади/конусу)
 function propsNear(map, x, y, r) {
   const out = [];
-  if (!map || !map.ocells) return out;
+  if (!map) return out;
   const tx0 = Math.round(x - r), tx1 = Math.round(x + r), ty0 = Math.round(y - r), ty1 = Math.round(y + r);
   for (let ty = ty0; ty <= ty1; ty++) {
     for (let tx = tx0; tx <= tx1; tx++) {
       if (!mapIn(map, tx, ty)) continue;
-      const cell = map.ocells[ty * map.w + tx];
+      const cell = mapCellObjs(map, tx, ty);
       if (!cell) continue;
       for (let i = 0; i < cell.length; i++) {
         const o = cell[i];
@@ -919,7 +1190,7 @@ function propLayer(o) {
 // Нужно, чтобы при заходе героя ВНУТРЬ здания крыша этого здания исчезала и было видно помещение.
 // Считается один раз на версию карты (map.cacheKey) и кэшируется в map.roofG.
 function mapRoofGroups(map) {
-  if (!map || !map.roofCells) return null;
+  if (!map || map.chunked || !map.roofCells) return null;      // v3-карта: поля крыш считаются по окну (mapRoofField)
   if (map._roofKey === map.cacheKey && map.roofG) return map.roofG;
   const g = new Array(map.w * map.h);
   for (let i = 0; i < g.length; i++) g[i] = 0;
@@ -948,7 +1219,7 @@ function mapRoofGroups(map) {
 // Крыши без конька (сараи/пристройки) — плоские (0). Высота ряда учитывается в propGeom (render.js):
 // дальние от конька ряды опускаются → крыша становится шатровой/трапециевидной, как у хижины.
 function mapRoofSlope(map) {
-  if (!map || !map.roofCells) return null;
+  if (!map || map.chunked || !map.roofCells) return null;
   if (map._slopeKey === map.cacheKey && map.roofSlope) return map.roofSlope;
   const N = map.w * map.h, d = new Int8Array(N), q = [];
   const rc = map.roofCells, rr = map.roofRidgeCells || rc;
@@ -974,7 +1245,7 @@ function mapRoofSlope(map) {
 // на верх стен, а конёк поднимается выше на (peak - ряд) * roofSlope — как у хижины: скаты спускаются от
 // конька к свесу, не проваливаясь внутрь стен. Кэшируется на версию карты (map.cacheKey).
 function mapRoofPeak(map) {
-  if (!map || !map.roofCells) return null;
+  if (!map || map.chunked || !map.roofCells) return null;
   if (map._peakKey === map.cacheKey && map.roofPeak) return map.roofPeak;
   const sl = mapRoofSlope(map), g = mapRoofGroups(map);
   const out = new Int8Array(map.w * map.h);
@@ -990,6 +1261,99 @@ function mapRoofPeak(map) {
   }
   map.roofPeak = out; map._peakKey = map.cacheKey;
   return out;
+}
+// ---- КРЫШИ v3-КАРТЫ (chunked): поля (группы/скаты/подъём) считаются по ОДНОМУ окну 3x3 чанка,
+// центр которого ставит mapEnsureAround (чанк героя/камеры) — сплошные массивы не выделяются;
+// клетки вне окна (за пределами вида) считаются «без крыши».
+function mapRoofField(map) {
+  const N = MAP_DCHUNK, n = N * 3;
+  const cx = map._rfcx | 0, cy = map._rfcy | 0;
+  if (map._rf && map._rfKey === map.cacheKey && map._rf.cx === cx && map._rf.cy === cy) return map._rf;
+  const x0 = (cx - 1) * N, y0 = (cy - 1) * N;
+  const rc = new Uint8Array(n * n), rr = new Uint8Array(n * n);
+  let any = false;
+  for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+    const rec = mapEnsureChunk(map, cx - 1 + i, cy - 1 + j);
+    if (!rec) continue;
+    for (let tj = 0; tj < N; tj++) for (let ti = 0; ti < N; ti++) {
+      const q = tj * N + ti;
+      if (!rec.roof[q]) continue;
+      const idx = (j * N + tj) * n + i * N + ti;
+      rc[idx] = 1; if (rec.ridge[q]) rr[idx] = 1;
+      any = true;
+    }
+  }
+  const f = { cx: cx, cy: cy, x0: x0, y0: y0, n: n, g: null, sl: null, pk: null };
+  if (any) {
+    const g = new Int16Array(n * n), stack = [];              // группы крыш (4-связность)
+    let id = 0;
+    for (let i = 0; i < n * n; i++) {
+      if (g[i] || !rc[i]) continue;
+      id++; g[i] = id; stack.push(i);
+      while (stack.length) {
+        const c = stack.pop(), ccx = c % n, ccy = (c - ccx) / n;
+        if (ccx > 0 && !g[c - 1] && rc[c - 1]) { g[c - 1] = id; stack.push(c - 1); }
+        if (ccx < n - 1 && !g[c + 1] && rc[c + 1]) { g[c + 1] = id; stack.push(c + 1); }
+        if (ccy > 0 && !g[c - n] && rc[c - n]) { g[c - n] = id; stack.push(c - n); }
+        if (ccy < n - 1 && !g[c + n] && rc[c + n]) { g[c + n] = id; stack.push(c + n); }
+      }
+    }
+    const sl = new Int8Array(n * n), q = [];                  // скаты: BFS от коньков (≤12 рядов)
+    for (let i = 0; i < n * n; i++) {
+      if (!rc[i]) { sl[i] = -1; continue; }
+      if (rr[i]) { sl[i] = 0; q.push(i); } else sl[i] = 99;
+    }
+    for (let qi = 0; qi < q.length; qi++) {
+      const c = q[qi], ccx = c % n, ccy = (c - ccx) / n, cd = sl[c];
+      if (cd >= 12) continue;
+      const nb = [ccx > 0 ? c - 1 : -1, ccx < n - 1 ? c + 1 : -1, ccy > 0 ? c - n : -1, ccy < n - 1 ? c + n : -1];
+      for (let k = 0; k < 4; k++) {
+        const ni = nb[k];
+        if (ni < 0 || !rc[ni] || sl[ni] <= cd + 1) continue;
+        sl[ni] = cd + 1; q.push(ni);
+      }
+    }
+    for (let i = 0; i < n * n; i++) if (sl[i] === 99) sl[i] = 0;   // крыши без конька — ровные
+    const mx = {}, pk = new Int8Array(n * n);                 // подъём: максимум ската в группе
+    for (let i = 0; i < n * n; i++) {
+      const gi = g[i];
+      if (!gi || !rc[i]) continue;
+      const d = sl[i];
+      if (mx[gi] == null || d > mx[gi]) mx[gi] = d;
+    }
+    for (let i = 0; i < n * n; i++) { const gi = g[i]; pk[i] = (gi && mx[gi] != null) ? mx[gi] : 0; }
+    f.g = g; f.sl = sl; f.pk = pk;
+  }
+  map._rfKey = map.cacheKey; map._rf = f;
+  return f;
+}
+// Доступ к полям крыш одной клетки (сплошные и чанковые карты одинаково)
+function mapRoofGroupAt(map, tx, ty) {
+  if (!map || !mapIn(map, tx, ty)) return 0;
+  if (!map.chunked) { const g = mapRoofGroups(map); return g ? g[ty * map.w + tx] : 0; }
+  if (map._rfcx == null) { map._rfcx = tx >> 5; map._rfcy = ty >> 5; }
+  const f = mapRoofField(map);
+  if (!f || !f.g) return 0;
+  const fx = tx - f.x0, fy = ty - f.y0;
+  return (fx >= 0 && fy >= 0 && fx < f.n && fy < f.n) ? f.g[fy * f.n + fx] : 0;
+}
+function mapRoofSlopeAt(map, tx, ty) {
+  if (!map || !mapIn(map, tx, ty)) return -1;
+  if (!map.chunked) { const sl = mapRoofSlope(map); return sl ? sl[ty * map.w + tx] : -1; }
+  if (map._rfcx == null) { map._rfcx = tx >> 5; map._rfcy = ty >> 5; }
+  const f = mapRoofField(map);
+  if (!f || !f.sl) return -1;
+  const fx = tx - f.x0, fy = ty - f.y0;
+  return (fx >= 0 && fy >= 0 && fx < f.n && fy < f.n) ? f.sl[fy * f.n + fx] : -1;
+}
+function mapRoofPeakAt(map, tx, ty) {
+  if (!map || !mapIn(map, tx, ty)) return 0;
+  if (!map.chunked) { const pk = mapRoofPeak(map); return pk ? pk[ty * map.w + tx] : 0; }
+  if (map._rfcx == null) { map._rfcx = tx >> 5; map._rfcy = ty >> 5; }
+  const f = mapRoofField(map);
+  if (!f || !f.pk) return 0;
+  const fx = tx - f.x0, fy = ty - f.y0;
+  return (fx >= 0 && fy >= 0 && fx < f.n && fy < f.n) ? f.pk[fy * f.n + fx] : 0;
 }
 
 // Модель объекта с учётом авто-вариантов стены и УРОВНЯ ВЫСОТЫ: на углах/Т-стыках/концах — пилон (wallPost),
@@ -1020,8 +1384,8 @@ function propModelId(map, o) {
   if (needEave || needFar) {
     const ti = Math.round(o.x), tj = Math.round(o.y), fx = ti, fy = tj + 1;
     let has = false;                                      // впереди по экрану (слой +y) есть крыша?
-    if (mapIn(map, fx, fy) && map.ocells) {
-      const cell = map.ocells[fy * map.w + fx];
+    if (mapIn(map, fx, fy)) {
+      const cell = mapCellObjs(map, fx, fy);
       if (cell) for (let i = 0; i < cell.length; i++) {
         const q = cell[i];
         if (q === o || q.dead) continue;
@@ -1031,11 +1395,10 @@ function propModelId(map, o) {
     }
     if (!has && RPG_MODELS[def.eave]) mid = def.eave;     // крайний ряд ската — свес
     else if (needFar && RPG_MODELS[def.far]) {            // скат, уходящий от зрителя (конёк ниже/правее) — в тени
-      const sl = mapRoofSlope(map);
-      if (sl && mapIn(map, ti, tj)) {
-        const d0 = sl[tj * map.w + ti];
-        const nb = function (dx, dy) { const x = ti + dx, y = tj + dy; return mapIn(map, x, y) ? sl[y * map.w + x] : -1; };
-        if (d0 > 0 && (nb(0, 1) === d0 - 1 || nb(1, 0) === d0 - 1)) mid = def.far;
+      const d0 = mapRoofSlopeAt(map, ti, tj);
+      if (d0 > 0) {
+        const nb = function (dx, dy) { return mapRoofSlopeAt(map, ti + dx, tj + dy); };
+        if (nb(0, 1) === d0 - 1 || nb(1, 0) === d0 - 1) mid = def.far;
       }
     }
   }
@@ -1043,8 +1406,8 @@ function propModelId(map, o) {
     const tx = Math.round(o.x), ty = Math.round(o.y);
     const wallAt = function (dx, dy) {
       const x = tx + dx, y = ty + dy;
-      if (!mapIn(map, x, y) || !map.ocells) return false;
-      const cell = map.ocells[y * map.w + x];
+      if (!mapIn(map, x, y)) return false;
+      const cell = mapCellObjs(map, x, y);
       if (!cell) return false;
       for (let i = 0; i < cell.length; i++) {
         const q = cell[i];

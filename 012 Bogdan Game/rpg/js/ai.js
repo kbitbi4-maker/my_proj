@@ -98,7 +98,7 @@ function flowGet(key, sx, sy) {
   d[sy * w + sx] = 0;
   for (let qi = 0; qi < q.length; qi++) {
     const c = q[qi], cx = c % w, cy = (c - cx) / w, cd = d[c];
-    if (cd > 300) break;
+    if (cd > 40) break;                                // цели ИИ рядом (агр ≤ 16): глубже поле не нужно — окно чанков не раздуваем
     for (let k = 0; k < 4; k++) {
       const nx = cx + (k === 0 ? 1 : k === 1 ? -1 : 0), ny = cy + (k === 2 ? 1 : k === 3 ? -1 : 0);
       if (!mapIn(map, nx, ny)) continue;
@@ -688,6 +688,7 @@ function updateHeroes(dt) {
 // (курсор мыши / джойстик прицела) или по захваченной кликом цели; Q/E/R — умения
 function playerUpdate(h, dt, lead) {
   const map = rg.map, k = rg.keys, m = rg.mouse;
+  mapEnsureAround(map, h.x, h.y);                 // окно 3x3 чанка вокруг героя (v3-карта: поток чанков + LRU)
   const mv = playerMoveVec();
   const sp = h.stats.speed;
   const aim = aimDir(h);
