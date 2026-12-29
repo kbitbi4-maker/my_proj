@@ -39,6 +39,7 @@ const K_PARTY_R = 8;           // радиус отряда: лечение/ба
 const K_IFRAMES = 0.32;        // с: неуязвимость героя после удара (как hurtHero «Ролевой»)
 const K_SLOTS = ['basic', 'q', 'e', 'r'];   // слоты умений героя: 0 — обычная атака, 1..3 — Q/E/R
 const K_IN_Q = 12;             // предел очереди ввода (0,6 с при 20 Гц): старые входы отбрасываются
+const K_IN_DRAIN = 4;          // входов за тик (слив очереди после пачки из сети/туннеля), каждый со своим шагом 1/20 с
 const K_LAG_MAX = 0.6;         // с: предел лаг-компенсации удара героя (перемотка позиций монстров)
 
 // ---- RLE чанка (легенда mapRunEnc) → проходимость 32×32 ----
@@ -821,22 +822,27 @@ function kingdomCreate(opt) {
       }
       e.hp = MMOD.mmHpPct(h.hp, h.maxHp);
     }
-    // 2. Движение героев: ОДИН присланный вход за тик (очередь pl.qm/qs) — та же функция kwMove и тот же dt,
-    //    что у клиента, поэтому его предсказание совпадает с шардом без поправок на задержку сети
+    // 2. Движение героев: входы из очереди pl.qm/qs, каждый — шаг kwMove с dt=1/20 с (как у клиента, поэтому его
+    //    предсказание совпадает с шардом). За тик сливаем до K_IN_DRAIN входов: сеть (особенно туннель/высокий пинг)
+    //    отдаёт пакеты пачками — при «строго один вход за тик» очередь копилась и вход применялся через ~0,6 с.
     for (const pl of players.values()) {
       if (pl.qh === pl.qt) { pl.mask = 0; continue; }          // ввода нет (клиент молчит) — герой стоит
-      const mask = pl.qm[pl.qh & 31];
-      pl.seq = pl.qs[pl.qh & 31]; pl.qh++;
-      pl.mask = mask;
-      if (!(mask & 15)) continue;
-      const e = pl.ent, mv = kwMove(walkAt, e.x, e.y, mask, M.classes[pl.cls].speed, dt);
-      if (!mv) continue;
-      e.x = mv.x; e.y = mv.y;
-      const d = kwDirOf(mv.mx, mv.my);
-      if (d >= 0) e.dir = d;
-      const l = Math.hypot(mv.mx, mv.my) || 1;
-      pl.faceX = mv.mx / l; pl.faceY = mv.my / l;
-      chUpd(e);
+      const e = pl.ent;
+      let n = 0;
+      while (pl.qh !== pl.qt && n < K_IN_DRAIN) {
+        const mask = pl.qm[pl.qh & 31];
+        pl.seq = pl.qs[pl.qh & 31]; pl.qh++;
+        pl.mask = mask; n++;
+        if (!(mask & 15)) continue;
+        const mv = kwMove(walkAt, e.x, e.y, mask, M.classes[pl.cls].speed, K_DT);
+        if (!mv) continue;
+        e.x = mv.x; e.y = mv.y;
+        const d = kwDirOf(mv.mx, mv.my);
+        if (d >= 0) e.dir = d;
+        const l = Math.hypot(mv.mx, mv.my) || 1;
+        pl.faceX = mv.mx / l; pl.faceY = mv.my / l;
+        chUpd(e);
+      }
     }
     // 3. Монстры: LOD (active/simulated/dormant), агр, преследование и удары по героям — до AOI
     monAi.step(dt, tick);
