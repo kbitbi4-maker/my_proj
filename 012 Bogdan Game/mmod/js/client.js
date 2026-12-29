@@ -1,17 +1,24 @@
 /* ===================== MMO-КЛИЕНТ: СВЯЗЬ С ШАРДОМ И СОСТОЯНИЕ МИРА (mmod/js/client.js) ===================== */
-// Браузерный клиент шарда (server/ + протокол common/mmod-bin.js): WebSocket → ввод 0x01 (15 Гц: маска WASD,
+// Браузерный клиент шарда (server/ + протокол common/mmod-bin.js): WebSocket → ввод 0x01 (20 Гц: маска WASD,
 // прицел, seq) и действия 0x05 (умение/цель/действие F/крафт/очко характеристики/выбор умения); от шарда:
 // свой герой 0x10 (2 Гц), дельты 0x11, спавн 0x12, деспавн 0x13, события боя 0x14, чанк статики 0x15,
 // статы героя/кошелька/квестов 0x16 (только изменившиеся записи). Мир — та же ленивая карта v3 «Ролевой»
 // (rpg/js/world.js), герой и прокачка — те же таблицы и формулы «Ролевой» (rpg/js/party.js: heroNew, heroStats,
-// abilityDef/abilScale, xpNeed). Свой герой предсказывается тем же движением, что считает сервер (mmoMove =
-// kwMove шарда: маска ввода 1/2/4/8 = W/S/A/D в осях тайлов, скольжение по осям), расхождение сверяется
-// с подтверждением 0x10 (с поправкой на задержку — по истории своей позиции).
+// abilityDef/abilScale, xpNeed).
+// ДВИЖЕНИЕ (как в Quake/Valve: клиентское предсказание + подтверждение ввода + переигровка):
+// шаг предсказания фиксированный — 1/20 с, ровно один шаг на один отправленный вход (0x01 с номером seq);
+// шард тратит РОВНО один присланный вход за свой тик той же функцией kwMove и тем же dt, поэтому наша
+// запись seqHist[seq] — то же состояние, что и у шарда, при любой задержке и джиттере сети. По 0x10 (в нём
+// номер подтверждённого входа) расхождение считается от подтверждённого состояния с переигровкой своих
+// неподтверждённых шагов и гасится плавно (MMO_COR_T) — без телепортов и «откатов» (рывков).
 'use strict';
-const MMO_VERSION = '0.2.0';
-const MMO_IN_T = 1 / 15;               // период отправки ввода (как у бота; ~90 Б/с на игрока)
+const MMO_VERSION = '0.2.1';
+const MMO_STEP_DT = 1 / 20;            // шаг предсказания = шаг тика шарда (K_TICK=20), один шаг на один вход
 const MMO_HERO_R = 0.3;                // радиус тела героя — как K_HERO_R шарда
 const MMO_SNAP_ERR = 1.25;             // ошибка предсказания (тайлы), после которой герой встаёт на позицию сервера
+const MMO_SYNC_EPS = 0.2;              // меньше — считаем квантованием позиции шарда (1/4 тайла)
+const MMO_COR_T = 0.12;                // с: постоянная сглаживания поправки позиции (визуально без рывка)
+const MMO_IN_MAX = 5;                  // максимум шагов предсказания за кадр (после паузы вкладки не копим долг)
 const MMO_F_OWN = 1, MMO_F_HERO = 2;   // флаги 0x12: своя сущность / герой (иначе монстр)
 const MMO_DIRS = ['down', 'up', 'left', 'right'];   // ракурсы: 0 вниз, 1 вверх, 2 влево, 3 вправо (kwDirOf)
 const MMO_SLOTS = ['basic', 'q', 'e', 'r'];         // слоты умений: 0 — обычная атака, 1..3 — Q/E/R
@@ -37,7 +44,7 @@ function mmoNew() {
     map: null,                         // ленивая карта v3 (rpg/js/world.js) — собирается из чанков 0x15
     chunks: new Map(),                 // ключ чанка 32×32 -> Uint8Array(1024) проходимости
     mini: null,                        // канва миникарты (2 px на тайл), чанки дорисовываются по 0x15
-    self: { id: 0, ready: false, x: 0, y: 0, dir: 0, hp: 100, mask: 0, seq: 0, speed: 5.8,
+    self: { id: 0, ready: false, x: 0, y: 0, sx: 0, sy: 0, corX: 0, corY: 0, dir: 0, hp: 100, mask: 0, seq: 0, speed: 5.8,
             anim: 'idle', animT: 0, movT: 0, flip: false, atkT: 0, flash: 0 },
     hero: null,                        // герой игрока — объект «Ролевой» (уровень, статы, умения, экипировка)
     loot: { gold: 0, mats: {} },       // кошелёк: золото и материалы (0x16 kind LOOT)
@@ -46,7 +53,7 @@ function mmoNew() {
     aim: null, aimOn: false,           // прицел (радианы в осях тайлов) и признак «прицел задан»
     ents: new Map(),                   // чужие сущности по id (герои и монстры шарда)
     prev: {},                          // прошлые позиции для mmDeltaUnpack (int8-сдвиги)
-    hist: [],                          // история своей позиции [{t,x,y}] — сверка с 0x10 с учётом задержки
+    seqHist: [],                       // seq&127 -> {seq, mask, x, y}: реплика шага шарда для сверки 0x10 (см. mmoSyncSelf)
     keys: { up: false, down: false, left: false, right: false },
     held: { atk: false, q: false, e: false, r: false },      // удержание атаки/умений (клавиши, тач)
     mouse: { x: 400, y: 225, live: false, lmb: false, rmb: false },
@@ -378,27 +385,35 @@ function mmoEv(o) {
   }
 }
 
-// ---- подтверждение своего героя 0x10: сверка предсказания ----
-function mmoHistAt(t) {                // своя позиция на момент t (история последних кадров)
-  const h = mmo.hist;
-  for (let i = h.length - 1; i >= 0; i--) if (h[i].t <= t) return h[i];
-  return h.length ? h[0] : null;
-}
+// ---- подтверждение своего героя 0x10: сверка по НОМЕРУ ВХОДА (seq) — шард подтверждает, какой вход применён ----
+// 1) rec = наше состояние ПОСЛЕ этого же шага (seqHist) — при точном совпадении модели оно равно позиции шарда;
+// 2) расхождение пересчитывается от позиции шарда с переигровкой своих неподтверждённых шагов (rewind + replay);
+// 3) поправка не телепортирует: она копится в s.corX/corY и гасится плавно за ~MMO_COR_T (визуально без рывка).
 function mmoSyncSelf(o) {
   const s = mmo.self;
   mmo.syncN++;
-  const back = Math.max(0.02, Math.min(0.4, mmo.rtt / 2000));   // сервер сообщает позицию «на rtt/2 назад»
-  const h = mmoHistAt(mmo.t - back);
-  const hx = h ? h.x : s.x, hy = h ? h.y : s.y;
-  const dx = o.x - hx, dy = o.y - hy, err = Math.sqrt(dx * dx + dy * dy);
+  const rec = mmo.seqHist[o.seq & 127];
+  if (!rec || rec.seq !== o.seq) return;                        // подтверждение очень старого входа — пропускаем
+  const back = (s.seq - rec.seq) & 65535;                       // сколько наших шагов шард ещё не подтвердил
+  if (back > 127) return;
+  const ex = o.x - rec.x, ey = o.y - rec.y;
+  const err = Math.sqrt(ex * ex + ey * ey);
   mmo.syncErr = err;
   if (err > mmo.syncMax) mmo.syncMax = err;
-  if (err < 0.06) return;                                       // расхождение в пределах кванта 1/4 тайла
-  if (err > MMO_SNAP_ERR) {                                     // застряли/рывок умения — встаём на позицию сервера
-    s.x = o.x; s.y = o.y; mmo.syncSnap++; mmo.hist.length = 0;
-    return;
+  if (err < MMO_SYNC_EPS) return;                               // в пределах кванта 1/4 тайла — не трогаем
+  const snap = err > MMO_SNAP_ERR;                              // совсем разошлись (рывок умения/застряли) — телепорт
+  let px = o.x, py = o.y;                                       // позиция шарда на подтверждённом входе
+  for (let i = 1; i <= back; i++) {                             // переигровка своих неподтверждённых шагов
+    const q = (rec.seq + i) & 65535, r = mmo.seqHist[q & 127];
+    if (!r || r.seq !== q) break;
+    const mv = mmoMove(px, py, r.mask, s.speed, MMO_STEP_DT);
+    if (mv) { px = mv.x; py = mv.y; }
+    r.x = px; r.y = py;
   }
-  s.x += dx * 0.5; s.y += dy * 0.5;                             // плавная подтяжка к серверу
+  const ddx = px - s.sx, ddy = py - s.sy;                       // на сколько исправленная позиция отличается от предсказанной
+  s.sx = px; s.sy = py;                                         // реплика — на исправленную (шард + наши шаги)
+  if (snap) { mmo.syncSnap++; s.x = px; s.y = py; s.corX = 0; s.corY = 0; return; }
+  s.corX += ddx; s.corY += ddy;                                 // видимую позицию подтягиваем плавно, без рывка
 }
 
 // ---- приём пакета шарда ----
@@ -432,7 +447,8 @@ function mmoRecv(u8) {
     mmo.saw.spawn++;
     if (o.flags & MMO_F_OWN) {                      // своя сущность: сервер сообщает id и стартовую позицию
       s.id = o.id; s.x = o.x; s.y = o.y; s.hp = o.hp; s.ready = true; s.dir = o.dir | 0;
-      mmo.hist.length = 0; mmo.camSet = false;
+      s.sx = o.x; s.sy = o.y; s.corX = 0; s.corY = 0; s.mask = 0; mmo.seqHist.length = 0;
+      mmo.camSet = false;
       if (!mmo.hero) mmoHeroMake();                 // прогресс (0x16) мог прийти раньше или позже
       if (mmo.phase === 'conn') mmo.phase = 'play';
     } else {
@@ -558,7 +574,9 @@ function mmoNearAct(x, y) {
   }
   return '';
 }
-// Удержание атаки/умений (клавиши, мышь по назначению ЛКМ/ПКМ, сенсор): по цели → по прицелу → по ближайшему
+// Удержание атаки/умений (клавиши, мышь по назначению ЛКМ/ПКМ, сенсор): цель кликом → ближайший враг в радиусе
+// удара → прицел (курсор/джойстик). Автонаведение на ближайшего врага работает и при заданном прицеле: в MMO с
+// задержкой и изометрией удар «по курсору» часто уходил бы в молоко мимо стоящего вплотную монстра.
 function mmoAutoCast() {
   const h = mmo.hero, s = mmo.self, mb = mmo.mouse, tch = mmo.touch;
   const hold = function (slot) {
@@ -569,11 +587,10 @@ function mmoAutoCast() {
            (mb.rmb && mmo.mouseBind.rmb === slot);
   };
   const tgt = mmoTargetEnt();
-  const range0 = h.def.basic.range || h.def.range;
+  const range0 = h.def.basic.range || h.def.range || 1.5;
   if (hold('basic')) {
-    if (tgt && Math.hypot(tgt.x - s.x, tgt.y - s.y) <= range0 + 0.8) mmoCast(0, tgt.id);
-    else if (!mmo.aimOn) { const n = mmoNearestMonster(range0 + 0.6); if (n) mmoCast(0, n.id); }
-    else mmoCast(0, 0);
+    if (tgt && Math.hypot(tgt.x - s.x, tgt.y - s.y) <= range0 + 1.0) mmoCast(0, tgt.id);
+    else { const n = mmoNearestMonster(range0 + 0.6); mmoCast(0, n ? n.id : 0); }
   }
   for (let i = 1; i < MMO_SLOTS.length; i++) {
     const slot = MMO_SLOTS[i];
@@ -582,9 +599,14 @@ function mmoAutoCast() {
     if (!sk) continue;
     const inst = sk.kind === 'nova' || sk.kind === 'heal' || sk.kind === 'buff' || sk.kind === 'shield';
     const rg = sk.range || range0;
-    let id = 0;
-    if (tgt && Math.hypot(tgt.x - s.x, tgt.y - s.y) <= rg + 0.8) id = tgt.id;
-    else if (!mmo.aimOn && !inst) { const n = mmoNearestMonster(rg + 0.5); if (!n) continue; id = n.id; }
+    let id = -1;
+    if (tgt && Math.hypot(tgt.x - s.x, tgt.y - s.y) <= rg + 1.0) id = tgt.id;
+    else if (!inst) {
+      const n = mmoNearestMonster(rg + 0.5);
+      if (n) id = n.id;
+      else if (!mmo.aimOn) continue;              // нет врага и прицела — умение не тратим
+    }
+    if (id < 0) id = 0;                           // инстантные (нова/лечение/бафф/щит) — по себе
     mmoCast(i, id);
   }
 }
@@ -663,7 +685,22 @@ function mmoUpdateFx(dt) {
     if (e.atk > 0) e.atk = Math.max(0, e.atk - dt);
   }
 }
-// ---- кадр клиента: прицел, ввод 15 Гц, предсказание своего героя, атака/умения, интерполяция чужих ----
+// ---- один шаг предсказания (1/20 с): выбор маски, отправка входа с номером seq, шаг реплики шарда ----
+// Шард применяет ровно один присланный вход за тик той же kwMove и тем же dt, поэтому запись seqHist[seq] —
+// это то же состояние, что и на шарде (для сверки 0x10 см. mmoSyncSelf).
+function mmoInputStep(aimA) {
+  const s = mmo.self;
+  s.mask = mmo.menu ? 0 : mmoMoveMask();          // при открытой панели герой стоит
+  s.seq = (s.seq + 1) & 65535;
+  mmo.sentAt[s.seq & 255] = mmoNowMs();
+  if (mmoSend(mmInputPack(s.mask, aimA, 0, s.seq))) mmo.sendN++;
+  const mv = mmoMove(s.sx, s.sy, s.mask, s.speed, MMO_STEP_DT);
+  if (mv) { s.sx = mv.x; s.sy = mv.y; }
+  const i = s.seq & 127, r = mmo.seqHist[i] || (mmo.seqHist[i] = {});
+  r.seq = s.seq; r.mask = s.mask; r.x = s.sx; r.y = s.sy;
+}
+
+// ---- кадр клиента: прицел, ввод 20 Гц (фиксированный шаг), предсказание своего героя, атака/умения, чужие ----
 function mmoStep(dt) {
   if (!(dt > 0)) return;
   mmo.t += dt;
@@ -688,17 +725,14 @@ function mmoStep(dt) {
     if (Math.hypot(dx, dy) > 0.5) aimA = Math.atan2(dy, dx);
   }
   mmo.aim = aimA; mmo.aimOn = aimA != null;
-  // 2. Ввод: маска меняется ТОЛЬКО в момент отправки (сервер применяет последнюю присланную маску на каждом тике,
-  // поэтому предсказание ниже считается по той же маске — иначе расхождение на пропущенных тиках).
+  // 2. Ввод и предсказание: фиксированный шаг 1/20 с = шаг тика шарда, ровно один шаг на один вход
+  //    (шард тратит ровно один присланный вход за тик — см. mmoInputStep), поэтому маска и позиция
+  //    совпадают с шардом шаг-в-шаг при любой задержке сети (никаких поправок «на глаз» больше не нужно).
   mmo.inAcc += dt;
-  if (mmo.inAcc >= MMO_IN_T) {
-    mmo.inAcc = mmo.inAcc % MMO_IN_T;
-    s.mask = mmo.menu ? 0 : mmoMoveMask();          // при открытой панели герой стоит
-    s.seq = (s.seq + 1) & 65535;
-    mmo.sentAt[s.seq & 255] = mmoNowMs();
-    if (mmoSend(mmInputPack(s.mask, aimA, 0, s.seq))) mmo.sendN++;
-  }
-  // 3. Предсказание своего героя тем же движением, что считает сервер (маска — последняя отправленная)
+  let inSteps = 0;
+  while (mmo.inAcc >= MMO_STEP_DT && inSteps < MMO_IN_MAX) { mmo.inAcc -= MMO_STEP_DT; inSteps++; mmoInputStep(aimA); }
+  if (mmo.inAcc > MMO_STEP_DT) mmo.inAcc = MMO_STEP_DT;   // вкладка «спала» — долг не копим
+  // 3. Плавное движение между шагами (та же маска, покадровый dt — картинка без рывков)
   if (s.mask & 15) {
     const mv = mmoMove(s.x, s.y, s.mask, s.speed, dt);
     if (mv) {
@@ -708,12 +742,18 @@ function mmoStep(dt) {
       s.movT = 0.22;
     }
   }
+  // 3a. Плавное гашение поправки после сверки с шардом (mmoSyncSelf) — без телепорта и откатов
+  if (s.corX || s.corY) {
+    const k = 1 - Math.exp(-dt / MMO_COR_T);
+    const ax = s.corX * k, ay = s.corY * k;
+    s.x += ax; s.y += ay; s.corX -= ax; s.corY -= ay;
+    if (Math.abs(s.corX) < 0.0005) s.corX = 0;
+    if (Math.abs(s.corY) < 0.0005) s.corY = 0;
+  }
   if (s.movT > 0) s.movT = Math.max(0, s.movT - dt);
   if (s.atkT <= 0) s.anim = s.movT > 0 ? 'walk' : 'idle';
   s.animT += dt;
   s.flip = s.dir === 2;
-  mmo.hist.push({ t: mmo.t, x: s.x, y: s.y });
-  if (mmo.hist.length > 120) mmo.hist.shift();
   // 4. Атака и умения по удержанию (ПРОБЕЛ / мышь / тач): по цели → по прицелу → по ближайшему
   if (h && !h.dead && !mmo.menu) mmoAutoCast();
   // 5. Чужие сущности: плавно к присланной позиции (дельты идут с LOD 1,7–10 Гц)

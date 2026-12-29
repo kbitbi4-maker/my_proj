@@ -17,7 +17,7 @@ function botMake(opt, map) {
     id: opt.id || 'bot', name: opt.name || opt.id || 'БОТ', cls: opt.cls || 'warrior',
     home: { x: opt.x || 0, y: opt.y || 0 }, r: opt.r == null ? 6 : opt.r, ang: opt.ang == null ? 0 : opt.ang,
     x: opt.x || 0, y: opt.y || 0, speed: 5.8, ownId: 0, ready: false, mask: 0, seq: 0, tick: 0, stuck: 0,
-    moved: 0, chunks: new Map(), prev: {}, others: new Map(),
+    moved: 0, chunks: new Map(), prev: {}, others: new Map(), seqHist: [],
     walkCh: map.walkCh, propIds: map.propIds,
     bytesIn: 0, bytesOut: 0, pktIn: 0, pktOut: 0, err: 0, byT: new Float64Array(32),
     saw: { self: 0, delta: 0, spawn: 0, despawn: 0, chunk: 0, event: 0 },
@@ -82,11 +82,14 @@ function botRecv(b, u8) {
       delete b.sentAt[o.seq];
     }
     if (b.ready) {                                       // сверка предсказания с сервером
-      const dx = o.x - b.x, dy = o.y - b.y, err = Math.sqrt(dx * dx + dy * dy);
+      // 0x10 подтверждает вход seq: сравниваем с состоянием бота ПОСЛЕ этого же шага (seqHist)
+      const r = o ? b.seqHist[o.seq & 127] : null;
+      const rx = (r && r.seq === o.seq) ? r.x : b.x, ry = (r && r.seq === o.seq) ? r.y : b.y;
+      const dx = o.x - rx, dy = o.y - ry, err = Math.sqrt(dx * dx + dy * dy);
       b.sync.n++;
       if (err > b.sync.maxErr) b.sync.maxErr = err;
       if (err > BOT_SYNC_TOL) {
-        if (b.ws) { b.sync.snap++; b.x = o.x; b.y = o.y; }   // сетевой бот: подтяжка к серверу (джиттер тиков/сети)
+        if (b.ws) { b.sync.snap++; b.x += dx; b.y += dy; }   // сетевой бот: подтяжка к серверу (джиттер тиков/сети)
         else b.sync.bad++;                                    // in-process: это и есть рассинхрон
       }
     }
@@ -121,14 +124,13 @@ function botRecv(b, u8) {
   }
 }
 
-// Тик бота (хук после тика королевства): ввод 15 Гц и предсказание своего положения.
-// Маска меняется ТОЛЬКО в момент отправки ввода: сервер применяет последнюю присланную маску
-// на каждом тике, поэтому предсказание считается по b.mask (иначе расхождение на пропущенных тиках).
+// Тик бота (хук после тика королевства): ввод 20 Гц (один вход за тик — как у браузерного клиента) и
+// предсказание своего положения тем же kwMove, тем же dt и той же маской, что применит шард.
 function botStep(b, dt) {
   if (!b.handle) return;
   b.tick++;
   if (!b.ready) return;                                  // ждём свой спавн 0x12 (id + стартовая позиция)
-  if (b.tick % 4 !== 3) {                                // ввод 15 Гц (тик 20 Гц: пропускаем каждый 4-й)
+  {
     const tx = b.home.x + Math.cos(b.ang) * b.r, ty = b.home.y + Math.sin(b.ang) * b.r;
     const dx = tx - b.x, dy = ty - b.y;
     if (dx * dx + dy * dy < 1) b.ang += 0.4;             // дошли до точки — дальше по кругу
@@ -145,10 +147,12 @@ function botStep(b, dt) {
     b.bytesOut += pk.length; b.pktOut++;
     b.handle.onData(pk);
   }
-  // Предсказание своей позиции: та же функция движения, что на сервере, тот же dt и та же маска
+  // Предсказание своей позиции: тот же kwMove, тот же dt, та же маска — состояние ПОСЛЕ шага этого входа
   const mv = K.kwMove(b.walkAt, b.x, b.y, b.mask, b.speed, dt);
   if (mv) { b.x = mv.x; b.y = mv.y; b.moved++; b.stuck = 0; }
   else if (b.mask) b.stuck += dt;
+  const r = b.seqHist[b.seq & 127] || (b.seqHist[b.seq & 127] = {});
+  r.seq = b.seq; r.x = b.x; r.y = b.y;                   // сверка 0x10 идёт по подтверждённому seq
 }
 
 // Отключить бота (герой сохраняется в хранилище, остальные получат деспавн)

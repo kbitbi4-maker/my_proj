@@ -34,6 +34,7 @@ const K_HERO_DOWN = 10;        // с: павший герой встаёт (60% 
 const K_PARTY_R = 8;           // радиус отряда: лечение/баффы/щит достаются героям рядом (тайлы)
 const K_IFRAMES = 0.32;        // с: неуязвимость героя после удара (как hurtHero «Ролевой»)
 const K_SLOTS = ['basic', 'q', 'e', 'r'];   // слоты умений героя: 0 — обычная атака, 1..3 — Q/E/R
+const K_IN_Q = 12;             // предел очереди ввода (0,6 с при 20 Гц): старые входы отбрасываются
 
 // ---- RLE чанка (легенда mapRunEnc) → проходимость 32×32 ----
 function kwWalkDecode(rle, walkCh) {
@@ -638,7 +639,8 @@ function kingdomCreate(opt) {
       mask: 0, seq: 0, inN: 0, actN: 0, actCast: 0, actUse: 0, msg: 0, aimAng: null, aimEnt: 0,
       vis: new Map(), sentCh: new Map(), cand: [], buf: [], ownSent: false, chcx: -1, chcy: -1, winB: 0,
       h: null, loot: null, kills: 0, questIdx: 0, opened: {}, iframes: 0, faceX: 0, faceY: 1,
-      sentH: [], sentL: [], sentQ: [], bufH: [], bufL: [], bufQ: [], bufD: []
+      sentH: [], sentL: [], sentQ: [], bufH: [], bufL: [], bufQ: [], bufD: [],
+      qm: new Uint8Array(32), qs: new Uint16Array(32), qh: 0, qt: 0     // очередь входов (маска + seq), один вход за тик
     };
     heroInit(pl, (hero && hero.data && hero.data.cls === cls) ? hero.data : null, o.sk);
     ent.hp = MMOD.mmHpPct(pl.h.hp, pl.h.maxHp);
@@ -665,7 +667,11 @@ function kingdomCreate(opt) {
       if (t === MM.INPUT) {
         const o = MMOD.mmInputUnpack(u8, kIn);
         if (!o) return;
-        pl.mask = o.mask; pl.seq = o.seq; pl.inN++;
+        // Вход кладём в очередь: шард тратит РОВНО один присланный вход за тик (как usercmd в Quake/Valve) —
+        // тогда предсказание клиента (шаг 1/20 с на вход) совпадает с шардом шаг-в-шаг при любой задержке сети.
+        if (pl.qt - pl.qh >= K_IN_Q) pl.qh++;                  // очередь переполнена — самый старый вход прочь
+        pl.qm[pl.qt & 31] = o.mask; pl.qs[pl.qt & 31] = o.seq; pl.qt++;
+        pl.inN++;
         pl.aimAng = o.aim >= 255 ? null : o.aimAng;            // прицел (радианы в осях тайлов) или авто-цель
       } else if (t === MM.ACT) {
         const o = MMOD.mmActUnpack(u8, kAct);
@@ -793,10 +799,15 @@ function kingdomCreate(opt) {
       }
       e.hp = MMOD.mmHpPct(h.hp, h.maxHp);
     }
-    // 2. Движение героев по маске ввода: одинаковый dt — клиент предсказывает своё положение так же
+    // 2. Движение героев: ОДИН присланный вход за тик (очередь pl.qm/qs) — та же функция kwMove и тот же dt,
+    //    что у клиента, поэтому его предсказание совпадает с шардом без поправок на задержку сети
     for (const pl of players.values()) {
-      if (!(pl.mask & 15)) continue;
-      const e = pl.ent, mv = kwMove(walkAt, e.x, e.y, pl.mask, M.classes[pl.cls].speed, dt);
+      if (pl.qh === pl.qt) { pl.mask = 0; continue; }          // ввода нет (клиент молчит) — герой стоит
+      const mask = pl.qm[pl.qh & 31];
+      pl.seq = pl.qs[pl.qh & 31]; pl.qh++;
+      pl.mask = mask;
+      if (!(mask & 15)) continue;
+      const e = pl.ent, mv = kwMove(walkAt, e.x, e.y, mask, M.classes[pl.cls].speed, dt);
       if (!mv) continue;
       e.x = mv.x; e.y = mv.y;
       const d = kwDirOf(mv.mx, mv.my);
