@@ -83,8 +83,8 @@ mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ (страница ш
   js/render.js        mmoRender (drawTerrain/mapQueryObjs/propGeom+drawPropGeom/propModelId «Ролевой»; сущности — drawSpriteEnt
                       в общем списке rpgDrawBuf по rpgObjCmp; кольцо своего героя, полосы HP, крыша своей группы скрывается),
                       mmoDrawHud, mmoDrawWait, mmoDrawTitle, mmoCamUpdate
-  js/main.js          mmoInit/mmoFrame (цикл), адрес шарда клиент находит сам: MMO_SHARD_DEF (`wss://bogdanmmo.serveo.net`,
-                      `…serveousercontent.com`) → объявление живого туннеля в мини-MQTT (MMO_SHARD_TOPIC `mmo3/shard/bogdanmmo`,
+  js/main.js          mmoInit/mmoFrame (цикл), адрес шарда клиент находит сам: MMO_SHARD_DEF (`wss://bogdanmmo.serveousercontent.com` — так serveo выдаёт зарегистрированный поддомен bogdanmmo,
+                      `wss://bogdanmmo.serveo.net` запасной) → объявление живого туннеля в мини-MQTT (MMO_SHARD_TOPIC `mmo3/shard/bogdanmmo`,
                       пишет server/pub.js: `{url,map,t}`; старше MMO_SHARD_AGE=120 с отбрасывается; работает и для случайного
                       адреса) → локально `ws://localhost:8088/ws`; ссылка `?s=<хост>` или поле «ШАРД» — первым в очереди;
                       mmoShardAuto/mmoShardList/mmoShardGo/mmoShardNext (перебор, MMO_SHARD_T=4 с на ответ; никто не ответил →

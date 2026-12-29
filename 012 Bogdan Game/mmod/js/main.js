@@ -11,7 +11,7 @@ function mmoEl(id) { return document.getElementById(id); }
 // Адрес шарда клиент подставляет сам (поле «ШАРД» в лобби скрыто): ?s=<хост> из ссылки → MMO_SHARD_DEF на https (GitHub Pages)
 // → ОБЪЯВЛЕНИЕ адреса в мини-MQTT (MMO_SHARD_TOPIC: server/pub.js шлёт {url, map, t} — годится и для случайного туннеля)
 // → локальный ws://localhost:8088/ws. Пока шард молчит — автоповтор раз в MMO_SHARD_POLL с: адрес вписывать не нужно.
-const MMO_SHARD_DEF = ['wss://bogdanmmo.serveo.net', 'wss://bogdanmmo.serveousercontent.com'];
+const MMO_SHARD_DEF = ['wss://bogdanmmo.serveousercontent.com', 'wss://bogdanmmo.serveo.net'];   // поддомен bogdanmmo с зарегистрированным ключом serveo; рабочий адрес первым
 const MMO_SHARD_TOPIC = 'mmo3/shard/bogdanmmo';   // топик объявления адреса живого шарда (server/pub.js)
 const MMO_SHARD_T = 4;                   // сколько ждать ответа шарда, с (потом — следующий адрес)
 const MMO_SHARD_POLL = 15;               // пауза до нового круга поиска, с (шард подняли позже — подключимся сами)
