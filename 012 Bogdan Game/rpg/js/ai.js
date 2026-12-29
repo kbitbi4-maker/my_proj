@@ -684,15 +684,14 @@ function updateHeroes(dt) {
   }
 }
 
-// Управляемый герой: WASD/стрелки/джойстик бега — идти, ход по клику, атака в сторону прицела
-// (курсор мыши / джойстик прицела) или по захваченной кликом цели; Q/E — умения
+// Управляемый герой: WASD/стрелки/джойстик бега — идти (ходьбы кликом нет), атака в сторону прицела
+// (курсор мыши / джойстик прицела) или по захваченной кликом цели; Q/E/R — умения
 function playerUpdate(h, dt, lead) {
   const map = rg.map, k = rg.keys, m = rg.mouse;
   const mv = playerMoveVec();
   const sp = h.stats.speed;
   const aim = aimDir(h);
   if (mv) {
-    h.moveTo = null;
     const bodyR = rpgBodyR(h.def, 0.3);
     if (moveEnt(map, h, mv.x * sp * dt, mv.y * sp * dt, bodyR)) {
       if (h.anim !== 'attack') h.anim = 'walk';
@@ -700,20 +699,9 @@ function playerUpdate(h, dt, lead) {
       const ml = Math.hypot(mv.x, mv.y) || 1;      // лицо — единичный вектор (от него конус удара)
       h.faceX = mv.x / ml; h.faceY = mv.y / ml;
     } else if (h.anim !== 'attack') h.anim = 'idle';
-  } else if (h.moveTo) {
-    // клик по земле: идём к точке (напрямую, а если мешают стены — по полю потока)
-    const dx = h.moveTo.x - h.x, dy = h.moveTo.y - h.y, d = Math.hypot(dx, dy);
-    if (d < 0.18) { h.moveTo = null; if (h.anim !== 'attack') h.anim = 'idle'; }
-    else {
-      const res = stepToward(map, h, h.moveTo.x, h.moveTo.y, sp, dt, rpgBodyR(h.def, 0.3), 'pm' + rg.heroes.indexOf(h));
-      if (res.moved) {
-        if (h.anim !== 'attack') h.anim = 'walk';
-        h.flip = (res.ux - res.uy) < 0; h.faceX = res.ux; h.faceY = res.uy;
-      } else { h.moveTo = null; }
-    }
   } else if (h.anim !== 'attack') h.anim = 'idle';
   // стоим и целимся — герой поворачивается в сторону прицела
-  if (aim && !mv && !h.moveTo && h.anim !== 'attack') {
+  if (aim && !mv && h.anim !== 'attack') {
     h.flip = (aim.x - aim.y) < 0; h.faceX = aim.x; h.faceY = aim.y;
   }
 

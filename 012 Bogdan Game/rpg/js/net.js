@@ -1,11 +1,11 @@
 /* ===================== «РОЛЕВАЯ»: СЕТЕВАЯ ИГРА (КООП 2–3 ИГРОКА) ===================== */
 // Тот же проверенный транспорт, что в «ДИНО» (common/net-transport.js): лобби и обмен SDP через
 // мини-MQTT-брокер, WebRTC DataChannel P2P + trickle ICE, запасной релей через брокер, режим LAN
-// (прямое соединение по локальным IP), автодиагностика (клавиша D).
+// (прямое соединение по локальным IP), автодиагностика (клавиша F9).
 // Хост считает мир (монстры, бой, добыча) и шлёт снапшоты 20 Гц; клиенты шлют ввод своего героя,
 // своего героя предсказывают локально (плавная подтяжка к хосту, без телепортов).
 const RPG_NET_APP = 'rpg3cm';             // префикс топиков лобби/игры
-const RPG_NET_VER = 2;                    // версия протокола (2 — 'go' с картой кусками 'goc')
+const RPG_NET_VER = 3;                    // версия протокола (3 — снапшот героя несёт abilPts и умения; ходьбы кликом нет)
 const NET_SNAP_DT = 1 / 20;               // частота снапшотов хоста (с)
 const NET_RELAY_SNAP = 1 / 10;            // частота снапшотов в релей-режиме
 const NET_CONN_T = 7;                     // ожидание WebRTC до ухода на релей (с)
@@ -254,7 +254,7 @@ function netLanToggle() {
   netLanGet(true);
 }
 
-// --- Автодиагностика соединения (клавиша D в экране сети и в бою, C — отчёт в буфер) ---
+// --- Автодиагностика соединения (F9 — вкл/выкл в экране сети и в бою, F8 — отчёт в буфер) ---
 function netDiagReset() {
   const dg = net.diag;
   dg.loc = []; dg.rem = []; dg.cand = {}; dg.pairs = []; dg.sel = ''; dg.dtls = ''; dg.at = -99; dg.nextAt = 0;
@@ -598,11 +598,8 @@ function netOnMsg(data, from) {
     case 'tg':
       if (net.role === 'host' && rec && rec.hero) {
         const tgt = netFindMonsterNid(m.id | 0);
-        if (tgt) { rec.hero.target = tgt; rec.hero.moveTo = null; }
+        if (tgt) rec.hero.target = tgt;
       }
-      return;
-    case 'mv':
-      if (net.role === 'host' && rec && rec.hero) { rec.hero.moveTo = { x: +m.x, y: +m.y }; rec.hero.target = null; }
       return;
     case 'f': if (net.role === 'host' && rec && rec.hero) doInteract(rec.hero); return;
     case 'cr':
@@ -785,13 +782,20 @@ function netHeroUpdate(h, dt) {
   rg.netAim = null;
   rg.keys = myKeys; rg.mouse = myMouse;
 }
-// Сериализация героя (компактный массив): позиция, hp/mp, уровень, статы, экипировка, КД, анимация
+// Сериализация героя (компактный массив): позиция, hp/mp, уровень, статы, экипировка, КД, анимация,
+// выборы умений (abilPts) и изученные умения строкой «id:ранг,...»
+function netSkillsStr(h) {
+  let s = '';
+  for (let i = 0; i < h.skills.length; i++) s += (i ? ',' : '') + h.skills[i].id + ':' + h.skills[i].rank;
+  return s;
+}
 function netHeroArr(h) {
   return [Math.round(h.x * 100) / 100, Math.round(h.y * 100) / 100, h.flip ? 1 : 0, h.dead ? 1 : 0, Math.round((h.downT || 0) * 10),
     Math.round(h.hp), h.maxHp, Math.round(h.mp), h.maxMp, h.level, Math.round(h.xp), h.xpNext, h.points,
     h.str, h.dex, h.int, h.vit, ITEM_IDS_NET.indexOf(h.gear.weapon), ITEM_IDS_NET.indexOf(h.gear.armor),
     Math.round((h.cd.basic || 0) * 100), Math.round((h.cd.q || 0) * 100), Math.round((h.cd.e || 0) * 100),
-    Math.max(0, ['idle', 'walk', 'attack'].indexOf(h.anim)), Math.round(h.animT * 10), h.hitFlash > 0 ? 1 : 0];
+    Math.max(0, ['idle', 'walk', 'attack'].indexOf(h.anim)), Math.round(h.animT * 10), h.hitFlash > 0 ? 1 : 0,
+    h.abilPts | 0, netSkillsStr(h)];
 }
 function netMonArr(m) {
   const boss = m.boss ? 1 : 0;
@@ -953,6 +957,20 @@ function netApplyHero(h, a, own) {
     heroRecalc(h, true);
   }
   h.hp = a[5]; h.maxHp = a[6]; h.mp = a[7]; h.maxMp = a[8];
+  // выборы умений и изученные умения (клиент качает своего героя сам — тогда у него те же варианты, что у хоста)
+  const skStr = a[26] || '';
+  if ((a[25] | 0) !== h.abilPts || skStr !== netSkillsStr(h)) {
+    h.abilPts = a[25] | 0;
+    if (skStr !== netSkillsStr(h)) {
+      const parts = skStr ? skStr.split(',') : [];
+      h.skills = [];
+      for (let i = 0; i < parts.length; i++) {
+        const q = parts[i].split(':');
+        h.skills.push({ id: q[0] || '', rank: Math.max(1, q[1] | 0 || 1) });
+      }
+      if (!h.skills.length) h.skills.push({ id: '', rank: 1 });
+    }
+  }
   h.cd.basic = (a[19] || 0) / 100; h.cd.q = (a[20] || 0) / 100; h.cd.e = (a[21] || 0) / 100;
   if (!own) {
     h.anim = ['idle', 'walk', 'attack'][a[22] || 0] || 'idle';
@@ -973,7 +991,7 @@ function netApplySnap(m) {
   net.lastSnapAt = rg.t;
   if (m.st === 3) {
     net.paused = true;
-    if (rg.menu !== 'pause' && rg.menu !== 'netwait') rg.menu = 'netwait';
+    if (!rg.menu) rg.menu = 'netwait';              // своя панель (герой/умения/кузница) остаётся открытой и на паузе хоста
   } else {
     if (net.paused) { net.paused = false; if (rg.menu === 'netwait') rg.menu = ''; }
     if (m.st === 1) { if (rg.state !== 'dead') { rg.state = 'dead'; rg.endT = 0; } }
@@ -1014,7 +1032,7 @@ function netApplySnap(m) {
 // Кадр клиента: своё управление (с предсказанием своего героя), мир плавно подтягивается к снапшотам
 function netClientPlay(dt) {
   const own = rg.heroes[net.myIdx] || rg.heroes[0];
-  if (!net.paused && !rg.menu) netClientInput(dt);
+  if (!net.paused) netClientInput(dt);                 // при открытой панели шлём «стоим» (netClientInput сам обнуляет ввод)
   if (!net.paused && rg.state === 'play' && own && !own.dead && !rg.menu) {
     if (net.errX || net.errY) {
       const l = Math.hypot(net.errX, net.errY);
@@ -1050,20 +1068,24 @@ function netClientPlay(dt) {
 }
 // Ввод клиента хосту: маска клавиш (1 W 2 S 4 A 8 D 16 Q 32 E) по изменению и 8 раз в секунду,
 // плюс направление прицела (ax, ay — оси тайлов) для атаки «в сторону» (курсор/джойстик прицела).
+// Открыта панель (rg.menu) — герой стоит: хост получает нулевой ввод.
 function netClientInput(dt) {
   const ks = rg.keys, touch = rg.touch && rg.touch.on;
   const mv = typeof playerMoveVec === 'function' ? playerMoveVec() : null;
-  let k = 0;
-  if (ks['KeyW'] || ks['ArrowUp'] || (mv && mv.sy < -0.35)) k |= 1;
-  if (ks['KeyS'] || ks['ArrowDown'] || (mv && mv.sy > 0.35)) k |= 2;
-  if (ks['KeyA'] || ks['ArrowLeft'] || (mv && mv.sx < -0.35)) k |= 4;
-  if (ks['KeyD'] || ks['ArrowRight'] || (mv && mv.sx > 0.35)) k |= 8;
-  const mb = (rg.mouse && rg.mouse.held) || {};
-  if (ks['KeyQ'] || (touch && rg.touch.q) || mb.lmb === 'q' || mb.rmb === 'q') k |= 16;
-  if (ks['KeyE'] || (touch && rg.touch.e) || mb.lmb === 'e' || mb.rmb === 'e') k |= 32;
-  if (ks['KeyR'] || (touch && rg.touch.r) || mb.lmb === 'r' || mb.rmb === 'r') k |= 64;
-  const atk = (rg.mouse.attack || ks['Space'] || (touch && (rg.touch.atk || rg.touch.atkBtn)) ||
-    mb.lmb === 'basic' || mb.rmb === 'basic') ? 1 : 0;
+  const idle = !!rg.menu;
+  let k = 0, atk = 0;
+  if (!idle) {
+    if (ks['KeyW'] || ks['ArrowUp'] || (mv && mv.sy < -0.35)) k |= 1;
+    if (ks['KeyS'] || ks['ArrowDown'] || (mv && mv.sy > 0.35)) k |= 2;
+    if (ks['KeyA'] || ks['ArrowLeft'] || (mv && mv.sx < -0.35)) k |= 4;
+    if (ks['KeyD'] || ks['ArrowRight'] || (mv && mv.sx > 0.35)) k |= 8;
+    const mb = (rg.mouse && rg.mouse.held) || {};
+    if (ks['KeyQ'] || (touch && rg.touch.q) || mb.lmb === 'q' || mb.rmb === 'q') k |= 16;
+    if (ks['KeyE'] || (touch && rg.touch.e) || mb.lmb === 'e' || mb.rmb === 'e') k |= 32;
+    if (ks['KeyR'] || (touch && rg.touch.r) || mb.lmb === 'r' || mb.rmb === 'r') k |= 64;
+    atk = (rg.mouse.attack || ks['Space'] || (touch && (rg.touch.atk || rg.touch.atkBtn)) ||
+      mb.lmb === 'basic' || mb.rmb === 'basic') ? 1 : 0;
+  }
   const own = rg.heroes[net.myIdx] || rg.heroes[0];
   const aim = own && typeof aimDir === 'function' ? aimDir(own) : null;
   const ax = aim ? Math.round(aim.x * 100) / 100 : 0, ay = aim ? Math.round(aim.y * 100) / 100 : 0;
@@ -1152,9 +1174,9 @@ function drawNetDiag() {
   dg.copyRect = { x: cx, y: cy, w: cw, h: chh };
   ctx.fillStyle = '#14321f'; ctx.fillRect(cx, cy, cw, chh);
   ctx.fillStyle = '#7dfb8a'; ctx.fillRect(cx, cy, 4, chh); ctx.fillRect(cx + cw - 4, cy, 4, chh);
-  text('КОПИРОВАТЬ (C)', cx + cw / 2, cy + 5, 10, '#eaf3ff', 'center');
+  text('КОПИРОВАТЬ (F8)', cx + cw / 2, cy + 5, 10, '#eaf3ff', 'center');
   if (rg.t - dg.copied < 2.5) text('СКОПИРОВАНО В БУФЕР', cx - 10, 12, 10, '#7dfb8a', 'right');
-  else text('D — ЗАКРЫТЬ', cx - 10, 12, 10, '#9fb4cd', 'right');
+  else text('F9 — ЗАКРЫТЬ', cx - 10, 12, 10, '#9fb4cd', 'right');
   const role = net.role === 'host' ? 'ХОСТ' : net.role === 'client' ? 'КЛИЕНТ' : '—';
   const pc0 = netDiagPc();
   const tr = net.relay ? 'РЕЛЕЙ (БРОКЕР)' : (pc0 ? 'WebRTC' : 'НЕТ');
@@ -1231,7 +1253,7 @@ function drawNet() {
         RW / 2, 350, 14, runnable ? '#ffffff' : '#cfe0f0', 'center');
     } else text('ЖДЁМ СТАРТА ХОСТА...', RW / 2, 350, 14, '#cfe0f0', 'center');
     drawNetLan(384);
-    text('D — диагностика · Esc — выйти в меню', RW / 2, 432, 9, '#7f95ae', 'center');
+    text('F9 — диагностика · Esc — выйти в меню', RW / 2, 432, 9, '#7f95ae', 'center');
     if (net.diag.open) drawNetDiag();
     return;
   }
@@ -1249,7 +1271,7 @@ function drawNet() {
         RW / 2, 188, 11, '#8fe6a0', 'center');
     }
     drawNetLan(240);
-    text('D — диагностика · L — LAN · I — сменить IP · X / Esc — отмена', RW / 2, 432, 9, '#7f95ae', 'center');
+    text('F9 — диагностика · L — LAN · I — сменить IP · X / Esc — отмена', RW / 2, 432, 9, '#7f95ae', 'center');
     if (net.diag.open) drawNetDiag();
     return;
   }
@@ -1278,8 +1300,8 @@ function drawNet() {
 }
 function netKey(code) {
   if (code === 'Escape') { netLeave(); return; }
-  if (code === 'KeyD') { netDiagToggle(); return; }
-  if (code === 'KeyC' && net.diag.open) { netDiagCopy(); return; }
+  if (code === 'F9') { netDiagToggle(); return; }
+  if (code === 'F8' && net.diag.open) { netDiagCopy(); return; }
   if (code === 'KeyI') { netLanEdit(); return; }
   if (net.phase === 'ready') {
     if (code === 'ArrowLeft' || code === 'ArrowRight') {

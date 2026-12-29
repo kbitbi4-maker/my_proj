@@ -55,7 +55,7 @@ function runStart(map, keep) {
     if (prev && prev[i]) {                                            // тот же герой: уровень, умения, экипировка
       h = prev[i];
       h.dead = false; h.downT = 0; h.anim = 'idle'; h.atkSlot = ''; h.atkT = 0; h.atkTarget = null;
-      h.target = null; h.moveTo = null; h.hitFlash = 0; h.iframes = 0; h.buffs = []; h.shield = 0; h.shieldT = 0;
+      h.target = null; h.hitFlash = 0; h.iframes = 0; h.buffs = []; h.shield = 0; h.shieldT = 0;
       for (const s in h.cd) h.cd[s] = 0;
       heroRecalc(h, true);                                            // полное здоровье и мана на новой карте
     } else {
@@ -68,7 +68,12 @@ function runStart(map, keep) {
     rg.heroes.push(h);
   }
   rg.leader = 0;
-  for (let i = 0; i < rg.heroes.length; i++) { rg.heroes[i].isPlayer = i === 0; rg.heroes[i].auto = i > 0; }
+  // в сетевом коопе у каждого игрока свой герой: очки он тратит сам (auto — только у напарников-ИИ одиночной игры)
+  const isNetCoop = isNetHost || (typeof net !== 'undefined' && net.on);
+  for (let i = 0; i < rg.heroes.length; i++) {
+    rg.heroes[i].isPlayer = i === 0;
+    rg.heroes[i].auto = i > 0 && !isNetCoop;
+  }
   rg.monsters = []; rg.proj = []; rg.fx = []; rg.floats = [];
   rg.boss = null; rg.bossFight = false; rg.bossDead = false; rg.victoryT = 0;
   rg.portalT = 0; rg.exit = null; rg.bossPos = null;
@@ -214,8 +219,9 @@ function doInteract(hh) {
 
 // ---- Шаг мира и отрисовка ----
 function stepPlay(dt) {
-  if (rg.menu) return;                       // панель/пауза — мир стоит
+  // клиент сети живёт по снапшотам хоста: мир идёт и при открытой панели (панели — поверх боя, как у хоста)
   if (typeof net !== 'undefined' && net.on && net.role === 'client') { netClientPlay(dt); return; }
+  if (rg.menu) return;                       // панель/пауза — мир стоит
   updateHeroes(dt);
   updateMonsters(dt);
   updateProjectiles(dt);
@@ -328,11 +334,11 @@ function onKeyDownRpg(code) {
   }
   if (st === 'play') {
     if (typeof net !== 'undefined' && net.on) {
-      if (code === 'KeyD') { netDiagToggle(); return; }
-      if (code === 'KeyC' && net.diag.open) { netDiagCopy(); return; }
+      if (code === 'F9') { netDiagToggle(); return; }             // диагностика сети (KeyD/«В» — ходьба!)
+      if (code === 'F8' && net.diag.open) { netDiagCopy(); return; }
     }
     if (code === 'Escape') {
-      if (rg.menu) { rg.menu = ''; rsfx.ui(); } else { rg.menu = 'pause'; rsfx.ui(); }
+      if (rg.menu) rpgMenuClose(); else { rg.menu = 'pause'; rsfx.ui(); }
       return;
     }
     if (rg.menu) {
@@ -433,6 +439,11 @@ function mouseBindLoad() {
   } catch (e) { /* нет хранилища */ }
 }
 function mouseHeldClear() { rg.mouse.held = { lmb: '', rmb: '' }; }
+// Закрыть панель боя: в сетевом коопе при паузе хоста возвращаемся к экрану «ХОСТ НА ПАУЗЕ»
+function rpgMenuClose() {
+  rg.menu = (typeof net !== 'undefined' && net.on && net.role === 'client' && net.paused) ? 'netwait' : '';
+  rsfx.ui();
+}
 
 // ---- Полноэкранный режим (ПК и Android): кнопка в окне «НАСТРОЙКИ» (титул и пауза) ----
 // ПК: Esc в полном экране НЕ выводит из него (Keyboard Lock забирает Esc себе; Chrome подскажет
@@ -493,7 +504,7 @@ function rpgFsReenter() {
   try { rpgFsEnter(); } catch (err) { /* не критично */ }
 }
 
-// ---- Мышь/тач: клик по врагу — атака, по земле — идти; кнопки панелей; сенсорные контролы (touch.js) ----
+// ---- Мышь/тач: клик по врагу — атака/цель (ходьба только клавишами WASD/стрелками или джойстиком); кнопки панелей; сенсорные контролы (touch.js) ----
 function rpgPointerDown(e) {
   const pt = rpgCanvasPos(e);
   rpgFsReenter();                              // браузер вышел из полного экрана (Esc) — вернёмся по клику
@@ -529,21 +540,16 @@ function rpgPointerDown(e) {
   if (bind !== 'basic') {                          // кнопке назначено умение: каст в сторону курсора/по врагу (удержание — по КД)
     rg.mouse.held[btn] = bind;
     if (m) {
-      lead.target = m; lead.moveTo = null;
+      lead.target = m;
       if (typeof net !== 'undefined' && net.on && net.role === 'client') netSend({ t: 'tg', id: m.nid | 0 }, net.hostCid);
     }
     return;
   }
   if (m) {
-    lead.target = m; lead.moveTo = null; rg.mouse.attack = true;
+    lead.target = m; rg.mouse.attack = true;
     if (typeof net !== 'undefined' && net.on && net.role === 'client') netSend({ t: 'tg', id: m.nid | 0 }, net.hostCid);
   } else {
-    const t = mouseTile();
-    const p = nearestFree(rg.map, Math.round(t.x), Math.round(t.y), 8);
-    lead.moveTo = { x: p.x, y: p.y };
-    lead.target = null;
-    rg.mouse.attack = false;
-    if (typeof net !== 'undefined' && net.on && net.role === 'client') netSend({ t: 'mv', x: p.x, y: p.y }, net.hostCid);
+    lead.target = null; rg.mouse.attack = false;   // клик по земле не ведёт героя: ходьба — WASD/стрелки или джойстик
   }
 }
 function rpgPointerMove(e) {

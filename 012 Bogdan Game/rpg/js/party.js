@@ -141,7 +141,7 @@ function heroNew(clsId, auto, startId) {
     // умения: изученные абилки класса (слоты Q/E/R) с рангами; abilPts — неиспользованные выборы умений
     skills: [{ id: sk0, rank: 1 }],
     abilPts: 0, buffs: [], shield: 0, shieldT: 0,
-    dead: false, downT: 0, hitFlash: 0, target: null, moveTo: null, aiT: 0,
+    dead: false, downT: 0, hitFlash: 0, target: null, aiT: 0,
     isPlayer: !auto, auto: !!auto
   };
   heroRecalc(h, true);

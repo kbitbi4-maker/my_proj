@@ -56,7 +56,7 @@ function drawTitle() {
   uiBtn(RW / 2 - 150, 308, 300, 28, 'НАСТРОЙКИ (ПОЛНЫЙ ЭКРАН / ЗВУК)', 'openSettings', null, { size: 11 });
   if (rg.menu === 'settings') { drawPanelSettings(); return; }   // окно настроек поверх титула
   const help = [
-    'КЛАВИАТУРА: WASD/стрелки или ЛКМ — идти · ПРОБЕЛ — атака · Q/E/R — умения · ЛКМ/ПКМ назначаются в паузе («МЫШЬ»)',
+    'КЛАВИАТУРА: WASD/стрелки — идти · ПРОБЕЛ — атака · Q/E/R — умения · ЛКМ/ПКМ назначаются в паузе («МЫШЬ»)',
     'СЕНСОР (телефон/планшет): левый джойстик — бег · 8 кнопок по кругу (Q/E/R, УД, F, СМ, УМ, II) · правый — прицел/атака',
     'F — костёр/кузница/сундук · Tab — сменить ведомого · C — герой · V — крафт · J — квесты · Esc — пауза',
     'СЕТЬ (N): кооп 2–3 игрока — WebRTC/LAN/релей как в «ДИНО» · D — диагностика'
@@ -128,6 +128,10 @@ function drawPartySel() {
 
 
 // ===================== ПАНЕЛИ В БОЮ =====================
+// В сетевом коопе клиент качает только своего героя (вкладка своего имени): индекс своего героя, иначе -1
+function netOwnHero() {
+  return (typeof net !== 'undefined' && net.on && net.role === 'client') ? (net.myIdx | 0) : -1;
+}
 function heroTabs(y) {
   for (let i = 0; i < rg.heroes.length; i++) {
     const h = rg.heroes[i], x = 110 + i * 132;
@@ -159,12 +163,13 @@ function drawPanelChar() {
   drawBar(x + 28, y + 250, 110, 8, h.xp / h.xpNext, '#7fd4ff');
   text('ОЧКИ ХАРАКТЕРИСТИК: ' + h.points, x + 18, y + 274, 10, h.points ? '#8fe6a0' : '#55606c');
   text('(клик по «+» вложить очко)', x + 18, y + 290, 8, '#7f95ae');
+  const ownHi = netOwnHero();
   for (let i = 0; i < RPG_STATS.length; i++) {
     const s = RPG_STATS[i], sy = y + 68 + i * 44;
     text(s.name, x + 176, sy, 11, '#dfe9f2');
     text(String(h[s.id]), x + 292, sy, 13, '#ffe66a');
     text(s.desc, x + 176, sy + 16, 8, '#8fa2b6');
-    if (h.points > 0) uiBtn(x + 336, sy - 4, 28, 24, '+', 'spend', { hero: hi, stat: s.id }, { size: 13 });
+    if (h.points > 0 && (ownHi < 0 || hi === ownHi)) uiBtn(x + 336, sy - 4, 28, 24, '+', 'spend', { hero: hi, stat: s.id }, { size: 13 });
   }
   const px = x + 392, py = y + 68;
   const mit = Math.round((1 - 100 / (100 + st.armor * 3)) * 100);
@@ -266,7 +271,7 @@ function drawPanelAbil() {
     wrapText(c.sk.desc || '', bx + 8, by + 38, bw - 16, 10, 8, '#c8d4e2');
     text('МАНА ' + (c.sk.mp || 0) + ' · КД ' + (c.sk.cd || 0).toFixed(1) + ' с', bx + 8, by + bh - 18, 8, '#7f95ae');
     uiBtn(bx + bw - 98, by + bh - 28, 90, 22, 'ВЫБРАТЬ', 'pickAbil', { hero: hi, id: c.id, up: c.kind === 'up' },
-      { dis: !(h.abilPts > 0), size: 8 });
+      { dis: !(h.abilPts > 0) || (netOwnHero() >= 0 && hi !== netOwnHero()), size: 8 });
   }
   text('Кнопка «ВЫБРАТЬ» или клавиши 1–4 · T — закрыть', x + 18, y + ph - 26, 8, '#7f95ae');
   uiBtn(x + w - 140, y + ph - 32, 126, 24, 'ЗАКРЫТЬ (T)', 'closeMenu', null, { size: 10 });
@@ -316,7 +321,7 @@ function drawPanelMouse() {
   const x = 180, y = 84, w = 440, h = 284;
   panelBox(x, y, w, h, 'МЫШЬ: ЛКМ И ПКМ В БОЮ');
   text('Кнопке можно назначить автоатаку или умение героя (Q/E/R).', x + w / 2, y + 32, 8, '#9fb3c8', 'center');
-  text('Автоатака: клик по врагу — бить его, клик по земле — идти.', x + w / 2, y + 46, 8, '#9fb3c8', 'center');
+  text('Ходьба — WASD/стрелки или джойстик; клик по врагу — бить его.', x + w / 2, y + 46, 8, '#9fb3c8', 'center');
   const lead = rg.heroes[rg.leader];
   const rows = [['lmb', 'ЛКМ'], ['rmb', 'ПКМ']];
   for (let i = 0; i < rows.length; i++) {
@@ -326,7 +331,7 @@ function drawPanelMouse() {
     uiBtn(x + 92, yy, 30, 28, '◀', 'bindCycle', { key: key, d: -1 }, { size: 11 });
     text(mouseBindName(id), x + 235, yy + 7, 13, '#dfe9f2', 'center');
     uiBtn(x + 318, yy, 30, 28, '▶', 'bindCycle', { key: key, d: 1 }, { size: 11 });
-    let sub = 'клик по врагу/земле', col = '#7f95ae';
+    let sub = 'клик по врагу', col = '#7f95ae';
     if (id !== 'basic') {
       const sk = lead && typeof heroSkill === 'function' ? heroSkill(lead, id) : null;
       if (sk) sub = sk.name + ' — каст в сторону курсора, по КД';
@@ -428,12 +433,13 @@ function uiAct(b) {
     }
     rg.state = 'party'; runStart(); return;
   }
-  if (a === 'closeMenu') { rg.menu = ''; rsfx.ui(); return; }
+  if (a === 'closeMenu') { rpgMenuClose(); return; }
   if (a === 'openAbil') { rg.menu = 'abil'; rg.panelHero = rg.leader; rsfx.ui(); return; }
   if (a === 'pickAbil') {
     const h = rg.heroes[d.hero];
     if (!h) return;
     if (typeof net !== 'undefined' && net.on && net.role === 'client') {
+      if (d.hero !== (net.myIdx | 0)) { rsfx.alert(); return; }      // клиент выбирает умения только своему герою
       netSend({ t: 'ab', h: net.myIdx, id: d.id, up: d.up ? 1 : 0 }, net.hostCid);
     }
     if (applyAbilityPick(h, d.id, d.up)) {
@@ -441,7 +447,7 @@ function uiAct(b) {
       const nm = (abilityDef(h.cls, d.id) || {}).name || d.id;
       rg.msg = h.name + ': ' + (d.up ? 'УМЕНИЕ УСИЛЕНО — ' : 'НОВОЕ УМЕНИЕ — ') + nm;
       rg.msgT = 2.2;
-      if (!h.abilPts) rg.menu = '';
+      if (!h.abilPts) rpgMenuClose();
     } else rsfx.alert();
     return;
   }
@@ -469,6 +475,7 @@ function uiAct(b) {
   if (a === 'pickHero') { rg.panelHero = d; rsfx.ui(); return; }
   if (a === 'spend') {
     if (typeof net !== 'undefined' && net.on && net.role === 'client') {
+      if (d.hero !== (net.myIdx | 0)) { rsfx.alert(); return; }       // клиент вкладывает очки только своему герою
       netSend({ t: 'sp', h: net.myIdx, st: d.stat }, net.hostCid);
       rg.msg = 'ЗАПРОС ХОСТУ: ' + d.stat.toUpperCase() + ' +1'; rg.msgT = 1.2;
       rsfx.ui();
