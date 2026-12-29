@@ -91,6 +91,7 @@
     <label class="row">СТАРТОВОЕ УМЕНИЕ (СЛОТ Q) <select id="mmoSk"></select></label>
     <label class="row">КАРТА ШАРДА <select id="mmMap"></select></label>
     <button id="mmGo" type="button">ИГРАТЬ</button>
+    <button id="mmoDev" type="button" style="display:none;width:100%;margin-top:8px;font-family:inherit;font-size:12px;letter-spacing:1px;padding:9px;color:#08101a;background:#ffd24a;border:3px solid #7a5a10;cursor:pointer">⚒ РЕДАКТОР (DEV)</button>
     <div id="mmMsg"></div>
     <div class="hint">Выберите героя и нажмите <b>ИГРАТЬ</b> — адрес шарда клиент находит сам: постоянные адреса
       <b>MMO_SHARD_DEF</b>, затем объявление живого туннеля в мини-MQTT (<b>MMO_SHARD_TOPIC</b>, его пишет <b>server/pub.js</b>).
@@ -180,6 +181,8 @@
 <script src="js/touch.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/render.js"></script>
+<!-- dev-режим: проба /dev/info шарда и ЛЕНИВАЯ загрузка редакторов (js/dev/editor.js|builder.js|charedit.js) -->
+<script src="js/dev/dev.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

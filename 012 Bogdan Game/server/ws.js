@@ -15,10 +15,11 @@ function wsAccept(key) {
   return crypto.createHash('sha1').update(key + WS_KEY).digest('base64');
 }
 
-// Сервер: opts {port, host?, onConn(conn, req, url), status?()}. Возвращает http.Server (порт: srv.address().port).
+// Сервер: opts {port, host?, onConn(conn, req, url), status?(), http?(req, res) → true}. Возвращает http.Server (порт: srv.address().port).
 function wsListen(opts) {
   const conns = new Set();
   const server = http.createServer(function (req, res) {
+    if (opts.http && opts.http(req, res)) return;              // свои HTTP-обработчики (dev-режим: /dev/*)
     if (opts.status && req.url.indexOf('/status') === 0) {     // проба живости шарда
       const body = JSON.stringify(opts.status());
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });

@@ -1,16 +1,30 @@
 /* ===================== ЗАГРУЗКА МИРА «РОЛЕВОЙ» ДЛЯ СЕРВЕРА (server/rpg-map.js) ===================== */
-// Сервер переиспользует клиентскую логику «Ролевой»: скрипты rpg/index.html выполняются в песочнице Node
-// (как в test/rpg-check.js), из неё берутся карта (mapToJSON v3: чанки 32×32, спавны, старт), проходимость
-// тайлов (TILE_LEGEND + tileWalk), таблицы (RPG_PROPS, HERO_CLASSES, MONSTERS, ITEMS, RECIPES, QUESTS,
-// MATERIALS, RPG_PROGRESS) и функции боя/прогресса (fx: heroNew/heroRecalc/heroGainXp/giveReward/doCraft/
-// questCheck/heroSkill/abilScale/rpgHitR…). Функции героя чистые (работают с объектом героя), функции
-// добычи/крафта/квестов читают rg песочницы — шард на время вызова подставляет в RG героя игрока (kingdom.js).
+// Сервер переиспользует библиотеку «Ролевой»: скрипты из ЯВНОГО списка rpg/lib-list.js выполняются в песочнице Node,
+// из неё берутся карта (mapToJSON v3: чанки 32×32, спавны, старт), проходимость тайлов (TILE_LEGEND + tileWalk),
+// таблицы (RPG_PROPS, HERO_CLASSES, MONSTERS, ITEMS, RECIPES, QUESTS, MATERIALS, RPG_PROGRESS, tune* редактора)
+// и функции боя/прогресса (fx: heroNew/heroRecalc/heroGainXp/giveReward/doCraft/questCheck/heroSkill/…/tuneApply).
+// Функции героя чистые (работают с объектом героя), функции добычи/крафта/квестов читают rg песочницы —
+// шард на время вызова подставляет в RG героя игрока (kingdom.js). Карта может браться с диска (формат v3,
+// файл из dev-режима: server/data/maps/<карта>.json), иначе строится генератором.
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const LIB = require('../rpg/lib-list.js');
 const ROOT = path.join(__dirname, '..');
 const RPG = path.join(ROOT, 'rpg');
+
+// Состояние rg «Ролевой» для песочницы (в офлайн-игре его объявляет game.js — в онлайне его нет):
+// поля, которые читают/пишут функции боя, добычи и квестов библиотеки.
+const RG0 = {
+  state: 'play', t: 0, map: null, heroes: [], leader: 0, monsters: [], proj: [], fx: [], floats: [],
+  boss: null, bossFight: false, bossDead: false, victoryT: 0, exit: null, portalT: 0, bossPos: null,
+  cam: { x: 0, y: 0, init: false }, keys: {}, mouse: { x: 400, y: 225, down: false, attack: false, held: { lmb: '', rmb: '' } },
+  mouseLive: false, netAim: null, loot: { gold: 0, mats: {} }, opened: {}, killsTotal: 0, questIdx: 0,
+  msg: '', msgT: 0, shake: 0, endT: 0, btns: [], partySel: [true, true, false, false], startSkill: {},
+  mouseBind: { lmb: 'basic', rmb: 'q' }, levelSel: 0, menu: '', panelHero: 0,
+  touch: { on: false, mv: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, aimActive: false, atk: false, atkBtn: false, q: false, e: false, r: false, ptrs: {} }
+};
 
 const noop = function () {};
 
@@ -33,7 +47,7 @@ function makeSpriteCanvas() {
   };
 }
 
-// Песочница со всеми скриптами «Ролевой» в порядке rpg/index.html (общая глобальная область, как в браузере)
+// Песочница со скриптами библиотеки «Ролевой» в порядке rpg/lib-list.js (общая глобальная область, как в браузере)
 function rpgSandbox() {
   const store = {};
   const mainCanvas = {
@@ -59,23 +73,35 @@ function rpgSandbox() {
   };
   sb.globalThis = sb;
   vm.createContext(sb);
-  const html = fs.readFileSync(path.join(RPG, 'index.html'), 'utf8');
-  const re = /<script\s+src="([^"]+)"><\/script>/g;
-  let m, n = 0;
-  while ((m = re.exec(html))) {
-    vm.runInContext(fs.readFileSync(path.join(RPG, m[1]), 'utf8'), sb, { filename: path.basename(m[1]) });
-    n++;
+  sb.rg = JSON.parse(JSON.stringify(RG0));                 // rg «Ролевой» (в онлайне game.js нет — состояние своё)
+  // общие модули (common/): clamp/rnd/pick нужны картам, buildSprite — моделям, AudioCore — звукам rsfx (без звука — no-op)
+  const pre = ['util.js', 'sprite.js', 'audio.js'];
+  for (let i = 0; i < pre.length; i++) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'common', pre[i]), 'utf8'), sb, { filename: pre[i] });
   }
-  if (!n) throw new Error('не найдены <script src> в rpg/index.html');
+  const list = LIB.RPG_LIB_SCRIPTS;
+  for (let i = 0; i < list.length; i++) {
+    vm.runInContext(fs.readFileSync(path.join(RPG, list[i]), 'utf8'), sb, { filename: path.basename(list[i]) });
+  }
+  if (!list.length) throw new Error('пустой список скриптов библиотеки rpg/lib-list.js');
   return sb;
 }
 
-// Мир для шарда: mapName 'war' (карта войны 512×512) или 'level2' (встроенная «КОРОЛЕВСТВО»)
-function rpgMapLoad(mapName) {
+// Мир для шарда: mapName 'war' (карта войны 512×512) или 'level2' (встроенная «КОРОЛЕВСТВО»).
+// opt.file — файл карты v3 на диске (dev-режим); нет файла — карта строится генератором.
+function rpgMapLoad(mapName, opt) {
+  opt = opt || {};
   const t0 = Date.now();
   const sb = rpgSandbox();
   const E = function (code) { return vm.runInContext(code, sb); };
-  const json = E('mapToJSON(' + (mapName === 'level2' ? 'buildLevel2()' : 'buildWarMap()') + ')');
+  let json = null, fromFile = '';
+  if (opt.file && fs.existsSync(opt.file)) {
+    try {
+      const j = JSON.parse(fs.readFileSync(opt.file, 'utf8'));
+      if (j && j.v === 3 && j.chunks) { json = j; fromFile = opt.file; }
+    } catch (e) { json = null; }
+  }
+  if (!json) json = E('mapToJSON(' + (mapName === 'level2' ? 'buildLevel2()' : 'buildWarMap()') + ')');
   // Проходимость по символу легенды RLE (как tileWalk в игре: нет флага walk:false → проходим)
   const legend = E('TILE_LEGEND'), tileWalk = E('tileWalk'), walkCh = {};
   for (const ch in legend) walkCh[ch] = tileWalk(legend[ch]) ? 1 : 0;
@@ -99,11 +125,15 @@ function rpgMapLoad(mapName) {
     heroSkill: E('heroSkill'), heroBuffAdd: E('heroBuffAdd'), heroBuffSum: E('heroBuffSum'),
     abilityDef: E('abilityDef'), abilScale: E('abilScale'), abilChoices: E('abilChoices'),
     applyAbilityPick: E('applyAbilityPick'), giveReward: E('giveReward'), doCraft: E('doCraft'),
-    questCheck: E('questCheck'), lootCan: E('lootCan'), recipeHero: E('recipeHero'), rpgHitR: E('rpgHitR')
+    questCheck: E('questCheck'), lootCan: E('lootCan'), recipeHero: E('recipeHero'), rpgHitR: E('rpgHitR'),
+    tuneApply: E('tuneApply'), tuneSnapshot: E('tuneSnapshot'), tuneGetVal: E('tuneGetVal'),
+    tuneSetVal: E('tuneSetVal'), tuneTable: E('tuneTable')
   };
   return {
-    name: json.name || mapName, W: json.w, H: json.h, chunks: json.chunks,
+    name: json.name || mapName, W: json.w, H: json.h, chunks: json.chunks, fromFile: fromFile,
+    boss: json.boss || null,
     spawns: json.spawns || [], start: json.start || { x: 1, y: 1 },
+    heroOrder: E('HERO_ORDER'), bosses: E('BOSSES'), bossIds: Object.keys(E('BOSSES')),
     propIds: Object.keys(E('RPG_PROPS')), props: E('RPG_PROPS'),
     walkCh: walkCh, classes: classes, clsIndex: clsIndex, monType: monType, heroDefs: hc,
     monsters: monsters, monOrder: mo.slice(),
@@ -114,4 +144,4 @@ function rpgMapLoad(mapName) {
   };
 }
 
-module.exports = { rpgMapLoad: rpgMapLoad };
+module.exports = { rpgMapLoad: rpgMapLoad, rpgSandbox: rpgSandbox };

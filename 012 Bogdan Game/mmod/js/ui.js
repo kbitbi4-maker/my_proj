@@ -325,7 +325,10 @@ function mmoDrawPanelPause() {
   mmoBtn(x + 36, y + 160, w - 72, 26, 'КВЕСТЫ (J)', 'openQuests', null, { size: 9 });
   mmoBtn(x + 36, y + 190, w - 72, 26, 'МЫШЬ: ЛКМ / ПКМ', 'openMouse', null, { size: 9 });
   mmoBtn(x + 36, y + 220, w - 72, 26, 'НАСТРОЙКИ', 'openSettings', null, { size: 9 });
-  mmoBtn(x + 36, y + 254, w - 72, 28, 'К ВЫБОРУ ГЕРОЯ (выход)', 'backLobby', null, { size: 9 });
+  // «РЕДАКТОР» — только если рядом живой dev-API шарда (GET /dev/info) и токен принят (mmodev)
+  const devOk = (typeof mmodev !== 'undefined') && mmodev.avail && mmodev.tokenOk;
+  if (devOk) mmoBtn(x + 36, y + 251, w - 72, 26, '⚒ РЕДАКТОР (DEV)', 'devEditor', null, { size: 9 });
+  mmoBtn(x + 36, y + (devOk ? 282 : 254), w - 72, 28, 'К ВЫБОРУ ГЕРОЯ (выход)', 'backLobby', null, { size: 9 });
   text('Онлайн-мир не встаёт на паузу — стоит только ваш герой', x + w / 2, y + h - 40, 7, '#7f95ae', 'center');
   text('Карта: ' + ((MMO_MAPS[mmo.mapName] || {}).name || '—') + ' · шард ' + (mmo.srvVer || '—'), x + w / 2, y + h - 24, 8, '#7f95ae', 'center');
 }
@@ -390,6 +393,7 @@ function mmoUiAct(b) {
   if (a === 'openMouse') { mmo.menu = 'mouse'; return; }
   if (a === 'openSettings') { mmo.menu = 'settings'; return; }
   if (a === 'backLobby') { mmoLobbyOpen(''); return; }
+  if (a === 'devEditor') { mmo.menu = ''; if (typeof mmoDevEnter === 'function') mmoDevEnter(); return; }
   if (a === 'spend') {                                   // очко характеристики (номер в RPG_STATS)
     let ix = -1;
     for (let i = 0; i < RPG_STATS.length; i++) if (RPG_STATS[i].id === d) ix = i;

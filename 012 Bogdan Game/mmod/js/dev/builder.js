@@ -1,11 +1,12 @@
-/* ===================== «РОЛЕВАЯ»: РЕДАКТОР ЗДАНИЙ (псевдо-3D постройки) ===================== */
-// Отдельный режим (rg.state === 'build', клавиша B на титуле / кнопка «ЗДАНИЯ» в редакторе уровней):
+/* ===================== MMO dev-режим: РЕДАКТОР ЗДАНИЙ (mmod/js/dev/builder.js) ===================== */
+// Dev-версия редактора зданий «Ролевой» (rg.state === 'build', вход — кнопка «ЗДАНИЯ» в редакторе уровней):
 // строит дома, залы и крепости из элементов-объёмов: стены (высота ×1..×4 — до 176 px, в такой зал
 // входит даже босс), окна, дверные проёмы 2 тайла (просвет 152 px), арки, крыши (дерево/солома/камень —
 // ложатся НА ВЕРХ стен и НЕ заменяют их), колонны, мебель (кровать/стол/стул/ковёр), декор на стенах
 // (картина/витраж/чучело/доспех/оружие) и монстры внутри. Тянем прямоугольник мышью/пальцем —
 // получаем стену, окно, ряд крыш или сразу КОМНАТУ/ДОМ/ЗАЛ (стены + окна + дверь 2 тайла + пол + крыша).
-// ПКМ — стереть, Z — отмена, WASD/стрелки или кнопки-стрелки — камера, сохраняется та же карта.
+// ПКМ — стереть, Z — отмена, WASD/стрелки или кнопки-стрелки — камера; «ПРИМЕНИТЬ» отправляет карту на шард.
+// Загружается лениво (mmoDevLoadScripts) — в обычной игре этот файл не подключается.
 const bd = {
   tool: 'room', floor: 0, hgt: RPG_WALL_MIN, roofMat: 0, mon: 'skeleton', camX: 0, camY: 0, camInit: false,
   hover: null, drag: null, msg: '', msgT: 0, undo: [], pc: true
@@ -290,19 +291,18 @@ function builderAct(b) {
     return;
   }
   if (a === 'bdUndo') { builderUndo(); return; }
-  if (a === 'bdSave') { bd.msg = mapSaveMsg(mapSave(rg.map)); bd.msgT = 2.6; rsfx.craft(); return; }
-  if (a === 'bdPlay') {
+  if (a === 'bdApply') { builderAct({ act: 'bdSave' }); return; }
+  if (a === 'bdSave' || a === 'bdPlay') {
     const s = rg.map.start;
     if (!s || cellBlocked(rg.map, s.x, s.y)) {
       bd.msg = 'СТАРТ В НЕПРОХОДИМОМ МЕСТЕ — ПЕРЕСТАВЬТЕ В РЕДАКТОРЕ УРОВНЕЙ';
       bd.msgT = 2.8; rsfx.alert();
       return;
     }
-    mapSave(rg.map);
-    runStart(rg.map);
+    mmoDevApplyMap(bd);
     return;
   }
-  if (a === 'bdExit') { rg.state = 'title'; rg.menu = ''; rsfx.ui(); return; }
+  if (a === 'bdExit') { rg.state = 'editor'; rsfx.ui(); return; }
   if (a === 'bdPan') {
     const sp = 300;
     if (d === 'l') bd.camX -= sp;
@@ -321,7 +321,7 @@ function builderKey(code) {
   if (code === 'KeyK') { builderAct({ act: 'bdRoofMat' }); return; }
   if (code === 'KeyM') { builderAct({ act: 'bdMon' }); return; }
   if (code === 'KeyS' && (rg.keys['ControlLeft'] || rg.keys['ControlRight'])) {
-    bd.msg = mapSaveMsg(mapSave(rg.map)); bd.msgT = 2.6; rsfx.craft();
+    builderAct({ act: 'bdApply' });
   }
 }
 
@@ -401,9 +401,8 @@ function builderUI() {
   const y = RH - 30;
   uiBtn(6, y, 122, 26, 'ПОЛ: ' + BD_FLOOR_NAMES[bd.floor % BD_FLOORS.length], 'bdFloor', null, { size: 8 });
   uiBtn(132, y, 84, 26, 'ОТМЕНА (Z)', 'bdUndo', null, { size: 8 });
-  uiBtn(220, y, 96, 26, 'СОХРАНИТЬ', 'bdSave', null, { size: 8 });
-  uiBtn(320, y, 84, 26, '▶ ИГРАТЬ', 'bdPlay', null, { size: 9 });
-  uiBtn(408, y, 96, 26, 'ВЫХОД (Esc)', 'bdExit', null, { size: 8 });
+  uiBtn(220, y, 96, 26, 'ПРИМЕНИТЬ', 'bdSave', null, { size: 8 });
+  uiBtn(320, y, 84, 26, 'К УРОВНЯМ', 'bdExit', null, { size: 8 });
   uiBtn(516, y, 34, 26, '◀', 'bdPan', 'l', { size: 11 });
   uiBtn(552, y, 34, 26, '▲', 'bdPan', 'u', { size: 11 });
   uiBtn(588, y, 34, 26, '▼', 'bdPan', 'd', { size: 11 });

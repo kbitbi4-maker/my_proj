@@ -189,15 +189,15 @@ function buildArcMap(cfg) {
   // 1) рельеф: коридор — база биома, всё вне — скальная толща; клетки частей не трогаем
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     if (partTile[y * W + x]) continue;
-    m.tiles[y][x] = playable(x, y) ? base : 'rock';
+    mapSet(m, x, y, playable(x, y) ? base : 'rock');
   }
   // 2) тропа вдоль середины коридора (только по свободным проходимым клеткам)
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x;
     if (partTile[i] || cen[i] > 1.35 + rpgHash(x, y, seed + 11) * 0.6) continue;
-    if (m.roofCells[i] || m.solid[y][x]) continue;
-    if (!tileWalk(m.tiles[y][x])) continue;
-    m.tiles[y][x] = roadTile;
+    if (mapRoofAt(m, x, y) || mapSolidAt(m, x, y)) continue;
+    if (!tileWalk(mapTileAt(m, x, y))) continue;
+    mapSet(m, x, y, roadTile);
   }
   // 3) ОЗЁРА-ЗАЛИВЫ: берег (песок), ПРОХОДИМОЕ МЕЛКОВОДЬЕ и глубина за кромкой коридора
   const lakes = cfg.lakes === undefined ? [{ t: 0.3, side: 1, r: 13 }, { t: 0.72, side: -1, r: 11 }] : cfg.lakes;
@@ -210,11 +210,11 @@ function buildArcMap(cfg) {
     for (let y = Math.floor(ly - R); y <= Math.ceil(ly + R); y++) {
       for (let x = Math.floor(lx - R); x <= Math.ceil(lx + R); x++) {
         if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) continue;
-        if (partTile[y * W + x] || m.solid[y][x]) continue;     // постройки не топим
+        if (partTile[y * W + x] || mapSolidAt(m, x, y)) continue;     // постройки не топим
         if (cen[y * W + x] < 2.2) continue;                     // саму тропу не перекрываем
         const d = Math.hypot(x + 0.5 - lx, y + 0.5 - ly);
         if (d > R) continue;
-        m.tiles[y][x] = d < L.r * 0.5 ? 'water' : (d < L.r * 0.82 ? 'shallow' : 'sand');
+        mapSet(m, x, y, d < L.r * 0.5 ? 'water' : (d < L.r * 0.82 ? 'shallow' : 'sand'));
       }
     }
   }
@@ -247,7 +247,7 @@ function buildArcMap(cfg) {
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
     if (playable(x, y) || partTile[y * W + x] || mesaCell[y * W + x]) continue;
     const h = rpgHash(x, y, seed + 21), cl = rpgHash(Math.floor(x / 4), Math.floor(y / 4), seed + 27);
-    const tid = m.tiles[y][x];
+    const tid = mapTileAt(m, x, y);
     if (tid === 'water') continue;
     if (tid === 'shallow') {                                 // на отмели — кувшинки и камыш
       if (cl > 0.5 && h > 0.6) m.objects.push({ k: h > 0.8 ? 'lily' : 'reed', x: x, y: y });
@@ -280,15 +280,16 @@ function buildArcMap(cfg) {
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
     const ci = y * W + x;
     if (partTile[ci] || !playable(x, y)) continue;
-    const tid = m.tiles[y][x];
+    const tid = mapTileAt(m, x, y);
     if (!tileWalk(tid)) continue;
-    if (m.roofCells[ci] || m.solid[y][x] || cen[ci] < 1.9) continue;
-    if (m.ocells[ci] && m.ocells[ci].length) continue;
+    if (mapRoofAt(m, x, y) || mapSolidAt(m, x, y) || cen[ci] < 1.9) continue;
+    const cc = mapCellObjs(m, x, y);
+    if (cc && cc.length) continue;
     let near = false;
     for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) {
       const qx = x + dx, qy = y + dy;
       if (!mapIn(m, qx, qy)) continue;
-      if (m.roofCells[qy * W + qx] || (m.solid[qy] && m.solid[qy][qx])) { near = true; break; }
+      if (mapRoofAt(m, qx, qy) || mapSolidAt(m, qx, qy)) { near = true; break; }
     }
     if (near) continue;
     const h = rpgHash(x, y, seed + 31), spot = rpgHash(x, y, seed + 43);
@@ -322,7 +323,7 @@ function buildArcMap(cfg) {
     const sx = Math.round(p.x - p.dy * off), sy = Math.round(p.y + p.dx * off);
     if (sx < 1 || sy < 1 || sx >= W - 1 || sy >= H - 1) continue;
     if (partTile[sy * W + sx] || !playable(sx, sy)) continue;
-    if (!tileWalk(m.tiles[sy][sx]) || m.solid[sy][sx] || m.roofCells[sy * W + sx]) continue;
+    if (!tileWalk(mapTileAt(m, sx, sy)) || mapSolidAt(m, sx, sy) || mapRoofAt(m, sx, sy)) continue;
     const t = pool[Math.floor(rpgHash(Math.round(s), 7, seed + 97) * pool.length) % pool.length];
     const n = 1 + (rpgHash(Math.round(s), 9, seed + 99) > 0.62 ? 1 : 0);
     m.spawns.push({ t: t, x: sx, y: sy, n: n });

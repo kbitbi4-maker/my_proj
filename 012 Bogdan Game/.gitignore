@@ -1,6 +1,4 @@
-# сгенерированные кадры тестов (node test/render-frames.js)
-test/frames/
-# данные шарда ММО (хранилище героев)
+# данные шарда ММО (хранилище героев, dev_token, tune.json, maps/, ключи туннеля, логи)
 server/data/
 # служебное IDE и ОС
 .vscode/

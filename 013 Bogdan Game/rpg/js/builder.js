@@ -60,6 +60,8 @@ function builderStep(dt) {
     const lim = (map.w + map.h) * (TW / 2);
     bd.camX = clamp(bd.camX, -lim, lim);
     bd.camY = clamp(bd.camY, -lim / 2, lim);
+    const ct = isoToTile(bd.camX, bd.camY);   // v3-карта: поток чанков вокруг камеры (окно 3x3 + LRU)
+    mapEnsureAround(map, ct.x, ct.y);
   }
   if (!bd.camInit && map) { bd.camX = entSX(map.start); bd.camY = entSY(map.start) - 80; bd.camInit = true; }
   bd.hover = bdTileAt(rg.mouse.x, rg.mouse.y);
@@ -108,15 +110,24 @@ function bdPut(map, k, x, y, h) {
 }
 function builderSnapshot() {
   try {
-    bd.undo.push(JSON.stringify(mapToJSON(rg.map)));
+    bd.undo.push(mapEditSnap(rg.map));                 // v3: дельта-слой + списки объектов (без JSON всей карты)
     if (bd.undo.length > 24) bd.undo.shift();
   } catch (e) { /* нет памяти на снимок */ }
 }
 function builderUndo() {
   const s = bd.undo.pop();
   if (!s) { bd.msg = 'ОТМЕНЯТЬ НЕЧЕГО'; bd.msgT = 1.6; return; }
-  const m = mapFromJSON(JSON.parse(s));
-  if (m) { rg.map = m; mapRebuild(m); bd.msg = 'ОТМЕНЕНО'; bd.msgT = 1.4; rsfx.ui(); }
+  if (mapEditUndo(rg.map, s)) { bd.msg = 'ОТМЕНЕНО'; bd.msgT = 1.4; rsfx.ui(); }
+  else { bd.msg = 'ОТМЕНА НЕДОСТУПНА'; bd.msgT = 1.6; }
+}
+// ДВУСКАТНАЯ КРЫША над прямоугольником (x0..x1, y0..y1): конёк-гребень по всей длине крыши (ряд по центру,
+// вдоль оси X), скаты — в обе стороны от конька (mapRoofSlope/mapRoofPeak), торцы крыши — фронтоны.
+// Плиты ложатся и на клетки стен (слот 'r' не стирает стены) и берут их высоту; крайние ряды скатов
+// автоматически получают свес-фартук (propModelId → def.eave).
+function bdRoofRect(map, x0, y0, x1, y1, h) {
+  const rk = bdRoofTools();
+  const two = (y1 - y0) >= 1, midY = y0 + ((y1 - y0) >> 1);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) bdPut(map, (two && y === midY) ? rk[1] : rk[0], x, y, h);
 }
 // Комната/дом/зал по прямоугольнику: пол, периметр стен на текущей высоте (bd.hgt), окна, ДВЕРЬ 2 тайла
 // в ближней стене, колонны с ковром (зал) и КРЫША на той же высоте (дом/зал). Крыша не стирает стены.
@@ -152,12 +163,8 @@ function bdRoom(map, x0, y0, x1, y1, kind, floorTile) {
     const cx0 = Math.round((x0 + x1) / 2), cy0 = Math.round((y0 + y1) / 2);
     for (let x = Math.max(x0 + 1, cx0 - 1); x <= Math.min(x1 - 1, cx0 + 1); x++) bdPut(map, 'carpet', x, cy0, h);
   }
-  if (kind === 'house' || kind === 'hall') {        // крыша на ТОЙ ЖЕ высоте, что стены (конёк по центру)
-    const rk = bdRoofTools();
-    const midY = Math.round((y0 + y1) / 2), midX = Math.round((x0 + x1) / 2);
-    for (let y = y0 + 1; y <= y1 - 1; y++) for (let x = x0 + 1; x <= x1 - 1; x++) {
-      bdPut(map, (y === midY && x > x0 + 1 && x < x1 - 1) ? rk[1] : rk[0], x, y, h);
-    }
+  if (kind === 'house' || kind === 'hall') {        // двускатная крыша на ТОЙ ЖЕ высоте, что стены (свес над стенами)
+    bdRoofRect(map, x0, y0, x1, y1, h);
   }
 }
 function builderApply(x0, y0, x1, y1, erase) {
@@ -228,10 +235,13 @@ function builderApply(x0, y0, x1, y1, erase) {
     return true;
   }
   let k = BD_PROP[tool];
-  if (tool === 'roof' || tool === 'roofp') {         // крыша: материал из переключателя (дерево/солома/камень)
-    const rk = bdRoofTools();
-    k = tool === 'roofp' ? rk[1] : rk[0];
+  if (tool === 'roof') {                             // КРЫША — сразу двускатная по прямоугольнику (конёк по центру)
+    bdRoofRect(map, x0, y0, x1, y1);
+    mapRebuild(map);
+    rsfx.ui();
+    return true;
   }
+  if (tool === 'roofp') k = bdRoofTools()[1];        // КОНЁК — ручная линия конька (гребень)
   if (k) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) bdPut(map, k, x, y);
   mapRebuild(map);
   rsfx.ui();
@@ -280,7 +290,7 @@ function builderAct(b) {
     return;
   }
   if (a === 'bdUndo') { builderUndo(); return; }
-  if (a === 'bdSave') { mapSave(rg.map); bd.msg = 'КАРТА СОХРАНЕНА (localStorage)'; bd.msgT = 2.6; rsfx.craft(); return; }
+  if (a === 'bdSave') { bd.msg = mapSaveMsg(mapSave(rg.map)); bd.msgT = 2.6; rsfx.craft(); return; }
   if (a === 'bdPlay') {
     const s = rg.map.start;
     if (!s || cellBlocked(rg.map, s.x, s.y)) {
@@ -311,7 +321,7 @@ function builderKey(code) {
   if (code === 'KeyK') { builderAct({ act: 'bdRoofMat' }); return; }
   if (code === 'KeyM') { builderAct({ act: 'bdMon' }); return; }
   if (code === 'KeyS' && (rg.keys['ControlLeft'] || rg.keys['ControlRight'])) {
-    mapSave(rg.map); bd.msg = 'КАРТА СОХРАНЕНА (localStorage)'; bd.msgT = 2.6; rsfx.craft();
+    bd.msg = mapSaveMsg(mapSave(rg.map)); bd.msgT = 2.6; rsfx.craft();
   }
 }
 
@@ -337,7 +347,7 @@ function drawBuild() {
   ctx.scale(RPG_ZOOM, RPG_ZOOM);
   ctx.translate(-bd.camX, -bd.camY);
   drawTerrain(map, bd.camX, bd.camY);
-  drawMapObjects(map, rg.t);                      // объекты — как в бою (стена → декор → крыша, подъём по высоте)
+  drawMapObjects(map, rg.t, bd.camX, bd.camY);    // объекты — как в бою (стена → декор → крыша, подъём по высоте), только видимые
   const v = bdViewTiles();                              // сетка тайлов
   ctx.strokeStyle = 'rgba(200,220,255,0.10)';
   ctx.lineWidth = 2;
@@ -403,7 +413,7 @@ function builderUI() {
   const hpx = RPG_WALL_H[lvl - 1] * 2;
   text(map.name + '  ' + map.w + 'x' + map.h + ' · объектов ' + map.objects.length +
     ' · стены ×' + lvl + ' (' + hpx + ' px) · крыша ' + BD_ROOF_NAMES[clamp(bd.roofMat | 0, 0, 2)], 8, 59, 8, '#9fb3c8');
-  text('ПРОТЯНИТЕ ПРЯМОУГОЛЬНИК: ' + cur + ' · H — высота стен · K — материал крыши · M — монстр · ПКМ — стереть · Z — отмена',
+  text('ПРОТЯНИТЕ ПРЯМОУГОЛЬНИК: ' + cur + ' · КРЫША — двускатная (конёк по центру) · H — высота стен · K — материал крыши · M — монстр · ПКМ — стереть · Z — отмена',
     8, 71, 8, '#7f95ae');
   if (bd.msgT > 0 && bd.msg) text(bd.msg, RW / 2, 88, 12, '#ffe66a', 'center');
 }

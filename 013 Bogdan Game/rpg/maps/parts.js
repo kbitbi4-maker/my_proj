@@ -14,17 +14,20 @@ function PWallLine(list, k, x0, y0, x1, y1, h) {
 
 // ---- ПРАВИЛО СТРОЙКИ (см. RPG_WALL_MIN / RPG_BUILD_MIN / RPG_BUILD_MIN_W в core.js):
 // стены не ниже 2 ростов героя (уровень ×3 = 144 px), здание не меньше 7x5 тайлов (ширина 7, глубина 5) ----
-function PBuildH(h) { return clamp(Math.max(h | 0 || RPG_WALL_MIN, RPG_WALL_MIN), 1, 4); }
+function PBuildH(h) { return clamp(Math.max(h | 0 || RPG_WALL_MIN, RPG_WALL_MIN), 1, 5); }
 function PBuildSize(a, b, lim) { return Math.max(b, a + (lim || RPG_BUILD_MIN) - 1); }
 
 // ---- Помощники для частей-зданий (стены с дверями/окнами, крыша, домик) ----
-// Крыша над внутренними клетками прямоугольника стен (x0..x1, y0..y1) на высоте стен h (конёк — по центру)
+// ДВУСКАТНАЯ КРЫША над прямоугольником ЗДАНИЯ (x0..x1, y0..y1 — вместе со стенами, свес над ними):
+// конёк-гребень идёт по всей длине крыши (ряд по центру), скаты спускаются в обе стороны от конька
+// (mapRoofSlope/mapRoofPeak), торцы крыши — фронтоны. Плиты кладутся и на клетки стен (слот 'r' не стирает стены).
 function PRoofInside(o, x0, y0, x1, y1, h, roof, peak) {
   const pk = peak || (roof === 'roof' ? 'roofPeak' : roof + 'Peak');
   h = PBuildH(h);
-  const midY = Math.round((y0 + y1) / 2);
-  for (let y = y0 + 1; y <= y1 - 1; y++) for (let x = x0 + 1; x <= x1 - 1; x++) {
-    o.push({ k: (y === midY && x > x0 + 1 && x < x1 - 1) ? pk : roof, x: x, y: y, h: h });
+  x1 = Math.max(x1, x0 + RPG_BUILD_MIN_W - 1); y1 = PBuildSize(y0, y1, RPG_BUILD_MIN);   // стены могли расшириться до минимума
+  const two = (y1 - y0) >= 1, midY = y0 + ((y1 - y0) >> 1);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    o.push({ k: (two && y === midY) ? pk : roof, x: x, y: y, h: h });
   }
 }
 // Периметр стен: d/w — списки клеток «x,y» для дверных проёмов и окон
@@ -81,9 +84,10 @@ function PAnnex(o, x0, y0, x1, y1, h, roof, pk, wing) {
   else if (side === 'S') { openAt(Math.round((ax0 + ax1) / 2), y1); ix0 = ax0 + 1; ix1 = ax1 - 1; iy0 = ay0; iy1 = ay1 - 1; }
   else { openAt(Math.round((ax0 + ax1) / 2), y0); ix0 = ax0 + 1; ix1 = ax1 - 1; iy0 = ay0 + 1; iy1 = ay1; }
   if (ix1 < ix0 || iy1 < iy0) return;
-  const midY = Math.round((iy0 + iy1) / 2);
-  for (let y = iy0; y <= iy1; y++) for (let x = ix0; x <= ix1; x++) {     // крыша пристройки (конёк — если ряд не один)
-    o.push({ k: (iy1 - iy0 >= 2 && y === midY && x > ix0 && x < ix1) ? pk2 : roof, x: x, y: y, h: h });
+  // крыша пристройки — по всему её прямоугольнику (свес над стенами), конёк — по центру, если рядов больше двух
+  const two = (ay1 - ay0) >= 2, midY = ay0 + ((ay1 - ay0) >> 1);
+  for (let y = ay0; y <= ay1; y++) for (let x = ax0; x <= ax1; x++) {
+    o.push({ k: (two && y === midY) ? pk2 : roof, x: x, y: y, h: h });
   }
 }
 // Домик w×d: стены на высоте h (не ниже ×3), дверь 2 тайла в ближней стене, окна, крыша + мебель и картины внутри
@@ -119,8 +123,9 @@ function PCottage(o, x0, y0, w, d, h, roof, peak, opt) {
 }
 
 // ===================== ДЕРЕВНИ: МИНИМУМ 5 ДОМОВ, ОБЫЧНО 7–9 =====================
-// Раскладка по сетке ячеек 11x8 (изба 7x5 + сени 3x3), между рядами — улицы-тропы, один слот — площадь
-// (костёр/кузница в мирной, алтарь и некромант в захваченной, пепелище в сожжённой).
+// Раскладка по сетке ячеек 14x9 (изба 7x5…8x6 + сени 3x3 = до 11x6), МЕЖДУ ДОМАМИ МИНИМУМ 2 ТАЙЛА
+// (по X и по Y) — улицы-тропы идут по промежуткам, один слот — площадь (костёр/кузница в мирной,
+// алтарь и некромант в захваченной, пепелище в сожжённой).
 // opt: { houses (5..9), base: 'g'|'G', road: 'd'|'c', burned, taken, dead, seed }
 function PBurnedHouse(o, x0, y0, seed) {
   const h = RPG_WALL_MIN;
@@ -137,15 +142,15 @@ function PBurnedHouse(o, x0, y0, seed) {
 function PVillageBuild(opt) {
   opt = opt || {};
   const houses = clamp(opt.houses == null ? 8 : opt.houses | 0, 5, 9);
-  const colsN = houses > 8 ? 4 : 3, rowsN = 3, cellW = 11, cellH = 8;
+  const colsN = houses > 8 ? 4 : 3, rowsN = 3, cellW = 14, cellH = 9;
   const W = colsN * cellW + 2, H = rowsN * cellH + 2;
   const base = opt.base || 'g', road = opt.road || 'd', seed = opt.seed || 1;
   const rows = [];
   for (let y = 0; y < H; y++) {
     let s = '';
     for (let x = 0; x < W; x++) {
-      const laneY = (y % cellH) === 0;                                // улицы между рядами
-      const laneX = ((x - 1) % cellW === 0) && x > 0 && x < W - 1;    // переулки
+      const laneY = y > 0 && y < H - 1 && (y % cellH) === cellH - 1;   // улицы между рядами домов
+      const laneX = x > 0 && x < W - 1 && (x % cellW) === cellW - 1;   // переулки между домами
       s += (laneY || laneX) ? road : base;
     }
     rows.push(s);
@@ -175,7 +180,7 @@ function PVillageBuild(opt) {
       if (hs > 0.78) o.push({ k: 'pigDead', x: x0 + 6, y: y0 + 5 });
     }
   }
-  const px0 = 1 + plaza[0] * cellW, py0 = 1 + plaza[1] * cellH;       // площадь
+  const px0 = 2 + plaza[0] * cellW, py0 = 1 + plaza[1] * cellH;       // площадь (по центру широкой ячейки)
   if (opt.burned) {
     o.push({ k: 'campfire', x: px0 + 5, y: py0 + 4 }, { k: 'deadtree', x: px0 + 2, y: py0 + 2 });
     o.push({ k: 'deadtree', x: px0 + 8, y: py0 + 5 }, { k: 'wallRuin', x: px0 + 4, y: py0 + 2 });

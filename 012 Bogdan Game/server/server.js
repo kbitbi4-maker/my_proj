@@ -1,26 +1,37 @@
 /* ===================== ЗАПУСК ШАРДА ММО (server/server.js) ===================== */
 // node server/server.js  → HTTP+WebSocket на порту KM_PORT (по умолчанию 8088): один шард-королевство.
 // Клиент подключается: ws://host:8088/ws?id=<id героя>&name=<имя>&cls=warrior|archer|mage|cleric
-// Переменные окружения: KM_PORT (порт), KM_MAP (war|level2 — карта мира), KM_DATA (папка данных/хранилища).
+// Переменные окружения: KM_PORT (порт), KM_MAP (war|level2 — карта мира), KM_DATA (папка данных/хранилища),
+// KM_DEV (1 — HTTP-API редакторов /dev/* только с локалхоста; 0 — выключен, так запускает pub.js/туннель),
+// KM_TUNE (файл таблиц редактора, по умолчанию <KM_DATA>/tune.json), KM_MAP_FILE (карта v3 с диска).
 'use strict';
 const path = require('path');
 const K = require('./kingdom.js');
 const WS = require('./ws.js');
 const S = require('./store.js');
+const DEV = require('./dev.js');
 const MMOD = require('../common/mmod-bin.js');
 
 const PORT = +(process.env.KM_PORT || 8088);
 const MAP = process.env.KM_MAP || 'war';
 const DATA = process.env.KM_DATA || path.join(__dirname, 'data');
+const DEV_ON = process.env.KM_DEV !== '0';
+const MAPFILE = process.env.KM_MAP_FILE || path.join(DATA, 'maps', MAP + '.json');
 const store = S.storeOpen(path.join(DATA, 'mmo.db'));     // node:sqlite, иначе JSON-файл рядом
 
-const kdom = K.kingdomCreate({ map: MAP, store: store });
+const kdom = K.kingdomCreate({ map: MAP, store: store, mapFile: MAPFILE });
 const st0 = kdom.stats();
+const dev = DEV.devCreate({ kdom: kdom, dataDir: DATA, mapName: MAP, dev: DEV_ON });
+if (process.env.KM_TUNE) dev.tuneFile = process.env.KM_TUNE;   // своя таблица редактора
+const tuneN = dev.loadTune();                                  // таблицы с диска (server/data/tune.json)
 console.log('шард «' + MAP + '» ' + st0.W + 'x' + st0.H + ' (' + st0.chunks + ' чанков, ' + st0.ents + ' сущностей), ' +
-  'загрузка ' + kdom.map.loadMs + ' мс, хранилище: ' + store.kind + ' (' + store.count() + ' героев)');
+  'загрузка ' + kdom.map.loadMs + ' мс, хранилище: ' + store.kind + ' (' + store.count() + ' героев)' +
+  (st0.mapFile ? ', карта с диска' : '') + (tuneN ? ', таблицы из tune.json' : ''));
+if (DEV_ON) console.log('DEV-РЕЖИМ: /dev/info|map|tune|model|reload на этом порту (только 127.0.0.1 + токен), токен: ' + dev.token);
 
 const server = WS.wsListen({
   port: PORT,
+  http: function (req, res) { return dev.handle(req, res); },
   onConn: function (conn, req, url) {
     const q = url ? url.searchParams : { get: function () { return ''; } };
     const p = kdom.join({

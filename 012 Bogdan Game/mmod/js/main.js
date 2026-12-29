@@ -214,6 +214,7 @@ function mmoLobbyOpen(msg) {
   mmoEl('lobby').style.display = 'flex';
   mmoEl('mmMsg').textContent = msg || '';
   mmoTouchReset();
+  if (typeof mmoDevProbe === 'function') mmoDevProbe();   // dev-API шарда рядом? (кнопка «РЕДАКТОР»)
 }
 function mmoGo() {
   const nm = (mmoEl('mmName').value || '').trim() || 'Герой';
@@ -280,6 +281,7 @@ function mmoKeysClear() {
   mmoTouchReset();
 }
 function mmoKeyDown(e) {
+  if (typeof mmoDevKey === 'function' && mmoDevKey(e.code, true)) { if (e.preventDefault) e.preventDefault(); return; }   // dev-режим (редакторы)
   if (mmo.phase === 'lobby') return;             // в лобби печатают в полях — клавиши не перехватываем
   const c = e.code;
   if (c === 'Escape') {
@@ -312,6 +314,7 @@ function mmoKeyDown(e) {
   if (mmoKeyMove(e, true) && e.preventDefault) e.preventDefault();
 }
 function mmoKeyUp(e) {
+  if (typeof mmoDevKey === 'function' && mmoDevKey(e.code, false)) return;   // dev-режим: клавиши редактора
   if (mmoKeyMove(e, false) && e.preventDefault) e.preventDefault();
 }
 
@@ -351,6 +354,7 @@ function mmoClickBtn(pt) {               // кнопка панели под т�
 }
 function mmoPointerDown(e) {
   const pt = mmoCanvasPos(e);
+  if (typeof mmoDevPtr === 'function' && mmoDevPtr('down', pt, e.button)) { if (e.preventDefault) e.preventDefault(); return; }
   mmo.mouse.x = pt.x; mmo.mouse.y = pt.y;
   const isTouch = (e.pointerType === 'touch' || e.pointerType === 'pen');
   mmo.touch.on = isTouch;                        // касание включает сенсорные контролы, мышь — выключает
@@ -375,6 +379,7 @@ function mmoPointerDown(e) {
 }
 function mmoPointerMove(e) {
   const pt = mmoCanvasPos(e);
+  if (typeof mmoDevPtr === 'function' && mmoDevPtr('move', pt, e.button)) return;
   mmo.mouse.x = pt.x; mmo.mouse.y = pt.y;
   const isTouch = (e.pointerType === 'touch' || e.pointerType === 'pen');
   if (isTouch) { if (mmoTouchMove(e.pointerId, pt)) { if (e.preventDefault) e.preventDefault(); } return; }
@@ -382,6 +387,7 @@ function mmoPointerMove(e) {
   if (mmo.touch.on) { mmo.touch.on = false; mmoTouchReset(); }
 }
 function mmoPointerUp(e) {
+  if (typeof mmoDevPtr === 'function' && mmoDevPtr('up', mmoCanvasPos(e), e.button)) return;
   const isTouch = (e.pointerType === 'touch' || e.pointerType === 'pen');
   if (isTouch) { mmoTouchUp(e.pointerId); return; }
   if (e.button === 0) mmo.mouse.lmb = false;
@@ -396,6 +402,11 @@ function mmoFrame(ts) {
   if (dt > 0.1) dt = 0.1;
   mmoFpsN++; mmoFpsT += dt;
   if (mmoFpsT >= 0.5) { mmo.fps = mmoFpsN / mmoFpsT; mmoFpsN = 0; mmoFpsT = 0; }
+  if (typeof mmoDevActive === 'function' && mmoDevActive()) {     // dev-режим: кадр рисуют редакторы шарда
+    mmoDevFrame(dt);
+    window.requestAnimationFrame(mmoFrame);
+    return;
+  }
   mmoStep(dt);
   mmoRender(dt);
   // перебор адресов шарда: подключились — стоп; шард закрыл сокет — сразу следующий адрес
@@ -423,6 +434,11 @@ function mmoInit() {
   mmoBindLoad();
   mmoLobbyOpen('');
   mmoEl('mmGo').addEventListener('click', mmoGo);
+  const devBtn = mmoEl('mmoDev');                // кнопка «РЕДАКТОР» — только при живом /dev/info шарда
+  if (devBtn) devBtn.addEventListener('click', function () { if (typeof mmoDevEnter === 'function') mmoDevEnter(); });
+  canvas.addEventListener('wheel', function (e) {
+    if (typeof mmoDevWheel === 'function' && mmoDevWheel(e.deltaY || 0)) { if (e.preventDefault) e.preventDefault(); }
+  }, { passive: false });
   const fields = [mmoEl('mmUrl'), mmoEl('mmName')];
   for (let i = 0; i < fields.length; i++) if (fields[i]) fields[i].addEventListener('keydown', function (e) {
     if (e.code === 'Enter') mmoGo();

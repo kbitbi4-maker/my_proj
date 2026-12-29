@@ -2380,6 +2380,7 @@ function resumeGame() {
 function exitToTitle() {
   if (game.state !== 'pause') return;
   pauseHelp = 0; biomesOpen = false; biomesWorld = -1; balOpen = false; balMsg = ''; fsWarn = false;
+  exitFullscreenNow();                       // выход в меню выводит из полного экрана
   for (const k in keys) keys[k] = false;
   clearTouch();
   const wasNet = net.on;

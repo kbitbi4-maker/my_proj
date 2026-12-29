@@ -119,8 +119,18 @@ function heroBuffAdd(h, buff, dur) {
   heroRecalc(h, false);
 }
 
-function heroNew(clsId, auto) {
+// Стартовое умение героя: выбор игрока на экране отряда (rg.startSkill[класс]) или первое из пула
+function startSkillOf(cls) {
+  const c = HERO_CLASSES[cls];
+  if (!c || !c.abilities || !c.abilities.length) return null;
+  const id = (rg.startSkill && rg.startSkill[cls]) || '';
+  for (let i = 0; i < c.abilities.length; i++) if (c.abilities[i].id === id) return c.abilities[i];
+  return c.abilities[0];
+}
+function heroNew(clsId, auto, startId) {
   const c = HERO_CLASSES[clsId];
+  const sk0 = (startId && abilityDef(clsId, startId)) ? startId
+    : ((c.abilities && c.abilities[0]) ? c.abilities[0].id : '');
   const h = {
     cls: clsId, def: c, name: c.name, level: 1, xp: 0, xpNext: xpNeed(1), points: 0,
     str: c.base.str, dex: c.base.dex, int: c.base.int, vit: c.base.vit,
@@ -129,9 +139,9 @@ function heroNew(clsId, auto) {
     atkT: 0, atkDur: 0, atkSlot: '', atkHit: false, atkTarget: null,
     cd: { basic: 0, q: 0, e: 0, r: 0 }, gear: { weapon: null, armor: null },
     // умения: изученные абилки класса (слоты Q/E/R) с рангами; abilPts — неиспользованные выборы умений
-    skills: [{ id: (c.abilities && c.abilities[0]) ? c.abilities[0].id : '', rank: 1 }],
+    skills: [{ id: sk0, rank: 1 }],
     abilPts: 0, buffs: [], shield: 0, shieldT: 0,
-    dead: false, downT: 0, hitFlash: 0, target: null, moveTo: null, aiT: 0,
+    dead: false, downT: 0, hitFlash: 0, target: null, aiT: 0,
     isPlayer: !auto, auto: !!auto
   };
   heroRecalc(h, true);

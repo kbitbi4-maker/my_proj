@@ -104,6 +104,7 @@ function onKeyDownEvent(e) {
   if (c === 'Space' || c === 'ArrowUp' || c === 'ArrowDown' || c === 'ArrowLeft' || c === 'ArrowRight' || c === 'Enter') {
     if (e.preventDefault) e.preventDefault();
   }
+  fsReenter();                             // браузер вышел из полного экрана (Esc) — вернёмся по клавише
   // вернулись за клавиатуру — прячем экранные кнопки (только в авто-режиме)
   if (settings.touchMode === 0 && touch.on && (c === 'Space' || c === 'KeyA' || c === 'KeyW' || (c && c.indexOf('Arrow') === 0))) {
     touch.on = false; clearTouch();
@@ -138,25 +139,64 @@ function setScreen(i) {
   sfx.perk();
 }
 // ---- Полноэкранный режим (ПК и Android): кнопка «ПОЛНЫЙ ЭКРАН» в настройках паузы ----
+// ПК: Esc в полном экране НЕ выводит из него (Keyboard Lock забирает Esc себе; Chrome подскажет
+// «удерживайте Esc»), а выход в главное меню (exitFullscreenNow из exitToTitle) — выводит.
+let fsWant = false;                          // игрок хочет полный экран
+let fsRe = false;                            // браузер вышел сам (Esc) — вернёмся при следующем вводе
 function fullscreenEl() {
   return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
 }
+function fsActive() { return !!fullscreenEl() || fsRe; }
+// Захват Esc в полном экране (Chrome/Edge, Keyboard Lock): keydown приходит игре, браузер не выходит
+function fsLockEsc(on) {
+  try {
+    const kb = navigator.keyboard;
+    if (!kb) return;
+    if (on) { if (kb.lock) { const pr = kb.lock(['Escape']); if (pr && pr.catch) pr.catch(function () {}); } }
+    else if (kb.unlock) kb.unlock();
+  } catch (err) { /* браузер без Keyboard Lock */ }
+}
+function fsEnter() {                         // корень документа (Android прячет панели браузера)
+  const root = document.documentElement || document.body;
+  const rq = root && (root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen);
+  if (!rq) return false;
+  const pr = rq.call(root);
+  if (pr && pr.then) pr.then(function () { fsLockEsc(true); }, function () {});
+  if (pr && pr.catch) pr.catch(function () {});
+  return true;
+}
+function exitFullscreenNow() {               // явный выход: кнопка «ОКОННЫЙ ВИД» и выход в меню
+  fsWant = false; fsRe = false;
+  fsLockEsc(false);
+  if (!fullscreenEl()) return;
+  try {
+    const ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+    if (ex) { const pr = ex.call(document); if (pr && pr.catch) pr.catch(function () {}); }
+  } catch (err) { /* не критично */ }
+}
 function toggleFullscreen() {
   let ok = false;
-  try {
-    if (fullscreenEl()) {                    // выходим из полного экрана
-      const ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
-      if (ex) { const pr = ex.call(document); if (pr && pr.catch) pr.catch(function () {}); ok = true; }
-    } else {                                 // входим: корень документа (Android прячет панели браузера)
-      const root = document.documentElement || document.body;
-      const rq = root && (root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen);
-      if (rq) { const pr = rq.call(root); if (pr && pr.catch) pr.catch(function () {}); ok = true; }
-    }
-  } catch (err) { ok = false; }
+  if (fsActive()) { exitFullscreenNow(); fsWarn = false; sfx.perk(); applyScreen(); return; }
+  try { ok = fsEnter(); } catch (err) { ok = false; }
+  fsWant = ok; fsRe = false;
   fsWarn = !ok;                              // API нет (например, iPhone Safari) — подскажем в паузе
   sfx.perk();
   applyScreen();                             // размер экрана сменился — пересчёт ориентации/поворота
 }
+// Браузер вышел из полного экрана сам (Esc без Keyboard Lock / жест браузера): захват снимаем,
+// но помним желание — по следующей клавише/тапу вернёмся в полный экран.
+function fsChange() {
+  if (fullscreenEl()) { fsRe = false; fsLockEsc(true); return; }
+  fsLockEsc(false);
+  fsRe = fsWant;
+}
+function fsReenter() {
+  if (!fsRe) return;
+  fsRe = false;
+  if (!fsWant || fullscreenEl()) return;
+  try { fsEnter(); } catch (err) { /* не критично */ }
+}
+function fsScreenChange() { applyScreen(); fsChange(); }
 
 // Клиентские координаты (мышь/тач) -> логические 800x450
 function canvasPos(e) {
@@ -403,6 +443,7 @@ function clearTouch() {
 }
 
 function onPointerDown(e) {
+  fsReenter();                             // браузер вышел из полного экрана (Esc) — вернёмся по тапу/клику
   if (e.pointerType && e.pointerType !== 'mouse' && settings.touchMode !== 2) touch.on = true;
   if (game.state === 'play' && touchUI()) {
     const id = touchHit(canvasPos(e));
@@ -486,8 +527,8 @@ function init() {
   window.addEventListener('resize', applyScreen);
   window.addEventListener('orientationchange', applyScreen);
   if (document.addEventListener) {                 // полный экран (кнопка в паузе / жест браузера)
-    document.addEventListener('fullscreenchange', applyScreen);
-    document.addEventListener('webkitfullscreenchange', applyScreen);
+    document.addEventListener('fullscreenchange', fsScreenChange);
+    document.addEventListener('webkitfullscreenchange', fsScreenChange);
   }
   applyScreen();
   canvas.addEventListener('contextmenu', function (e) { if (e.preventDefault) e.preventDefault(); });

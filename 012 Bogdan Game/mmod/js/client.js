@@ -12,7 +12,7 @@
 // номер подтверждённого входа) расхождение считается от подтверждённого состояния с переигровкой своих
 // неподтверждённых шагов и гасится плавно (MMO_COR_T) — без телепортов и «откатов» (рывков).
 'use strict';
-const MMO_VERSION = '0.2.4';
+const MMO_VERSION = '0.3.0';
 const MMO_STEP_DT = 1 / 20;            // шаг предсказания = шаг тика шарда (K_TICK=20), один шаг на один вход
 const MMO_HERO_R = 0.3;                // радиус тела героя — как K_HERO_R шарда
 const MMO_SNAP_ERR = 1.25;             // ошибка предсказания (тайлы), после которой герой встаёт на позицию сервера
@@ -72,8 +72,8 @@ function mmoNew() {
     rtt: 0, rttMin: 0, rttN: 0,
     bytesIn: 0, bytesOut: 0, pktIn: 0, pktOut: 0, bps: 0, _b0: 0, _sec: 0,
     syncN: 0, syncErr: 0, syncMax: 0, syncSnap: 0,
-    saw: { self: 0, delta: 0, spawn: 0, despawn: 0, chunk: 0, event: 0, stats: 0 },
-    oSelf: {}, oDel: {}, oSp: {}, oDe: {}, oCh: {}, oEv: {}, oIn: {}, oSt: {}, oChat: {}
+    saw: { self: 0, delta: 0, spawn: 0, despawn: 0, chunk: 0, event: 0, stats: 0, models: 0 },
+    oSelf: {}, oDel: {}, oSp: {}, oDe: {}, oCh: {}, oEv: {}, oIn: {}, oSt: {}, oChat: {}, oMd: {}
   };
 }
 
@@ -203,7 +203,13 @@ function mmoChunkIn(o) {
   const map = mmo.map;
   if (!map) return;
   const cx = o.cx | 0, cy = o.cy | 0, key = cx * 4096 + cy;
-  if (mmo.chunks.has(key)) return;                 // этот чанк уже был (вернулись в кольцо)
+  if (mmo.chunks.has(key)) {                       // чанк пришёл повторно (вернулись в кольцо / правка шарда): заменить его
+    const bx0 = cx * 32, by0 = cy * 32, objs = map.objects;
+    for (let i = objs.length - 1; i >= 0; i--) {
+      const q = objs[i];
+      if (q.x >= bx0 && q.x < bx0 + 32 && q.y >= by0 && q.y < by0 + 32) objs.splice(i, 1);
+    }
+  }
   mmo.chunks.set(key, mmoWalkDecode(o.rle || ''));
   const objs = o.objs || [];
   for (let i = 0; i < objs.length; i++) {
@@ -232,6 +238,22 @@ function mmoEntDef(e) {                // строка таблицы «Роле
   if (e.hero) return HERO_CLASSES[mmoClsList()[e.type]] || null;
   const id = (typeof MON_ORDER !== 'undefined') ? MON_ORDER[e.type - 16] : '';
   return (id && MONSTERS[id]) || null;
+}
+// ---- таблица моделей 0x19 (dev-режим шарда): вариант модели, размер и тело персонажа → таблицы «Ролевой» ----
+// Применяется теми же правилами, что редактор персонажей (tuneSetVal): смена модели/размера без перезахода.
+function mmoModelsApply(o) {
+  const cls = mmoClsList();
+  for (let i = 0; i < o.n; i++) {
+    const e = o.list[i];
+    const kind = e.kind === 0 ? 'hero' : 'mon';
+    const id = kind === 'hero' ? cls[e.ix] : ((typeof MON_ORDER !== 'undefined') ? MON_ORDER[e.ix] : '');
+    if (!id || typeof tuneSetVal !== 'function') continue;
+    if (e.model) tuneSetVal(kind, id, 'model', e.model);
+    if (e.size > 0) tuneSetVal(kind, id, 'size', e.size);
+    if (e.body > 0) tuneSetVal(kind, id, 'body', e.body);
+    if (kind === 'hero' && id === mmo.cls) { const d = HERO_CLASSES[id]; if (d && d.speed) mmo.self.speed = d.speed; }
+  }
+  mmo.saw.models++;
 }
 
 // ---- ГЕРОЙ ИГРОКА: прогресс приходит с шарда (0x16), формулы/таблицы — «Ролевой» (rpg/js/party.js) ----
@@ -493,6 +515,9 @@ function mmoRecv(u8) {
     if (o.kind === MM_ST_KIND.HERO) mmoHeroApply(o);
     else if (o.kind === MM_ST_KIND.LOOT) mmoLootApply(o);
     else if (o.kind === MM_ST_KIND.QUEST) mmoQuestApply(o);
+  } else if (t === MM.MODELS) {
+    const o = mmModelsUnpack(u8, mmo.oMd);
+    if (o) mmoModelsApply(o);
   } else if (t === MM.CHAT) {
     const o = mmChatUnpack(u8, mmo.oChat);
     if (!o) return;

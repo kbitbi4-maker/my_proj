@@ -69,9 +69,21 @@
 - **Замеры-эталон**: 150 ботов + 55 монстров — 1115 Б/с на бота (без чанков 908), тик 1,7–2,3 мс, 0 рассинхронов; бой/прокачка — 45 убийств → уровень 6,
   квесты 1–2, 2 выбора умений, крафт меча и доспеха; headless-клиент `test/mmod-client.js` — 0 телепортов, все панели рисуются.
 
-## 5. Этап S — разделить проекты 012 / 013
+## 5. Этап S — разделить проекты 012 / 013 (СДЕЛАНО)
 
 Цель: в 012 — только онлайн; офлайн-игры живут в 013 самостоятельно (свой git, версии, тесты).
+
+**Итог S:** 013 = `common/ dino/ rpg/` (страница `rpg/index.html`, `js/{game,ui,net,touch,editor,builder,char-editor}.js`,
+своя копия библиотеки `core/data/preset/party/world/ai/render` + модели + карты), лаунчер `index.html` (ДИНО + РОЛЕВАЯ),
+`README.md`, `.clinerules` (офлайн + правила синхронизации библиотеки), `Карта*.jpeg`, `Цели.txt`, офлайн-тесты
+(`headless-check, balance-sim, render-frames, net-check, rpg-check, rpg-run, lib/load-dino.js`); тесты 013 зелёные.
+012 = `common/ mmod/ server/ rpg/{js/{core,data,preset,party,world,ai,render}.js, models/**, maps/**, lib-list.js}`,
+`test/{mmod-check,mmod-client,mmod-dev,server-check,server-load,server-ai,server-fight,server-dev}.js`, `index.html`
+(вход в MMO), `README.md` (как поднять шард и открыть клиент), `.clinerules` (онлайн), `MMO_PLAN.md`.
+Песочница шарда грузит **явный список** `rpg/lib-list.js` (common util/sprite/audio + core + модели terrain/props
+(нужны таблицам RPG_TILES/RPG_PROPS) + data/preset/party/world + maps + ai) и своё состояние `rg`; спрайты героев/монстров не грузятся.
+UI-хелперы `uiBtn/panelBox/uiHot/drawBackdrop/drawEmbers` перенесены в `rpg/js/core.js` (общие для офлайна и dev-редакторов).
+Редакторы для MMO — `mmod/js/dev/{editor,builder,charedit}.js` (dev-копии, ленивая загрузка), их же копии в 013 остались рабочими для `rpg/index.html`.
 
 - **S1. 013 — офлайн-версия:** перенести `dino/`, `rpg/` (вся офлайн-игра: `index.html`, `js/{game,ui,net,touch,editor,builder,char-editor}.js`,
   `models/`, `maps/` + своя копия библиотеки `core/data/preset/party/world/ai/render`), корневой `index.html` (лаунчер), `README.md`, `Карта*.jpeg`, `Цели.txt`,
@@ -87,9 +99,17 @@
   и `RPG_VERSION` (`rpg/js/core.js`) ведутся в 013 (в 012 `RPG_VERSION` — только версия библиотеки).
 - **S7. Документы:** `.clinerules` 012 переписать под онлайн (структура, что где, dev-режим); в 013 — свой `.clinerules`; `README.md` 012 — как поднять шард и открыть клиент.
 
-## 6. Этап D — dev-режим: редакторы из браузера (новые требования)
+## 6. Этап D — dev-режим: редакторы из браузера (новые требования) (СДЕЛАНО)
 
 Условие входа: клиент открыт на ПК, где поднят шард. Правим НЕ localStorage браузера, а данные шарда и файлы на диске.
+
+**Итог D:** `server/dev.js` (+ `ws.js` opts.http): `/dev/info|map|tune|model|reload` на порту шарда, CORS+OPTIONS, только 127.0.0.1/::1 и локальный Host, токен `server/data/dev_token`
+(печатается при старте, `KM_DEV=0` у `pub.js`); запись `server/data/maps/<карта>.json` и `server/data/tune.json` с `.bak`, шард подхватывает их при старте (`KM_MAP_FILE`, `KM_TUNE`).
+`kingdom.js`: `applyMap` (чанки/объекты/спавны → `cdata`, пересоздание монстров `ai.clear()`+`spawnMapMons`, клиентам новый 0x15 и 0x12/0x13), `devTuneSnap/devTuneApply/devModelSet`
+(таблицы песочницы, `tuneRefresh`: скорость классов, HP/скорость живых монстров с сохранением доли HP, `heroRecalc` + пересылка 0x16), `modelsList/broadcastModels` → новый пакет **0x19**
+(модель/размер/тело; клиент применяет `tuneSetVal`). Клиент: `mmod/js/dev/dev.js` + dev-копии редакторов (`editor/builder/charedit`, ленивая загрузка), кнопка «РЕДАКТОР» в лобби и паузе,
+меню dev, «ПРИМЕНИТЬ НА ШАРД» → POST, `mmoChunkIn` умеет замену чанка. Тесты: `test/server-dev.js` (30+ проверок: токен, туннельный Host, KM_DEV=0, tune/model/map, файлы, `.bak`, старт с диска),
+`test/mmod-dev.js` (headless: проба, вход, редакторы, POST /dev/map|tune, выход).
 
 **D1. HTTP-API шарда** (тот же порт 8088 — `server/ws.js` уже отдаёт `/status`):
 - `GET /dev/info` → `{dev:1, map, ver, needToken}` — клиент решает, показывать ли «РЕДАКТОР»;

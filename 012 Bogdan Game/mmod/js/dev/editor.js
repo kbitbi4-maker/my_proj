@@ -1,9 +1,10 @@
-/* ===================== «РОЛЕВАЯ»: РЕДАКТОР УРОВНЕЙ ===================== */
-// Подход как в Tiled (тайловые слои + объектный слой + штампы-префабы) и как сборка уровней
-// в Diablo 3: карта = рельеф (кисть по тайлам) + объекты + спавны монстров + босс + старт,
-// плюс готовые ЧАСТИ-префабы, которые ставятся одним кликом и правятся дальше кистью.
+/* ===================== MMO dev-режим: РЕДАКТОР УРОВНЕЙ (mmod/js/dev/editor.js) ===================== */
+// Dev-версия редактора уровней «Ролевой» (та же кисть/палитры/штампы, что в офлайн-редакторе):
+// работает по карте, полученной с шарда (GET /dev/map), «ПРИМЕНИТЬ» отправляет её на живой шард
+// (POST /dev/map → чанки 0x15/монстры 0x12-0x13 всем клиентам + файл server/data/maps/<карта>.json).
+// Загружается лениво (mmoDevLoadScripts) — в обычной игре этот файл не подключается.
 // ЛКМ — поставить (или штамп части), ПКМ — стереть, WASD/стрелки — сдвиг камеры,
-// колесо — размер кисти, G — сетка, Ctrl+Z — отмена, Esc — выход в меню. Сохранение — localStorage/IndexedDB и файлом .json.
+// колесо — размер кисти, G — сетка, Ctrl+Z — отмена, Esc — выход в dev-меню.
 const ed = {
   tool: 'tile', tile: 'grass', prop: 'tree', mon: 'zombie', part: 'camp', boss: 'madKing',
   showGrid: true, brush: 1, camX: 0, camY: 0, camInit: false, layer: 2,
@@ -126,75 +127,8 @@ function editorApply(tx, ty, erase) {
   }
 }
 
-// Готовый файл rpg/maps/level1.js из текущей карты: его можно положить в проект и залить на GitHub
-// (сайт открывается с GitHub Pages, а карту из редактора туда иначе не отправить).
-function editorMapJS() {
-  const json = JSON.stringify(mapToJSON(rg.map));
-  return '/* ===================== «РОЛЕВАЯ»: КАРТА ИЗ РЕДАКТОРА ===================== */\n' +
-    '// Файл сгенерирован редактором уровней «Ролевой». Замените им rpg/maps/level1.js и залейте на GitHub.\n' +
-    'function buildLevel1() {\n' +
-    '  const m = mapFromJSON(' + json + ');\n' +
-    '  if (m) { mapRebuild(m); return m; }\n' +
-    '  return mapNew(88, 88);\n' +
-    '}\n';
-}
-// Разбор файла карты: JSON или .js с buildLevel1() { mapFromJSON({...}) }
-function editorParseMapText(txt) {
-  try { const m = mapFromJSON(JSON.parse(txt)); if (m) return m; } catch (e) { /* не чистый JSON */ }
-  const i = String(txt).indexOf('mapFromJSON(');
-  if (i >= 0) {
-    const j = String(txt).indexOf(');', i);
-    if (j > i) {
-      try { const m = mapFromJSON(JSON.parse(String(txt).slice(i + 12, j))); if (m) return m; } catch (e) { /* не наш файл */ }
-    }
-  }
-  return null;
-}
-// СКАЧАТЬ ФАЙЛ (ПК): level1.js с картой — положить в rpg/maps и залить на GitHub; копия ещё и в буфер
-function editorExport() {
-  if (!edIsPc()) { ed.msg = 'ФАЙЛЫ КАРТЫ — ТОЛЬКО С ПК'; ed.msgT = 2.5; return; }
-  const txt = editorMapJS();
-  copyText(txt);
-  try {
-    if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL && document.body) {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([txt], { type: 'text/javascript' }));
-      a.download = 'level1.js';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    }
-  } catch (e) { /* файл не критичен: остаётся буфер */ }
-  ed.msg = 'LEVEL1.JS СКАЧАН И СКОПИРОВАН — ЗАМЕНИТЕ rpg/maps/level1.js И ЗАЛЕЙТЕ НА GITHUB';
-  ed.msgT = 4;
-}
-// КОПИРОВАТЬ ФАЙЛ (ПК): только в буфер — вставить в rpg/maps/level1.js на GitHub
-function editorCopyFile() {
-  if (!edIsPc()) { ed.msg = 'ФАЙЛЫ КАРТЫ — ТОЛЬКО С ПК'; ed.msgT = 2.5; return; }
-  copyText(editorMapJS());
-  ed.msg = 'ФАЙЛ КАРТЫ СКОПИРОВАН В БУФЕР — ВСТАВЬТЕ В rpg/maps/level1.js';
-  ed.msgT = 3.6;
-}
-// ИМПОРТ (ПК): выбор файла .js/.json (<input id="rpgImport"> в rpg/index.html)
-function editorImport() {
-  if (!edIsPc()) { ed.msg = 'ФАЙЛЫ КАРТЫ — ТОЛЬКО С ПК'; ed.msgT = 2.5; return; }
-  let inp = null;
-  try { inp = document.getElementById('rpgImport'); } catch (e) { inp = null; }
-  if (!inp) { ed.msg = 'ИМПОРТ НЕДОСТУПЕН В ЭТОМ ОКРУЖЕНИИ'; ed.msgT = 2.5; return; }
-  inp.value = '';
-  inp.onchange = function () {
-    const f = inp.files && inp.files[0];
-    if (!f) return;
-    const rd = new FileReader();
-    rd.onload = function () {
-      const m = editorParseMapText(String(rd.result));
-      if (m) { rg.map = m; mapRebuild(m); ed.palPage = 0; ed.undo = []; ed.msg = 'КАРТА ЗАГРУЖЕНА: ' + m.name; ed.msgT = 3; }
-      else { ed.msg = 'ЭТО НЕ ФАЙЛ КАРТЫ (НУЖЕН level1.js ИЛИ .json)'; ed.msgT = 3; }
-    };
-    rd.readAsText(f);
-  };
-  inp.click();
-}
+// Название файла карты на шарде (для подсказки в панели): server/data/maps/<карта>.json
+function editorMapFile() { return 'server/data/maps/' + (mmodev.mapName || 'war') + '.json'; }
 
 // ---- Палитра текущего инструмента (тайлы / объекты / монстры / части) ----
 function edPaletteList() {
@@ -318,17 +252,10 @@ function drawEditorUI() {
   uiBtn(px + pw - 34, py + 252, 26, 18, '▶', 'edPage', 1, { size: 9 });
   uiBtn(px + 8, py + 274, 84, 22, 'СОХРАНИТЬ', 'edSave', null, { size: 8 });
   uiBtn(px + 96, py + 274, 84, 22, 'КИСТЬ ' + ed.brush, 'edBrush', null, { size: 8 });
-  if (ed.pc) {                                  // файлы карты для GitHub — только на ПК
-    uiBtn(px + 8, py + 298, 84, 22, 'ФАЙЛ ↓', 'edExport', null, { size: 8 });
-    uiBtn(px + 96, py + 298, 84, 22, 'КОПИР. ФАЙЛ', 'edCopyFile', null, { size: 8 });
-    uiBtn(px + 8, py + 322, pw - 16, 22, 'ЗАГРУЗИТЬ ФАЙЛ (level1.js)', 'edImport', null, { size: 8 });
-    wrapText('файл замените в rpg/maps/level1.js и залейте на GitHub', px + pw / 2, py + 348, pw - 16, 10, 7, '#7f95ae');
-  } else {
-    text('ФАЙЛЫ КАРТЫ — ТОЛЬКО С ПК', px + pw / 2, py + 304, 8, '#7f95ae', 'center');
-    text('(сохранение — в память браузера)', px + pw / 2, py + 318, 7, '#55606c', 'center');
-  }
-  uiBtn(px + 8, py + 372, pw - 16, 24, '▶ ИГРАТЬ ЭТОЙ КАРТОЙ', 'edPlay', null, { size: 9 });
-  uiBtn(px + 8, py + 398, pw - 16, 20, 'ВЫХОД (Esc)', 'edExit', null, { size: 8 });
+  uiBtn(px + 8, py + 298, pw - 16, 28, '▶ ПРИМЕНИТЬ НА ШАРД', 'edApply', null, { size: 9 });
+  wrapText('карта уйдёт на живой шард (0x15) и в файл ' + editorMapFile(), px + pw / 2, py + 334, pw - 16, 10, 7, '#7f95ae');
+  uiBtn(px + 8, py + 372, pw - 16, 24, 'К СТАРТУ КАРТЫ', 'edStartCam', null, { size: 8 });
+  uiBtn(px + 8, py + 398, pw - 16, 20, 'НАЗАД (Esc)', 'edExit', null, { size: 8 });
   text(map.name + '  ' + map.w + 'x' + map.h + ' · объектов ' + map.objects.length + ' · спавнов ' + map.spawns.length +
     ' · кисть ' + ed.brush + ' · сетка ' + (ed.showGrid ? 'вкл' : 'выкл'), 8, 40, 8, '#9fb3c8');
   text('ЛКМ — поставить · ПКМ — стереть · WASD — камера · G — сетка · B — кисть · Ctrl+Z — отмена · СЛОЙ 1/3 — псевдо-глубина (1 задний, 3 передний)', 8, RH - 14, 8, '#7f95ae');
@@ -354,11 +281,7 @@ function editorAct(b) {
   }
   if (a === 'edPage') { ed.palPage += (d | 0); rsfx.ui(); return; }
   if (a === 'edBrush') { ed.brush = ed.brush === 1 ? 3 : (ed.brush === 3 ? 5 : 1); rsfx.ui(); return; }
-  if (a === 'edSave') { ed.msg = mapSaveMsg(mapSave(rg.map)); ed.msgT = 3; rsfx.craft(); return; }
-  if (a === 'edExport') { editorExport(); return; }
-  if (a === 'edCopyFile') { editorCopyFile(); return; }
-  if (a === 'edImport') { editorImport(); return; }
-  if (a === 'edPlay') {
+  if (a === 'edApply' || a === 'edSave') {
     const s = rg.map.start;
     if (!s || cellBlocked(rg.map, s.x, s.y)) {
       ed.msg = 'СТАРТ В НЕПРОХОДИМОМ МЕСТЕ — ПЕРЕСТАВЬТЕ (СТАРТ)';
@@ -366,11 +289,11 @@ function editorAct(b) {
       rsfx.alert();
       return;
     }
-    mapSave(rg.map);
-    runStart(rg.map);
+    mmoDevApplyMap(ed);
     return;
   }
-  if (a === 'edExit') { rg.state = 'title'; rg.menu = ''; rsfx.ui(); return; }
+  if (a === 'edStartCam') { ed.camInit = false; rsfx.ui(); return; }
+  if (a === 'edExit') { rg.state = 'devmenu'; rsfx.ui(); return; }
 }
 
 // Клик в редакторе: сначала кнопки палитры/панели, затем карта (ЛКМ — поставить, ПКМ — стереть)
@@ -396,7 +319,7 @@ function editorKey(code) {
     return;
   }
   if (code === 'KeyS' && (rg.keys['ControlLeft'] || rg.keys['ControlRight'])) {
-    ed.msg = mapSaveMsg(mapSave(rg.map)); ed.msgT = 3; rsfx.craft();
+    editorAct({ act: 'edApply' });
   }
 }
 

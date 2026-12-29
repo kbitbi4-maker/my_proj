@@ -90,7 +90,7 @@ function kwStepVec(walkAt, x, y, ux, uy, dist) {
 function kingdomCreate(opt) {
   opt = opt || {};
   const t0 = Date.now();
-  const M = rpgMap.rpgMapLoad(opt.map || 'war');
+  const M = rpgMap.rpgMapLoad(opt.map || 'war', { file: opt.mapFile });
   const FX = M.fx || {}, RG = M.RG || null, PROPS = M.props || {};
   const W = M.W, H = M.H, CW = (W + 31) >> 5, CH = (H + 31) >> 5;
   const cdata = new Map();          // key чанка -> {cx, cy, rle, objs, walk}
@@ -173,15 +173,19 @@ function kingdomCreate(opt) {
   const mons = monAi.list();
 
   // Монстры карты — сущности у точек спавнов (kind 1, тип 16 + номер в MON_ORDER), ИИ и LOD — server/ai.js
-  (M.spawns || []).forEach(function (s) {
-    const n = s.n || 1;
-    for (let i = 0; i < n; i++) {
-      const off = n > 1 ? (i - (n - 1) / 2) * 0.9 : 0;
-      let x = s.x + off, y = s.y + (i % 2 ? 0.6 : -0.6);
-      if (!freeSpot(x, y)) { const p = nearestWalk(x, y, 6); x = p.x; y = p.y; }
-      monAi.add(addEnt({ kind: 1, type: M.monType[s.t] || 16, x: x, y: y, dir: 0, hp: 100, owner: 0 }));
+  function spawnMapMons() {
+    const sp = M.spawns || [];
+    for (let si = 0; si < sp.length; si++) {
+      const s = sp[si], n = s.n || 1;
+      for (let i = 0; i < n; i++) {
+        const off = n > 1 ? (i - (n - 1) / 2) * 0.9 : 0;
+        let x = s.x + off, y = s.y + (i % 2 ? 0.6 : -0.6);
+        if (!freeSpot(x, y)) { const p = nearestWalk(x, y, 6); x = p.x; y = p.y; }
+        monAi.add(addEnt({ kind: 1, type: M.monType[s.t] || 16, x: x, y: y, dir: 0, hp: 100, owner: 0 }));
+      }
     }
-  });
+  }
+  spawnMapMons();
 
   function sendTo(pl, view, ch) {
     pl.msg++; stat.pktsOut++; stat.bytesOut += view.length;
@@ -646,6 +650,7 @@ function kingdomCreate(opt) {
     ent.hp = MMOD.mmHpPct(pl.h.hp, pl.h.maxHp);
     players.set(pid, pl);
     syncStats(pl);                                             // полное состояние героя/кошелька/квестов (0x16)
+    sendTo(pl, MMOD.mmModelsPack(modelsList()));               // таблица моделей 0x19 (dev-режим: варианты/размеры)
     return {
       id: pl.cid, entId: ent.id, player: pl,
       onData: function (u8) { onData(pl, u8); },
@@ -856,6 +861,173 @@ function kingdomCreate(opt) {
     maxEnt = govLvl ? K_MAX_ENT_LIGHT : K_MAX_ENT;
   }
 
+  /* ---------- DEV-РЕЖИМ (этап D): правка карты/таблиц/моделей на живом шарде (server/dev.js) ---------- */
+  // Размеры моделей: в «Ролевой» size лежит на модели (RPG_MODELS), которой в песочнице шарда нет — держим
+  // свою таблицу «модель -> size» и рассылаем её клиентам пакетом 0x19 (применяют через tuneSetVal).
+  const modelSizes = {};
+  const HERO_ORDER_D = M.heroOrder || [], MON_ORDER_D = M.monOrder || [], BOSS_IDS_D = M.bossIds || [];
+  const TUNE_H = ['dmg', 'mag', 'speed', 'range', 'str', 'dex', 'int', 'vit', 'cd', 'size', 'body'];
+  const TUNE_M = ['hp', 'dmg', 'speed', 'range', 'atkCd', 'xp', 'gold', 'size', 'body'];
+  function tuneDef(kind, id) {
+    if (kind === 'hero') return (M.heroDefs && M.heroDefs[id]) || null;
+    if (kind === 'boss') return (M.bosses && M.bosses[id]) || null;
+    return (M.monsters && M.monsters[id]) || null;
+  }
+  function tuneClamp(v, a, b) { v = +v; if (!isFinite(v)) v = a; return v < a ? a : (v > b ? b : v); }
+  function tuneField(kind, id, k) {
+    const def = tuneDef(kind, id);
+    if (!def) return 0;
+    if (k === 'model') return def.model || '';
+    if (k === 'size') return modelSizes[def.model] != null ? modelSizes[def.model] : 1;
+    if (k === 'body') return def.body == null ? 1 : def.body;
+    return FX.tuneGetVal(kind, id, k);
+  }
+  function tuneSet(kind, id, k, v) {
+    const def = tuneDef(kind, id);
+    if (!def) return;
+    if (k === 'model') { if (typeof v === 'string' && v) def.model = v; return; }
+    if (k === 'size') { modelSizes[def.model] = Math.round(tuneClamp(v, 0.2, 4) * 100) / 100; return; }
+    if (k === 'body') { const n = Math.round(tuneClamp(v, 0.2, 5) * 100) / 100; if (n === 1) delete def.body; else def.body = n; return; }
+    FX.tuneSetVal(kind, id, k, +v);          // числа — теми же правилами, что редактор «Ролевой» (basic.cd, base.str…)
+  }
+  function devTuneSnap() {
+    const snap = { hero: {}, mon: {}, boss: {} };
+    const fill = function (kind, ids, fields) {
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i], o = snap[kind][id] = {};
+        for (let j = 0; j < fields.length; j++) o[fields[j]] = tuneField(kind, id, fields[j]);
+        o.model = tuneField(kind, id, 'model');
+      }
+    };
+    fill('hero', HERO_ORDER_D, TUNE_H);
+    fill('mon', MON_ORDER_D, TUNE_M);
+    fill('boss', BOSS_IDS_D, TUNE_M);
+    return snap;
+  }
+  // Пересчёт живого мира под новые таблицы: скорость классов, HP/скорость живых монстров (та же доля HP),
+  // статы героев + полная рассылка 0x16 (sentH сброшен — записи уйдут заново).
+  function tuneRefresh() {
+    for (const cls in M.classes) M.classes[cls].speed = (M.heroDefs[cls] && M.heroDefs[cls].speed) || 5.8;
+    const list = monAi.list();
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i], def = monAi.defOf(m);
+      const ratio = m.mhp > 0 ? m.hpCur / m.mhp : 1;
+      m.mhp = def.hp > 0 ? def.hp : 1;
+      m.spd = def.speed || m.spd;
+      if (m.dead) { m.hpCur = 0; m.hp = 0; }
+      else { m.hpCur = Math.max(1, Math.min(m.mhp, Math.round(m.mhp * ratio))); m.hp = Math.round(m.hpCur * 100 / m.mhp); }
+    }
+    for (const pl of players.values()) {
+      const h = pl.h;
+      if (!h) continue;
+      FX.heroRecalc(h, false);
+      if (h.hp > h.maxHp) h.hp = h.maxHp;
+      if (h.mp > h.maxMp) h.mp = h.maxMp;
+      h.xpNext = FX.xpNeed(h.level);
+      pl.sentH = []; pl.sentL = [];
+    }
+  }
+  // Таблица моделей (0x19): герои (номер вида = clsIndex) и монстры (номер = MON_ORDER)
+  function modelsList() {
+    const out = [];
+    for (let i = 0; i < HERO_ORDER_D.length; i++) {
+      const id = HERO_ORDER_D[i], def = M.heroDefs[id] || {};
+      out.push({ kind: 0, ix: M.clsIndex[id] | 0, model: def.model || '', size: tuneField('hero', id, 'size'), body: tuneField('hero', id, 'body') });
+    }
+    for (let i = 0; i < MON_ORDER_D.length; i++) {
+      const id = MON_ORDER_D[i], def = M.monsters[id] || {};
+      out.push({ kind: 1, ix: i, model: def.model || '', size: tuneField('mon', id, 'size'), body: tuneField('mon', id, 'body') });
+    }
+    return out;
+  }
+  function broadcastModels() {
+    const list = modelsList();
+    for (const pl of players.values()) sendTo(pl, MMOD.mmModelsPack(list));
+  }
+  // POST /dev/tune: снимок таблиц редактора персонажей (числа + model + size + body) → таблицы шарда
+  function devTuneApply(snap) {
+    if (!snap || typeof snap !== 'object') return { ok: 0, err: 'нужен снимок таблиц' };
+    const t0 = Date.now();
+    let n = 0;
+    ['hero', 'mon', 'boss'].forEach(function (kind) {
+      const part = snap[kind] || {};
+      for (const id in part) {
+        const f = part[id];
+        if (!f || typeof f !== 'object' || !tuneDef(kind, id)) continue;
+        if (typeof f.model === 'string' && f.model) { tuneSet(kind, id, 'model', f.model); n++; }   // модель — до size
+        for (const k in f) {
+          if (k === 'model' || typeof f[k] !== 'number' || !isFinite(f[k])) continue;
+          tuneSet(kind, id, k, f[k]); n++;
+        }
+      }
+    });
+    tuneRefresh();
+    broadcastModels();
+    stat.tuneN = (stat.tuneN || 0) + 1;
+    return { ok: 1, fields: n, ms: Date.now() - t0 };
+  }
+  // POST /dev/model: вариант модели/размер/тело одного персонажа (клиенты узнают таблицей 0x19 — без перезахода)
+  function devModelSet(o) {
+    o = o || {};
+    const kind = o.kind === 'hero' ? 'hero' : (o.kind === 'boss' ? 'boss' : 'mon');
+    const id = String(o.id || '');
+    if (!tuneDef(kind, id)) return { ok: 0, err: 'нет персонажа ' + kind + ':' + id };
+    if (typeof o.model === 'string' && o.model) tuneSet(kind, id, 'model', o.model);
+    if (o.size != null && isFinite(+o.size)) tuneSet(kind, id, 'size', o.size);
+    if (o.body != null && isFinite(+o.body)) tuneSet(kind, id, 'body', o.body);
+    tuneRefresh();
+    broadcastModels();
+    return { ok: 1, kind: kind, id: id, model: tuneField(kind, id, 'model'), size: tuneField(kind, id, 'size'),
+             body: tuneField(kind, id, 'body') };
+  }
+  // GET /dev/map: текущая карта шарда в формате v3 (чанки 32×32, спавны, старт)
+  function devMapJSON() {
+    const chunks = [];
+    for (const c of cdata.values()) {
+      if (!c.rle && !(c.objs && c.objs.length)) continue;
+      chunks.push([c.cx, c.cy, c.rle || '', c.objs || []]);
+    }
+    const sp = [];
+    for (let i = 0; i < (M.spawns || []).length; i++) { const s = M.spawns[i]; sp.push({ t: s.t, x: s.x, y: s.y, n: s.n || 1 }); }
+    return {
+      v: 3, name: M.name, w: W, h: H, chunks: chunks, spawns: sp,
+      boss: M.boss ? { t: M.boss.t, x: M.boss.x, y: M.boss.y } : null,
+      start: { x: M.start.x, y: M.start.y }
+    };
+  }
+  // POST /dev/map: применить карту v3 на живой шард — чанки (тайлы + объекты), спавны, старт;
+  // монстры пересоздаются по новым спавнам (клиенты получат 0x13/0x12), в зоне — обновлённые чанки 0x15.
+  // Герой в новых стенах НЕ телепортируется — просто не может пройти (kwMove проверяет walkAt).
+  function applyMap(json) {
+    if (!json || json.v !== 3 || !json.chunks) return { ok: 0, err: 'нужен формат карты v3' };
+    if ((json.w | 0) !== W || (json.h | 0) !== H) return { ok: 0, err: 'размер карты не совпадает с шардом (' + W + 'x' + H + ')' };
+    const t0 = Date.now();
+    cdata.clear();
+    const chs = json.chunks;
+    for (let i = 0; i < chs.length; i++) {
+      const c = chs[i];
+      if (!c || c.length < 2) continue;
+      const cx = c[0] | 0, cy = c[1] | 0;
+      if (cx < 0 || cy < 0 || cx >= CW || cy >= CH) continue;
+      cdata.set(cx * 4096 + cy, { cx: cx, cy: cy, rle: String(c[2] || ''), objs: Array.isArray(c[3]) ? c[3] : [], walk: null });
+    }
+    const sp = [];
+    for (let i = 0; i < (json.spawns || []).length; i++) {
+      const s = json.spawns[i];
+      if (s && M.monType[s.t] != null) sp.push({ t: s.t, x: +s.x || 0, y: +s.y || 0, n: Math.max(1, s.n | 0) || 1 });
+    }
+    M.spawns = sp;
+    if (json.start && isFinite(+json.start.x) && isFinite(+json.start.y)) M.start = { x: +json.start.x, y: +json.start.y };
+    M.boss = json.boss ? { t: json.boss.t, x: +json.boss.x || 0, y: +json.boss.y || 0 } : null;
+    M.chunks = chs;
+    for (let i = 0; i < mons.length; i++) if (ents.has(mons[i].id)) delEnt(mons[i]);   // старые сущности монстров
+    monAi.clear();
+    spawnMapMons();
+    for (const pl of players.values()) { pl.sentCh.clear(); pl.chcx = -1; pl.chcy = -1; }   // окно 0x15 заново
+    stat.mapN = (stat.mapN || 0) + 1;
+    return { ok: 1, chunks: cdata.size, spawns: sp.length, mons: monAi.count(), ms: Date.now() - t0 };
+  }
+
   function start() {
     if (timer) return;
     timer = setInterval(function () { step(K_DT); }, 1000 / K_TICK);
@@ -872,7 +1044,8 @@ function kingdomCreate(opt) {
     const ms = monAi.stats();
     const mu = process.memoryUsage();
     return {
-      map: opt.map || 'war', ver: MMOD.MMOD_VER || '', pid: process.pid, W: W, H: H, tick: tick, time: time, players: np, ents: ents.size,
+      map: opt.map || 'war', mapFile: M.fromFile ? 1 : 0, tuneN: stat.tuneN || 0, mapN: stat.mapN || 0,
+      ver: MMOD.MMOD_VER || '', pid: process.pid, W: W, H: H, tick: tick, time: time, players: np, ents: ents.size,
       chunks: cdata.size, tickAvg: arr.length ? sum / arr.length : 0,
       tickP95: arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * 0.95))] : 0,
       tickMax: arr.length ? arr[arr.length - 1] : 0,
@@ -893,7 +1066,9 @@ function kingdomCreate(opt) {
     join: join, step: step, start: start, stop: stop, stats: stats,
     onStep: function (cb) { hooks.push(cb); return function () { const i = hooks.indexOf(cb); if (i >= 0) hooks.splice(i, 1); }; },
     players: function () { return players; }, ents: function () { return ents; },
-    mon: monAi, walkAt: walkAt
+    mon: monAi, walkAt: walkAt,
+    devMapJSON: devMapJSON, applyMap: applyMap, devTuneSnap: devTuneSnap, devTuneApply: devTuneApply,
+    devModelSet: devModelSet, broadcastModels: broadcastModels, modelsList: modelsList
   };
 }
 

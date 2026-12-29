@@ -8,11 +8,11 @@
 const MMOD_PROTO = 1;
 // Версия шарда/клиента (один файл у обоих): шард шлёт её в приветствии 0x17 при входе, клиент показывает
 // предупреждение, если шард старее (например, на порту остался процесс со старым кодом — боя не будет).
-const MMOD_VER = '0.4.0';
+const MMOD_VER = '0.5.0';
 const MM = {
   INPUT: 0x01, ACT: 0x05,                                        // клиент -> сервер
   SELF: 0x10, DELTA: 0x11, SPAWN: 0x12, DESPAWN: 0x13, EVENT: 0x14,
-  CHUNK: 0x15, STATS: 0x16, CHAT: 0x17, SQUAD: 0x18               // сервер -> клиент
+  CHUNK: 0x15, STATS: 0x16, CHAT: 0x17, SQUAD: 0x18, MODELS: 0x19  // сервер -> клиент
 };
 const MM_POS_K = 4;                              // квант позиции: 1/4 тайла
 const MM_POS_MAX = 65535 / MM_POS_K;             // предел координаты в тайлах (~16 383)
@@ -399,6 +399,36 @@ function mmSquadUnpack(buf, out) {
   return out;
 }
 
+/* ---------- S→C 0x19: таблица моделей и размеров (dev-режим шарда) ---------- */
+// Записи: kind (0 герой / 1 монстр), ix (номер вида: clsIndex героя или MON_ORDER монстра), model (id модели),
+// size (×100) и body (×100). Клиент применяет таблицу к таблицам «Ролевой» (tuneSetVal) — смена модели без перезахода.
+function mmModelsPack(list, n) {
+  if (n == null) n = list.length;
+  mmWReset(MM.MODELS); mmWV(n);
+  for (let i = 0; i < n; i++) {
+    const e = list[i];
+    mmWU8(e.kind | 0); mmWU8(e.ix | 0); mmWStr(e.model || '');
+    mmWU16(mmCl(Math.round((e.size || 1) * 100), 0, 65535));
+    mmWU16(mmCl(Math.round((e.body || 1) * 100), 0, 65535));
+  }
+  return mmWOut();
+}
+function mmModelsUnpack(buf, out) {
+  if (!buf || buf[0] !== MM.MODELS) return null;
+  out = out || {};
+  mmR0(buf, 1);
+  out.type = buf[0];
+  const n = mmRV(), list = out.list || (out.list = []);
+  list.length = n;
+  for (let i = 0; i < n; i++) {
+    const e = list[i] || (list[i] = {});
+    e.kind = mmRU8(); e.ix = mmRU8(); e.model = mmRStr();
+    e.size = mmRU16() / 100; e.body = mmRU16() / 100;
+  }
+  out.n = n;
+  return out;
+}
+
 // ---- Node (сервер/тесты): те же функции через require ----
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
@@ -411,6 +441,7 @@ if (typeof module !== 'undefined' && module.exports) {
     mmSpawnPack: mmSpawnPack, mmSpawnUnpack: mmSpawnUnpack, mmDespawnPack: mmDespawnPack, mmDespawnUnpack: mmDespawnUnpack,
     mmEventPack: mmEventPack, mmEventUnpack: mmEventUnpack, mmChunkPack: mmChunkPack, mmChunkUnpack: mmChunkUnpack,
     mmStatsPack: mmStatsPack, mmStatsUnpack: mmStatsUnpack, mmChatPack: mmChatPack, mmChatUnpack: mmChatUnpack,
-    mmSquadPack: mmSquadPack, mmSquadUnpack: mmSquadUnpack
+    mmSquadPack: mmSquadPack, mmSquadUnpack: mmSquadUnpack,
+    mmModelsPack: mmModelsPack, mmModelsUnpack: mmModelsUnpack
   };
 }

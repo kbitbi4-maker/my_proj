@@ -1,0 +1,7 @@
+# сгенерированные кадры тестов (node test/render-frames.js)
+test/frames/
+# служебное IDE и ОС
+.vscode/
+Thumbs.db
+desktop.ini
+*.tmp

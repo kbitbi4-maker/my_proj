@@ -183,6 +183,8 @@ function aiCreate(opt) {
   }
   // Убить монстра (M8): таймер респавна, встаёт у спавн-точки, когда рядом никого; опыт/добычу даёт шард
   function kill(e, t) { e.dead = 1; e.aggro = 0; e.wind = 0; e.tpl = null; e.respawnT = t == null ? K_MON_RESPAWN : t; }
+  // Сброс всех монстров (dev-режим: спавны карты перечитаны — сущности монстров заводятся заново, kingdom.js)
+  function clear() { mons.length = 0; st.active = st.sim = st.dorm = 0; }
 
   // Тик ИИ (вызывается из kingdom.step до AOI, чтобы дельты 0x11 ушли с новой позицией)
   function step(dt, tick) {
@@ -202,7 +204,7 @@ function aiCreate(opt) {
   }
 
   return {
-    add: add, step: step, kill: kill, defOf: defOf,
+    add: add, step: step, kill: kill, clear: clear, defOf: defOf,
     count: function () { return mons.length; },
     list: function () { return mons; },
     table: function () { return defs; },

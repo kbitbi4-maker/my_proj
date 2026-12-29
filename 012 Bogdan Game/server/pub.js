@@ -81,7 +81,7 @@ const PUBFP = sshKeyFp(PUBKEY);
 const REG_URL = 'https://console.serveo.net/ssh/keys' + (PUBFP ? '?add=' + encodeURIComponent(PUBFP) : '');
 
 function shardStart() {
-  shard = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, stdio: 'inherit', env: process.env });
+  shard = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, stdio: 'inherit', env: Object.assign({}, process.env, { KM_DEV: '0' }) });   // туннель наружу — dev-API выключен
   shard.on('exit', function (c) {
     if (stopped) return;
     console.log('шард завершился (код ' + c + '), перезапуск через 2 с');

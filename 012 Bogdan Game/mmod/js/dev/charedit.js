@@ -1,12 +1,11 @@
-/* ===================== «РОЛЕВАЯ»: РЕДАКТОР ПЕРСОНАЖЕЙ ===================== */
-// Правит те же таблицы, что использует игра (HERO_CLASSES / MONSTERS / BOSSES): базовые статы,
-// урон, скорость, здоровье, награду; ВЫБОР МОДЕЛИ из вариантов (hero_warrior2.js -> 'warrior2') и её
-// РАЗМЕР (×, size — рост спрайта от эталона «герой 72 px») + ТЕЛО (×, body — хитбокс и радиус).
-// Показывает модель с анимацией (idle/walk/attack) и переключателями: анимация (ceAnimPrev/Next), ракурс
-// 4 направлений (ceDirPrev/Next, у моделей с кадрами _down/_up/_left/_right), пауза (клик по превью / Пробел);
-// «КАДРЫ» — экран-таблица «ракурсы × кадры анимации» (drawCharFrames, подсветка идущего кадра).
-// «СОХРАНИТЬ» — снимок в localStorage, «СБРОС» — к базовым,
-// «ФАЙЛ ↓ / КОПИР. ФАЙЛ / ЗАГРУЗИТЬ ФАЙЛ» — пресет rpg/js/preset.js (только ПК).
+/* ===================== MMO dev-режим: РЕДАКТОР ПЕРСОНАЖЕЙ И БАЛАНСА (mmod/js/dev/charedit.js) ===================== */
+// Dev-версия редактора персонажей «Ролевой»: правит те же таблицы (HERO_CLASSES / MONSTERS / BOSSES) —
+// базовые статы, урон, скорость, здоровье, награду; ВЫБОР МОДЕЛИ из вариантов и её РАЗМЕР (size) + ТЕЛО (body).
+// «ПРИМЕНИТЬ НА ШАРД» — снимок таблиц уходит на живой шард (POST /dev/tune): живым монстрам и героям
+// пересчитываются HP/статы, всем клиентам — 0x16 (статы) и 0x19 (модели), файл — server/data/tune.json.
+// Показывает модель с анимацией (idle/walk/attack) и переключателями: анимация, ракурс 4 направлений, пауза;
+// «КАДРЫ» — экран-таблица «ракурсы × кадры анимации»; «СРАВНЕНИЕ РОСТОВ» — все персонажи в одном масштабе.
+// Загружается лениво (mmoDevLoadScripts) — в обычной игре этот файл не подключается.
 const CE_ITEMS = (function () {
   const list = [];
   HERO_ORDER.forEach(function (id) { list.push({ kind: 'hero', id: id, name: HERO_CLASSES[id].name }); });
@@ -100,13 +99,10 @@ function ceAct(b) {
     rsfx.ui();
     return;
   }
-  if (a === 'ceSave') { tuneSave(); ce.msg = 'СОХРАНЕНО: НОВЫЕ ЧИСЛА ДЕЙСТВУЮТ В ИГРЕ'; ce.msgT = 3; rsfx.craft(); return; }
-  if (a === 'ceReset') { tuneReset(); ce.msg = 'СБРОШЕНО К БАЗОВЫМ ЗНАЧЕНИЯМ (ЧИСЛА, МОДЕЛИ, РАЗМЕРЫ)'; ce.msgT = 3; rsfx.craft(); return; }
+  if (a === 'ceSave') { mmoDevApplyTune(ce); return; }
+  if (a === 'ceReset') { tuneReset(); ce.msg = 'СБРОШЕНО К БАЗОВЫМ (ПРИМЕНИТЕ, ЧТОБЫ ОТПРАВИТЬ НА ШАРД)'; ce.msgT = 3.4; rsfx.craft(); return; }
   if (a === 'ceCopy') { copyText(JSON.stringify(tuneSnapshot())); ce.msg = 'JSON НАСТРОЕК СКОПИРОВАН В БУФЕР'; ce.msgT = 3; return; }
-  if (a === 'ceExport') { ceExport(); return; }
-  if (a === 'ceCopyFile') { ceCopyFile(); return; }
-  if (a === 'ceImport') { ceImport(); return; }
-  if (a === 'ceExit') { rg.state = 'title'; rsfx.ui(); return; }
+  if (a === 'ceExit') { rg.state = 'devmenu'; rsfx.ui(); return; }
 }
 function charEditClick(pt) {
   for (let i = rg.btns.length - 1; i >= 0; i--) {
@@ -215,15 +211,13 @@ function drawCharEdit(dt) {
     uiBtn(px + 462, fy, 24, 22, '−', 'ceDec', i, { size: 12 });
     uiBtn(px + 492, fy, 24, 22, '+', 'ceInc', i, { size: 12 });
   }
-  uiBtn(px + 14, py + ph - 60, 110, 22, 'СОХРАНИТЬ', 'ceSave', null, { size: 9 });
-  uiBtn(px + 130, py + ph - 60, 70, 22, 'СБРОС', 'ceReset', null, { size: 9 });
-  uiBtn(px + 206, py + ph - 60, 170, 22, 'СРАВНЕНИЕ РОСТОВ', 'ceCmp', null, { size: 8 });
-  uiBtn(px + 384, py + ph - 60, 96, 22, 'КАДРЫ', 'ceFrames', null, { size: 9 });
-  uiBtn(px + pw - 90, py + ph - 60, 80, 22, 'ЗАКРЫТЬ', 'ceExit', null, { size: 9 });
-  uiBtn(px + 14, py + ph - 30, 130, 22, 'КОПИРОВАТЬ JSON', 'ceCopy', null, { size: 8 });
-  uiBtn(px + 150, py + ph - 30, 96, 22, 'ФАЙЛ ↓', 'ceExport', null, { size: 8 });
-  uiBtn(px + 252, py + ph - 30, 110, 22, 'КОПИР. ФАЙЛ', 'ceCopyFile', null, { size: 8 });
-  uiBtn(px + 368, py + ph - 30, 124, 22, 'ЗАГРУЗИТЬ ФАЙЛ', 'ceImport', null, { size: 8 });
+  uiBtn(px + 14, py + ph - 60, 170, 22, '▶ ПРИМЕНИТЬ НА ШАРД', 'ceSave', null, { size: 9 });
+  uiBtn(px + 190, py + ph - 60, 70, 22, 'СБРОС', 'ceReset', null, { size: 9 });
+  uiBtn(px + 266, py + ph - 60, 130, 22, 'СРАВНЕНИЕ РОСТОВ', 'ceCmp', null, { size: 8 });
+  uiBtn(px + 402, py + ph - 60, 80, 22, 'КАДРЫ', 'ceFrames', null, { size: 9 });
+  uiBtn(px + pw - 90, py + ph - 60, 80, 22, 'НАЗАД', 'ceExit', null, { size: 9 });
+  uiBtn(px + 14, py + ph - 30, 150, 22, 'КОПИРОВАТЬ JSON', 'ceCopy', null, { size: 8 });
+  text('файл таблиц шарда: server/data/tune.json', px + pw - 14, py + ph - 24, 8, '#7f95ae', 'right');
   if (ce.msgT > 0 && ce.msg) text(ce.msg, RW / 2, 15, 12, '#ffe66a', 'center');
 }
 
@@ -350,72 +344,3 @@ function drawCharFrames() {
     ' · ' + bx.w + 'x' + bx.h + ' px (size ' + (md.size || 1) + ')', px + pw - 14, by + 7, 8, '#8fa2b6', 'right');
   if (ce.msgT > 0 && ce.msg) text(ce.msg, RW / 2, 8, 11, '#ffe66a', 'center');
 }
-
-// ---- Файл-пресет редактора: rpg/js/preset.js (положить в проект и залить на GitHub) ----
-function cePresetJS() {
-  const json = JSON.stringify(tuneSnapshot());
-  return '/* ===================== «РОЛЕВАЯ»: ПРЕСЕТ РЕДАКТОРА ПЕРСОНАЖЕЙ ===================== */\n' +
-    '// Файл сгенерирован редактором персонажей «Ролевой»: замените им rpg/js/preset.js и залейте на GitHub.\n' +
-    '// Новые модели (hero_warrior2.js и т.п.) подключаются в rpg/index.html: <script src="models/hero_warrior2.js">.\n' +
-    '// В снимке: числа персонажей, выбранная модель (model), размер (size) и тело (body).\n' +
-    'tuneApply(' + json + ');\n';
-}
-// Разбор файла пресета: 'tuneApply({...});' или чистый JSON снимка
-function ceParsePresetText(txt) {
-  const s = String(txt);
-  try { const j = JSON.parse(s); if (j && (j.hero || j.mon || j.boss)) return j; } catch (e) { /* не чистый JSON */ }
-  const i = s.indexOf('tuneApply(');
-  if (i >= 0) {
-    const j = s.indexOf(');', i);
-    if (j > i) {
-      try { const o = JSON.parse(s.slice(i + 10, j)); if (o) return o; } catch (e) { /* не наш файл */ }
-    }
-  }
-  return null;
-}
-// СКАЧАТЬ ФАЙЛ (ПК): preset.js с настройками редактора (копия ещё и в буфер)
-function ceExport() {
-  if (!edIsPc()) { ce.msg = 'ФАЙЛЫ ПРЕСЕТА — ТОЛЬКО С ПК'; ce.msgT = 2.5; return; }
-  const txt = cePresetJS();
-  copyText(txt);
-  try {
-    if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL && document.body) {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([txt], { type: 'text/javascript' }));
-      a.download = 'preset.js';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    }
-  } catch (e) { /* файл не критичен: остаётся буфер */ }
-  ce.msg = 'PRESET.JS СКАЧАН И СКОПИРОВАН — ЗАМЕНИТЕ rpg/js/preset.js И ЗАЛЕЙТЕ НА GITHUB';
-  ce.msgT = 4;
-}
-// КОПИРОВАТЬ ФАЙЛ (ПК): только в буфер — вставить в rpg/js/preset.js
-function ceCopyFile() {
-  if (!edIsPc()) { ce.msg = 'ФАЙЛЫ ПРЕСЕТА — ТОЛЬКО С ПК'; ce.msgT = 2.5; return; }
-  copyText(cePresetJS());
-  ce.msg = 'ФАЙЛ ПРЕСЕТА СКОПИРОВАН — ВСТАВЬТЕ В rpg/js/preset.js';
-  ce.msgT = 3.6;
-}
-// ИМПОРТ (ПК): выбор файла пресета .js/.json (<input id="rpgImport"> в rpg/index.html)
-function ceImport() {
-  if (!edIsPc()) { ce.msg = 'ФАЙЛЫ ПРЕСЕТА — ТОЛЬКО С ПК'; ce.msgT = 2.5; return; }
-  let inp = null;
-  try { inp = document.getElementById('rpgImport'); } catch (e) { inp = null; }
-  if (!inp) { ce.msg = 'ИМПОРТ НЕДОСТУПЕН В ЭТОМ ОКРУЖЕНИИ'; ce.msgT = 2.5; return; }
-  inp.value = '';
-  inp.onchange = function () {
-    const f = inp.files && inp.files[0];
-    if (!f) return;
-    const rd = new FileReader();
-    rd.onload = function () {
-      const snap = ceParsePresetText(String(rd.result));
-      if (snap) { tuneApply(snap); ce.msg = 'ПРЕСЕТ ЗАГРУЖЕН: ЧИСЛА, МОДЕЛИ И РАЗМЕРЫ ПРИМЕНЕНЫ'; ce.msgT = 3.4; rsfx.craft(); }
-      else { ce.msg = 'ЭТО НЕ ФАЙЛ ПРЕСЕТА (НУЖЕН preset.js ИЛИ .json)'; ce.msgT = 3; }
-    };
-    rd.readAsText(f);
-  };
-  inp.click();
-}
-

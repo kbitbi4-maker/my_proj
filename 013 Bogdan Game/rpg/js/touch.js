@@ -1,26 +1,43 @@
 /* ===================== «РОЛЕВАЯ»: СЕНСОРНОЕ УПРАВЛЕНИЕ (телефоны, планшеты) ===================== */
 // Экранные контролы в логических 800x450 (поверх боя, в панелях скрыты):
-//   слева — джойстик БЕГА (аналоговый: вектор -> playerMoveVec),
-//   справа — джойстик ПРИЦЕЛА/АТАКИ (направление -> aimDir; удержание = автоатака в эту сторону),
-//   кнопки Q/E (умения, удержание), F (действие), II (пауза).
+//   слева — джойстик БЕГА (направление -> playerMoveVec; скорость ВСЕГДА максимальная),
+//   вокруг него по кругу — 8 круглых кнопок: Q/E/R (умения, удержание), УД (удар = автоатака),
+//     F (действие), СМ (сменить ведомого), УМ (панель умений), II (меню: пауза/кузница/герой/квесты),
+//   справа — джойстик ПРИЦЕЛА/АТАКИ (направление -> aimDir; удержание = автоатака в эту сторону).
 // Касания обрабатываются по pointerId (мультитач): см. rpgPointerDown/Move/Up в game.js.
 const RTOUCH = {
-  mv:  { x: 108, y: 338, r: 66 },       // джойстик бега (слева)
+  mv:  { x: 124, y: 322, r: 56 },       // джойстик бега (слева)
   aim: { x: 694, y: 322, r: 58 },       // джойстик прицела и атаки (справа)
-  btns: [
-    { id: 'pause', x: 566, y: 252, w: 58, h: 32, label: 'II' },
-    { id: 'q',     x: 566, y: 288, w: 58, h: 36, label: 'Q' },
-    { id: 'e',     x: 566, y: 328, w: 58, h: 36, label: 'E' },
-    { id: 'f',     x: 566, y: 368, w: 58, h: 36, label: 'F' }
-  ]
+  ring: 92,                             // радиус круга кнопок вокруг джойстика бега
+  br: 18,                               // радиус круглой кнопки
+  btns: []                              // 8 кнопок по кругу (заполняется ниже)
 };
+// Кнопки вокруг джойстика бега: угол в градусах (0 — вправо, 90 — вниз, -90 — вверх)
+(function () {
+  const defs = [
+    { id: 'q', label: 'Q', ang: -90 },
+    { id: 'e', label: 'E', ang: -45 },
+    { id: 'r', label: 'R', ang: 0 },
+    { id: 'atk', label: 'УД', ang: 45 },
+    { id: 'f', label: 'F', ang: 90 },
+    { id: 'tab', label: 'СМ', ang: 135 },
+    { id: 't', label: 'УМ', ang: 180 },
+    { id: 'pause', label: 'II', ang: 225 }
+  ];
+  for (let i = 0; i < defs.length; i++) {
+    const d = defs[i], a = d.ang * Math.PI / 180;
+    RTOUCH.btns.push({ id: d.id, label: d.label,
+      x: Math.round(RTOUCH.mv.x + Math.cos(a) * RTOUCH.ring),
+      y: Math.round(RTOUCH.mv.y + Math.sin(a) * RTOUCH.ring), r: RTOUCH.br });
+  }
+})();
 
 function rpgTouchReset() {
   const t = rg.touch;
   t.ptrs = {};
   t.mv.x = 0; t.mv.y = 0;
   t.aim.x = 0; t.aim.y = 0;
-  t.aimActive = false; t.atk = false; t.q = false; t.e = false;
+  t.aimActive = false; t.atk = false; t.atkBtn = false; t.q = false; t.e = false; t.r = false;
 }
 // Вектор джойстика из точки касания (pt) относительно базы; мёртвая зона 14%
 function touchVec(base, pt, out) {
@@ -42,6 +59,8 @@ function touchBtnState(id) {
   const t = rg.touch;
   if (id === 'q') return t.q;
   if (id === 'e') return t.e;
+  if (id === 'r') return t.r;
+  if (id === 'atk') return t.atkBtn;
   for (const pid in t.ptrs) { const r = t.ptrs[pid]; if (r.ctrl === 'btn' && r.id === id) return true; }
   return false;
 }
@@ -49,9 +68,13 @@ function touchBtnAct(id, down) {
   const t = rg.touch;
   if (id === 'q') { t.q = down; return; }
   if (id === 'e') { t.e = down; return; }
+  if (id === 'r') { t.r = down; return; }
+  if (id === 'atk') { t.atkBtn = down; return; }
   if (!down) return;
   if (id === 'pause') { rg.menu = 'pause'; rsfx.ui(); }
   else if (id === 'f') onKeyDownRpg('KeyF');
+  else if (id === 'tab') onKeyDownRpg('Tab');
+  else if (id === 't') onKeyDownRpg('KeyT');
 }
 // Нажатие пальцем в бою: попали в контрол — забираем указатель (true), иначе — обычный тап по миру
 function rpgTouchDown(id, pt) {
@@ -59,13 +82,13 @@ function rpgTouchDown(id, pt) {
   const t = rg.touch;
   for (let i = 0; i < RTOUCH.btns.length; i++) {
     const b = RTOUCH.btns[i];
-    if (pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
+    if (Math.hypot(pt.x - b.x, pt.y - b.y) <= b.r + 7) {
       t.ptrs[id] = { ctrl: 'btn', id: b.id };
       touchBtnAct(b.id, true);
       return true;
     }
   }
-  if (Math.hypot(pt.x - RTOUCH.mv.x, pt.y - RTOUCH.mv.y) <= RTOUCH.mv.r + 28) {
+  if (Math.hypot(pt.x - RTOUCH.mv.x, pt.y - RTOUCH.mv.y) <= RTOUCH.mv.r + 14) {
     t.ptrs[id] = { ctrl: 'mv' };
     touchStickUpdate('mv', pt);
     return true;
@@ -104,7 +127,7 @@ function touchRound(x, y, w, h, r) {
   ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
   ctx.closePath();
 }
-function drawTouchStick(base, vec, col, label, active) {
+function drawTouchStick(base, vec, col, label, active, labelBelow) {
   ctx.globalAlpha = 0.8;
   ctx.fillStyle = 'rgba(10,16,24,0.34)';
   ctx.beginPath(); ctx.arc(base.x, base.y, base.r, 0, Math.PI * 2); ctx.fill();
@@ -127,33 +150,33 @@ function drawTouchStick(base, vec, col, label, active) {
   ctx.fillStyle = 'rgba(10,16,24,0.6)';
   ctx.beginPath(); ctx.arc(kx, ky, base.r * 0.16, 0, Math.PI * 2); ctx.fill();
   ctx.globalAlpha = 1;
-  text(label, base.x, base.y - base.r - 15, 9, '#9fb3c8', 'center');
+  text(label, base.x, labelBelow ? base.y + base.r + 4 : base.y - base.r - 15, 9, '#9fb3c8', 'center');
 }
 function drawTouchUI() {
   if (!rg.touch.on || rg.state !== 'play' || rg.menu) return;
   const t = rg.touch, lead = rg.heroes[rg.leader];
-  const sk = lead && lead.def;
-  drawTouchStick(RTOUCH.mv, t.mv, '#8fb8e8', 'БЕГ', t.mv.x !== 0 || t.mv.y !== 0);
+  drawTouchStick(RTOUCH.mv, t.mv, '#8fb8e8', 'БЕГ', t.mv.x !== 0 || t.mv.y !== 0, true);
   drawTouchStick(RTOUCH.aim, t.aim, '#ffd24a', 'ПРИЦЕЛ / АТАКА', t.aimActive || t.atk);
   for (let i = 0; i < RTOUCH.btns.length; i++) {
-    const b = RTOUCH.btns[i];
-    const down = touchBtnState(b.id);
+    const b = RTOUCH.btns[i], down = touchBtnState(b.id);
+    const isAb = b.id === 'q' || b.id === 'e' || b.id === 'r';
     ctx.fillStyle = down ? 'rgba(64,92,124,0.88)' : 'rgba(13,20,30,0.68)';
-    touchRound(b.x, b.y, b.w, b.h, 8); ctx.fill();
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
     let sc = '#3a4e63';
-    if (b.id === 'q' || b.id === 'e') {
+    if (isAb) {
       const s = lead && typeof heroSkill === 'function' ? heroSkill(lead, b.id) : null;
       const cd = lead ? (lead.cd[b.id] || 0) : 0;
       sc = !s ? '#2a3440' : (cd > 0 ? '#3a4a5c' : (s.mp && lead.mp < s.mp ? '#6a3a3a' : '#7fa8d8'));
     } else if (down) sc = '#ffe66a';
     ctx.strokeStyle = sc;
     ctx.lineWidth = 2;
-    touchRound(b.x, b.y, b.w, b.h, 8); ctx.stroke();
-    text(b.label, b.x + b.w / 2, b.y + Math.round(b.h / 2) - 7, 13, down ? '#ffe66a' : '#dfe9f2', 'center');
-    if ((b.id === 'q' || b.id === 'e') && lead && lead.cd[b.id] > 0) {
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.stroke();
+    if (isAb && lead && lead.cd[b.id] > 0) {                  // перезарядка умения: затемнение и секунды
       ctx.fillStyle = 'rgba(6,10,14,0.55)';
-      touchRound(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 6); ctx.fill();
-      text(lead.cd[b.id].toFixed(1), b.x + b.w / 2, b.y + 9, 11, '#ffe66a', 'center');
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r - 2, 0, Math.PI * 2); ctx.fill();
+      text(lead.cd[b.id].toFixed(1), b.x, b.y - 6, 10, '#ffe66a', 'center');
+    } else {
+      text(b.label, b.x, b.y - 6, b.label.length > 1 ? 10 : 12, down ? '#ffe66a' : '#dfe9f2', 'center');
     }
   }
 }

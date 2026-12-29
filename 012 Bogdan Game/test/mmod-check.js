@@ -6,8 +6,18 @@
  */
 'use strict';
 const vm = require('vm');
-const rpg = require('./rpg-check.js');            // поднимает песочницу «Ролевой» (проверки не запускает)
-const S = rpg.sandbox, D = rpg.D;
+const fs = require('fs');
+const path = require('path');
+const rpgMap = require('../server/rpg-map.js');
+// Песочница библиотеки «Ролевой» (та же, что у шарда: common util/sprite/audio + rpg/lib-list.js) + протокол
+const S = rpgMap.rpgSandbox();
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'common', 'mmod-bin.js'), 'utf8'), S, { filename: 'mmod-bin.js' });
+const D = vm.runInContext('({ mapToJSON: mapToJSON, RPG_PROPS: RPG_PROPS })', S);   // что нужно от библиотеки «Ролевой»
+const rpg = { sandbox: S, D: S, failed: 0 };
+rpg.ok = function (cond, msg) {
+  if (cond) console.log('  [OK]   ' + msg);
+  else { console.log('  [FAIL] ' + msg); rpg.failed++; }
+};
 const ok = rpg.ok;
 const hr = () => Number(process.hrtime.bigint()) / 1e6;
 

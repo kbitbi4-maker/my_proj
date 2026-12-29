@@ -2,7 +2,7 @@
 // Вид и управление — как в Diablo 3: изометрия 2:1 (ромб тайла 64x32), камера под фиксированным
 // углом (не вращается), глубина — сортировка по экранной Y. Мир = сетка тайлов + объекты + спавны.
 // Модели (спрайты) лежат отдельными файлами в rpg/models/: каждый файл зовёт RPGModel / RPGTile / RPGProp.
-const RPG_VERSION = '1.19.2';
+const RPG_VERSION = '1.19.3';
 const TW = 64, TH = 32;                        // проекция тайла 2:1 (ширина/высота ромба)
 const RPG_PIX = 2;                             // масштаб ASCII-моделей по умолчанию
 const RPG_ZOOM = 0.5;                          // отдаление камеры: мир рисуется в половину пикселя
@@ -244,3 +244,46 @@ const rsfx = {
   boss:    function () { AudioCore.tone(80, 0.7, 'sawtooth', 0.07, 40); AudioCore.noise(0.5, 0.05, 300); },
   alert:   function () { AudioCore.tone(700, 0.05, 'square', 0.03, 520); AudioCore.tone(700, 0.05, 'square', 0.025, 520); }
 };
+
+// ---- БАЗОВЫЕ ЭЛЕМЕНТЫ ИНТЕРФЕЙСА «РОЛЕВОЙ» (общие для офлайн-игры и dev-редакторов MMO-клиента) ----
+// Кнопки рисуются в экранных 800x450 и складываются в rg.btns (хозяин состояния — игра или dev-режим MMO);
+// курсор мыши — rg.mouse, часы анимаций — rg.t. Клик ищет кнопку в rg.btns и зовёт uiAct({act, data}).
+function uiBtn(x, y, w, h, label, act, data, opts) {
+  opts = opts || {};
+  const m = rg.mouse;
+  const hov = !opts.dis && m.x >= x && m.x <= x + w && m.y >= y && m.y <= y + h;
+  ctx.fillStyle = opts.dis ? 'rgba(18,24,32,0.9)' : (hov ? '#2a3d52' : (opts.sel ? '#31465e' : '#16222f'));
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = opts.dis ? '#2a3038' : (hov ? '#ffe66a' : (opts.sel ? '#ffd24a' : '#3a4e63'));
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+  text(label, x + w / 2, y + Math.round((h - (opts.size || 11)) / 2) - 1, opts.size || 11,
+    opts.dis ? '#55606c' : (hov ? '#ffe66a' : '#dfe9f2'), 'center', false);
+  rg.btns.push({ x: x, y: y, w: w, h: h, act: act, data: data });
+  return hov;
+}
+function panelBox(x, y, w, h, title) {
+  ctx.fillStyle = 'rgba(8,12,18,0.94)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#3a4e63';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+  if (title) {
+    ctx.fillStyle = 'rgba(35,48,63,0.92)';
+    ctx.fillRect(x + 3, y + 3, w - 6, 22);
+    text(title, x + w / 2, y + 7, 12, '#ffe66a', 'center', false);
+  }
+}
+// Клик-зона без отрисовки (карточки, строки списков)
+function uiHot(x, y, w, h, act, data) { rg.btns.push({ x: x, y: y, w: w, h: h, act: act, data: data }); }
+function drawBackdrop(a) {
+  ctx.fillStyle = 'rgba(4,7,10,' + (a === undefined ? 0.72 : a) + ')';
+  ctx.fillRect(0, 0, RW, RH);
+}
+function drawEmbers() {
+  for (let i = 0; i < 70; i++) {
+    const x = Math.floor(rpgHash(i, 1, 5) * RW), y = Math.floor((rpgHash(i, 2, 6) * RH + rg.t * (10 + (i % 5) * 6)) % RH);
+    ctx.fillStyle = i % 4 ? '#131e29' : '#2a1a16';
+    ctx.fillRect(x, y, 2, 2);
+  }
+}

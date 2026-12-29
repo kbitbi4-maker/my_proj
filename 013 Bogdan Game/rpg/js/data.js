@@ -22,11 +22,11 @@ const HERO_CLASSES = {
   warrior: {
     id: 'warrior', name: 'ВОИН', model: 'warrior', role: 'БЛИЖНИЙ БОЙ',
     desc: 'Щит и меч: крепкий, рубит в упор, рывком догоняет врага. Умеет «УКРЕПЛЕНИЕ» и боевые кличи (баффы). Получает на 15% меньше урона.',
-    dmg: 9, mag: 0, speed: 5.8, range: 1.35, armorMul: 0.85,
+    dmg: 9, mag: 0, speed: 5.8, range: 1.55, armorMul: 0.85,
     base: { str: 9, dex: 5, int: 3, vit: 9 }, grow: { str: 2, dex: 1, int: 0, vit: 1 },
-    basic: { kind: 'melee', mult: 1.0, cd: 0.55, arc: 1.15, range: 1.35 },
+    basic: { kind: 'melee', mult: 1.0, cd: 0.55, arc: 1.55, range: 1.55 },
     abilities: [
-      { id: 'cleave', name: 'РАССЕКАЮЩИЙ', kind: 'cleave', mult: 1.5, cd: 4.0, mp: 8, range: 1.95, arc: 1.7, targets: 4,
+      { id: 'cleave', name: 'РАССЕКАЮЩИЙ', kind: 'cleave', mult: 1.0, cd: 2.0, mp: 8, range: 2.4, arc: 2.2, targets: 4,
         desc: 'Широкий удар по всем врагам перед собой.' },
       { id: 'dash', name: 'РЫВОК', kind: 'dash', mult: 1.8, cd: 7.0, mp: 10, range: 4.6,
         desc: 'Рывок к цели, удар по всем на пути.' },
@@ -170,27 +170,35 @@ const MONSTERS = {
   necromancer: { name: 'НЕКРОМАНТ', model: 'necromancer', hp: 46, dmg: 9, speed: 2.6, range: 6.0, kind: 'ranged',
                 atkCd: 2.2, windup: 0.5, proj: 'dark', pspeed: 11, keep: 4.8, xp: 30, gold: 14,
                 loot: { bone: 2, essence: 2, crystal: 1 }, undead: true,
-                raise: { types: ['zombie', 'skeleton'], cd: 7.0, n: 1, cap: 5, range: 7.5 } }
+                raise: { types: ['zombie', 'skeleton'], cd: 7.0, n: 1, cap: 5, range: 7.5 } },
+  // ВОЙСКА ТОРГАРДА (вражеское королевство): стандартные модели воина и лучника в СИНЕЙ расцветке
+  warSword:   { name: 'МЕЧНИК ТОРГАРДА', model: 'blueSword', hp: 34, dmg: 9, speed: 4.6, range: 1.3, kind: 'melee',
+                atkCd: 1.1, windup: 0.3, xp: 18, gold: 9, loot: { iron: 1, hide: 1 } },
+  warArcher:  { name: 'ЛУЧНИК ТОРГАРДА', model: 'blueArcher', hp: 26, dmg: 8, speed: 4.2, range: 6.0, kind: 'ranged',
+                atkCd: 1.8, windup: 0.4, proj: 'arrow', pspeed: 13, keep: 4.4, xp: 20, gold: 9, loot: { hide: 1 } }
 };
-const MON_ORDER = ['zombie', 'skeleton', 'skelArcher', 'ghoul', 'imp', 'demon', 'spider', 'bat', 'cultist', 'ogre', 'necromancer'];
+const MON_ORDER = ['zombie', 'skeleton', 'skelArcher', 'ghoul', 'imp', 'demon', 'spider', 'bat', 'cultist', 'ogre', 'necromancer',
+                   'warSword', 'warArcher'];
 
 // ---- Боссы. Фаза 2 (ниже 50% HP) — ярость: быстрее, чаще призыв (summon — вид монстра, summonName — подпись).
+// body — множитель «ТЕЛО (×)» (хитбокс и радиус от размера спрайта, core.js: rpgHitR/rpgBodyR): босс крупный,
+// поэтому у него хитбокс больше расчётного «по спрайту» — по нему проще попасть, и достаёт он дальше.
 // madKing — двор замка (главная карта и первый уровень); graveLord — склеп «Дуги могил»;
 // spiderQueen — логово «Лесного кольца»; flameDuke — «Пепельная арена». ----
 const BOSSES = {
-  madKing: { name: 'БЕЗУМНЫЙ КОРОЛЬ', model: 'madKing', hp: 560, dmg: 18, speed: 3.4, range: 1.9, kind: 'boss',
+  madKing: { name: 'БЕЗУМНЫЙ КОРОЛЬ', model: 'madKing', hp: 560, dmg: 18, speed: 3.4, range: 1.9, kind: 'boss', body: 1.2,
              atkCd: 1.7, windup: 0.55, slamCd: 6.0, slamR: 2.3, summonCd: 13, chargeCd: 9,
              summon: 'skeleton', summonName: 'СКЕЛЕТОВ',
              xp: 260, gold: 160, loot: { crystal: 4, essence: 4, iron: 4 } },
-  graveLord: { name: 'ВЛАДЫКА МОГИЛ', model: 'graveLord', hp: 480, dmg: 16, speed: 3.2, range: 1.9, kind: 'boss',
+  graveLord: { name: 'ВЛАДЫКА МОГИЛ', model: 'graveLord', hp: 480, dmg: 16, speed: 3.2, range: 1.9, kind: 'boss', body: 1.2,
              atkCd: 1.6, windup: 0.5, slamCd: 5.2, slamR: 2.4, summonCd: 11, chargeCd: 10,
              summon: 'zombie', summonName: 'ЗОМБИ',
              xp: 220, gold: 140, loot: { bone: 6, iron: 3, essence: 4 } },
-  spiderQueen: { name: 'ПАУЧЬЯ МАТКА', model: 'spiderQueen', hp: 430, dmg: 14, speed: 4.6, range: 1.7, kind: 'boss',
+  spiderQueen: { name: 'ПАУЧЬЯ МАТКА', model: 'spiderQueen', hp: 430, dmg: 14, speed: 4.6, range: 1.7, kind: 'boss', body: 1.2,
              atkCd: 1.2, windup: 0.36, slamCd: 4.6, slamR: 2.2, summonCd: 8, chargeCd: 7,
              summon: 'spider', summonName: 'ПАУКОВ',
              xp: 200, gold: 130, loot: { hide: 6, essence: 3, crystal: 2 } },
-  flameDuke: { name: 'ПЛАМЕННЫЙ ГЕРЦОГ', model: 'flameDuke', hp: 660, dmg: 20, speed: 3.6, range: 2.0, kind: 'boss',
+  flameDuke: { name: 'ПЛАМЕННЫЙ ГЕРЦОГ', model: 'flameDuke', hp: 660, dmg: 20, speed: 3.6, range: 2.0, kind: 'boss', body: 1.2,
              atkCd: 1.7, windup: 0.55, slamCd: 5.6, slamR: 2.6, summonCd: 13, chargeCd: 8,
              summon: 'imp', summonName: 'БЕСОВ',
              xp: 280, gold: 180, loot: { crystal: 5, essence: 5, iron: 4 } }
@@ -269,11 +277,13 @@ const RPG_PROGRESS = { xpBase: 55, xpPerLevel: 45, points: 3, hpPerLevel: 8, mpP
 
 
 // ===================== ТЮНИНГ ИЗ «РЕДАКТОРА ПЕРСОНАЖЕЙ» =====================
-// Редактор правит те же таблицы (HERO_CLASSES / MONSTERS / BOSSES) и сохраняет снимок в localStorage;
-// «СБРОС» возвращает значения из RPG_DEFAULTS (снимок, снятый при загрузке data.js).
+// Редактор правит те же таблицы (HERO_CLASSES / MONSTERS / BOSSES), выбор модели (поле model) и её размер
+// (size — на модели, см. core.js) и сохраняет снимок в localStorage / файл-пресет (rpg/js/preset.js);
+// «СБРОС» возвращает значения из RPG_DEFAULTS (снимок базовых значений, снимается сразу после загрузки таблиц).
 const RPG_TUNE_KEY = 'rpg3_tuning';
-const RPG_DEFAULTS = JSON.parse(JSON.stringify({ hero: HERO_CLASSES, mon: MONSTERS, boss: BOSSES }));
-// Поля, доступные в редакторе: для героя и для монстра/босса
+// Поля, доступные в редакторе: для героя и для монстра/босса.
+// size — множитель отрисовки модели («РАЗМЕР»), body — множитель хитбокса/радиуса («ТЕЛО»), оба в тайлах-условиях.
+// Выбор модели (model) — не число: пикер в редакторе, в снимок пишется отдельно (tuneSnapshot/tuneApply).
 const TUNE_FIELDS = {
   hero: [
     { k: 'dmg', label: 'УРОН (ФИЗ.)', step: 1, min: 0 },
@@ -284,7 +294,9 @@ const TUNE_FIELDS = {
     { k: 'dex', label: 'ЛОВКОСТЬ (БАЗА)', step: 1, min: 1 },
     { k: 'int', label: 'ИНТЕЛЛЕКТ (БАЗА)', step: 1, min: 1 },
     { k: 'vit', label: 'ЖИВУЧЕСТЬ (БАЗА)', step: 1, min: 1 },
-    { k: 'cd', label: 'ПЕРЕЗАРЯДКА АТАКИ', step: 0.05, min: 0.1 }
+    { k: 'cd', label: 'ПЕРЕЗАРЯДКА АТАКИ', step: 0.05, min: 0.1 },
+    { k: 'size', label: 'РАЗМЕР (×)', step: 0.05, min: 0.5, max: 2.5 },
+    { k: 'body', label: 'ТЕЛО (×)', step: 0.05, min: 0.4, max: 3 }
   ],
   mon: [
     { k: 'hp', label: 'ЗДОРОВЬЕ', step: 5, min: 1 },
@@ -293,7 +305,9 @@ const TUNE_FIELDS = {
     { k: 'range', label: 'РАДИУС АТАКИ', step: 0.1, min: 0.5 },
     { k: 'atkCd', label: 'ПЕРЕЗАРЯДКА АТАКИ', step: 0.1, min: 0.2 },
     { k: 'xp', label: 'ОПЫТ ЗА УБИЙСТВО', step: 1, min: 0 },
-    { k: 'gold', label: 'ЗОЛОТО', step: 1, min: 0 }
+    { k: 'gold', label: 'ЗОЛОТО', step: 1, min: 0 },
+    { k: 'size', label: 'РАЗМЕР (×)', step: 0.05, min: 0.5, max: 2.5 },
+    { k: 'body', label: 'ТЕЛО (×)', step: 0.05, min: 0.4, max: 3 }
   ]
 };
 function tuneTable(kind, id) {
@@ -306,6 +320,9 @@ function tuneGetVal(kind, id, k) {
   if (!t) return 0;
   if (k === 'cd') return (t.basic && t.basic.cd) || 0;
   if (k === 'str' || k === 'dex' || k === 'int' || k === 'vit') return t.base[k];
+  if (k === 'model') return t.model;
+  if (k === 'size') { const m = RPG_MODELS[t.model]; return (m && m.size) || 1; }
+  if (k === 'body') return t.body == null ? 1 : t.body;
   return t[k];
 }
 function tuneSetVal(kind, id, k, v) {
@@ -313,32 +330,59 @@ function tuneSetVal(kind, id, k, v) {
   if (!t) return;
   if (k === 'cd') { t.basic.cd = v; return; }
   if (k === 'str' || k === 'dex' || k === 'int' || k === 'vit') { t.base[k] = v; return; }
+  if (k === 'model') {                                  // вариант модели того же вида (hero/mon/boss)
+    const m = RPG_MODELS[v];
+    if (m && m.kind === kind) t.model = v;
+    return;
+  }
+  if (k === 'size') {                                   // размер — на модели (множитель отрисовки)
+    const m = RPG_MODELS[t.model];
+    if (m) { m.size = Math.round(clamp(v, 0.2, 4) * 100) / 100; if (m.size === 1) delete m.size; }
+    return;
+  }
+  if (k === 'body') { t.body = Math.round(clamp(v, 0.2, 5) * 100) / 100; if (t.body === 1) delete t.body; return; }
   t[k] = v;
 }
-// Снимок изменяемых полей всех героев и монстров
+// Снимок изменяемых полей всех героев и монстров (числа + выбранная модель)
 function tuneSnapshot() {
   const snap = { hero: {}, mon: {}, boss: {} };
   HERO_ORDER.forEach(function (id) {
     snap.hero[id] = {};
     TUNE_FIELDS.hero.forEach(function (f) { snap.hero[id][f.k] = tuneGetVal('hero', id, f.k); });
+    snap.hero[id].model = tuneGetVal('hero', id, 'model');
   });
   MON_ORDER.forEach(function (id) {
     snap.mon[id] = {};
     TUNE_FIELDS.mon.forEach(function (f) { snap.mon[id][f.k] = tuneGetVal('mon', id, f.k); });
+    snap.mon[id].model = tuneGetVal('mon', id, 'model');
   });
   Object.keys(BOSSES).forEach(function (id) {
     snap.boss[id] = {};
     TUNE_FIELDS.mon.forEach(function (f) { snap.boss[id][f.k] = tuneGetVal('boss', id, f.k); });
+    snap.boss[id].model = tuneGetVal('boss', id, 'model');
   });
   return snap;
 }
+// Базовые значения (снимок при загрузке): «СБРОС» возвращает и числа, и выбранные модели, и размеры
+const RPG_DEFAULTS = tuneSnapshot();
 function tuneApply(snap) {
   if (!snap) return;
+  // сначала МОДЕЛЬ (от неё зависит, куда писать size), затем числа
+  ['hero', 'mon', 'boss'].forEach(function (kind) {
+    const part = snap[kind];
+    if (!part) return;
+    Object.keys(part).forEach(function (id) { if (part[id] && part[id].model) tuneSetVal(kind, id, 'model', part[id].model); });
+  });
   ['hero', 'mon', 'boss'].forEach(function (kind) {
     const part = snap[kind];
     if (!part) return;
     Object.keys(part).forEach(function (id) {
-      Object.keys(part[id]).forEach(function (k) { tuneSetVal(kind, id, k, part[id][k]); });
+      const f = part[id];
+      if (!f) return;
+      Object.keys(f).forEach(function (k) {
+        if (k === 'model' || typeof f[k] !== 'number') return;
+        tuneSetVal(kind, id, k, f[k]);
+      });
     });
   });
 }

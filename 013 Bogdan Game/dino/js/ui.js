@@ -363,7 +363,7 @@ function drawPause() {
   drawSlider(238, 212, 380, 26, 'ЦИФРЫ УРОНА', ['ВЫКЛ', 'ВКЛ'], settings.dmgNumbers, dmgRects);
   touchRects = [];
   drawSlider(238, 248, 380, 26, 'КНОПКИ', TOUCH_MODES, settings.touchMode, touchRects);
-  const rw = 122, rh = 44, bgap = 8, ry = 286, fsOn = !!fullscreenEl();
+  const rw = 122, rh = 44, bgap = 8, ry = 286, fsOn = fsActive();
   const rx = Math.round((W - (rw * 6 + bgap * 5)) / 2);
   pauseRects = [{ x: rx, y: ry, w: rw, h: rh }];
   helpRects = [{ x: rx + rw + bgap, y: ry, w: rw, h: rh, act: 'open' }];
