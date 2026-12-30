@@ -1,14 +1,31 @@
-/* МОДЕЛЬ ЛАНДШАФТА: «КАМЕННЫЙ ПОЛ» — руины, двор замка (проходимо) */
+/* МОДЕЛЬ ЛАНДШАФТА: «КАМЕННЫЙ ПОЛ» — руины, двор замка, каменные месы (проходимо).
+   Плиты лежат в МИРОВЫХ координатах (сетка 40x18 px со сдвигом рядов), а не по тайлу: швы плит идут через
+   стык тайлов без разрыва, сетки тайлов не видно (рисование — по клипу ромба тайла). */
 RPGTile('stone', {
   name: 'КАМЕННЫЙ ПОЛ', walk: true, col: '#3d434d',
   draw: function (g, cx, cy, tx, ty) {
-    const h = rpgHash(tx, ty, 1);
-    isoFill(g, cx, cy, '#3d434c');
-    isoBlob(g, cx, cy, 0, 0, 40, 18, '#414750');                         // плита (тон ровный — без «квадратиков»)
-    isoBlob(g, cx, cy, 0, -0.72, 44, 3, '#343a42');                      // шов
-    isoBlob(g, cx, cy, -0.9, 0, 3, 18, '#343a42');
-    isoBlob(g, cx, cy, 0, 0.95, 44, 2, '#343a42');
-    if (h > 0.8) { isoBlob(g, cx, cy, 0.3, 0.2, 10, 2, '#2e343c'); isoBlob(g, cx, cy, 0.5, 0.1, 6, 2, '#2e343c'); } // трещина
-    if (h < 0.12) isoBlob(g, cx, cy, -0.4, -0.2, 6, 3, '#465c3a');       // мох
+    const wx = (tx - ty) * (TW / 2), wy = (tx + ty) * (TH / 2) + TH / 2;   // центр тайла в мировых пикселях
+    const SW = 40, SH = 18;
+    g.save();
+    isoDiamond(g, cx, cy, 1.06); g.clip();               // ромб с запасом — шов с соседним тайлом перекрыт
+    g.fillStyle = '#343a42';                             // швы между плитами
+    g.fillRect(cx - TW / 2, cy - TH / 2, TW, TH);
+    const j0 = Math.floor((wy - TH / 2) / SH) - 1, j1 = Math.floor((wy + TH / 2) / SH) + 1;
+    const i0 = Math.floor((wx - TW / 2) / SW) - 1, i1 = Math.floor((wx + TW / 2) / SW) + 1;
+    for (let j = j0; j <= j1; j++) {
+      const par = j & 1;
+      for (let i = i0; i <= i1; i++) {
+        const h = rpgHash(i, j, 1);                      // тон/трещины/мох — по номеру плиты в мире
+        const lx = Math.round(cx + (i * SW + (par ? SW / 2 : 0) - wx));
+        const ly = Math.round(cy + (j * SH - wy));
+        g.fillStyle = h > 0.5 ? '#414750' : '#3f454e';   // плита (тон чуть разный — без «обоев»)
+        g.fillRect(lx, ly, SW - 2, SH - 2);
+        g.fillStyle = '#4a515b';                         // светлая верхняя кромка плиты
+        g.fillRect(lx, ly, SW - 2, 2);
+        if (h > 0.82) { g.fillStyle = '#2e343c'; g.fillRect(lx + 8, ly + 8, 12, 2); }    // трещина
+        if (h < 0.1) { g.fillStyle = '#465c3a'; g.fillRect(lx + 22, ly + 5, 6, 3); }     // мох
+      }
+    }
+    g.restore();
   }
 });

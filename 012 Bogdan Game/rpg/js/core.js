@@ -2,7 +2,7 @@
 // Вид и управление — как в Diablo 3: изометрия 2:1 (ромб тайла 64x32), камера под фиксированным
 // углом (не вращается), глубина — сортировка по экранной Y. Мир = сетка тайлов + объекты + спавны.
 // Модели (спрайты) лежат отдельными файлами в rpg/models/: каждый файл зовёт RPGModel / RPGTile / RPGProp.
-const RPG_VERSION = '1.19.3';
+const RPG_VERSION = '1.19.4';
 const TW = 64, TH = 32;                        // проекция тайла 2:1 (ширина/высота ромба)
 const RPG_PIX = 2;                             // масштаб ASCII-моделей по умолчанию
 const RPG_ZOOM = 0.5;                          // отдаление камеры: мир рисуется в половину пикселя
@@ -125,7 +125,10 @@ function isoDiamond(g, cx, cy, k) {
   g.moveTo(cx, cy - h); g.lineTo(cx + w, cy); g.lineTo(cx, cy + h); g.lineTo(cx - w, cy);
   g.closePath();
 }
-function isoFill(g, cx, cy, col) { isoDiamond(g, cx, cy, 1); g.fillStyle = col; g.fill(); }
+// Заливка ромба-основы тайла: ромб чуть БОЛЬШЕ тайла (ISO_FILL_K → ~0.8 px по нормали к грани), чтобы соседние
+// тайлы перекрывались — иначе сглаживание канвы оставляет тёмные щели-сетку на стыках тайлов и чанков.
+const ISO_FILL_K = 1.055;
+function isoFill(g, cx, cy, col) { isoDiamond(g, cx, cy, ISO_FILL_K); g.fillStyle = col; g.fill(); }
 // Маленький ромбик-«пятно» внутри тайла (детали травы/камней): u,v — смещение в долях тайла (-1..1)
 function isoBlob(g, cx, cy, u, v, w, h, col) {
   const x = cx + u * (TW / 4), y = cy + v * (TH / 4);

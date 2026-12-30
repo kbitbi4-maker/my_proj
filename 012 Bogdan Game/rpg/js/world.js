@@ -539,6 +539,7 @@ function tileBlends(g, map, tx, ty, sx, sy) {
 // Память ограничена: держим CHUNK_KEEP последних чанков (LRU), давние освобождаются (canvas.width = 0).
 // Сборка чанка размазана по кадрам (бюджет CHUNK_BUDGET_MS на кадр) — нет рывков при беге по карте.
 const MAP_CHUNK = 16;
+const CHUNK_PAD = 48;                      // запас СВЕРХУ канвы чанка: в него уходят пики гор выше вершины тайла
 const CHUNK_KEEP = 48;                     // сколько готовых чанков держим (не больше ~26 МБ)
 const CHUNK_BUDGET_MS = 6;                 // бюджет времени кадра на досборку земли
 const CHUNK_BUDGET_FAST_MS = 14;           // первая заливка кадра (карта только открылась) — собираем быстрее
@@ -587,7 +588,7 @@ function mapChunkRow(map, rec) {
   const ch = map.chunked ? mapEnsureChunk(map, x0 >> 5, y0 >> 5) : null;
   for (let i = 0; i < N; i++) {
     const tx = x0 + i, ty = y0 + j;
-    const sx = (i - j + N) * (TW / 2), sy = (i + j) * (TH / 2) + TH / 2;
+    const sx = (i - j + N) * (TW / 2), sy = (i + j) * (TH / 2) + TH / 2 + CHUNK_PAD;
     const id = ch ? ch.tiles[ty & 31][tx & 31] : mapTileAt(map, tx, ty);
     const t = RPG_TILES[id];
     if (!t) { isoFill(g, sx, sy, '#0a0d11'); continue; }
@@ -601,11 +602,11 @@ function mapChunkRow(map, rec) {
 }
 function mapChunkStart(map, cx, cy) {
   const N = MAP_CHUNK;
-  const cw = 2 * N * (TW / 2), chh = 2 * N * (TH / 2) + TH;
+  const cw = 2 * N * (TW / 2), chh = 2 * N * (TH / 2) + TH + CHUNK_PAD;
   const c = document.createElement('canvas');
   c.width = cw; c.height = chh;
   return { key: cx * 1000 + cy, cx: cx, cy: cy, j: 0, fc: c, g: c.getContext('2d'),
-    cw: cw, chh: chh, ox: (cx * N - cy * N - N) * (TW / 2), oy: (cx * N + cy * N) * (TH / 2) };
+    cw: cw, chh: chh, ox: (cx * N - cy * N - N) * (TW / 2), oy: (cx * N + cy * N) * (TH / 2) - CHUNK_PAD };
 }
 // Сборка с бюджетом: дорисовываем ряды, пока не вышло время кадра; true — чанк готов
 function mapChunkStep(map, rec, deadline) {
@@ -636,11 +637,20 @@ function mapChunkCanvas(map, cx, cy) {
   while (rec.j < MAP_CHUNK) mapChunkRow(map, rec);
   return mapChunkDone(map, rec).c;
 }
+// Привязка канвы чанка к ЦЕЛЫМ пикселям кадра (камера дробная): иначе браузер фильтрует канву при блите и на
+// кромках чанка проступает тёмная сетка. Шаг сетки чанков кратен пикселю кадра, поэтому соседние чанки
+// «садятся» на те же пиксели — щелей между ними нет.
+function chunkSnapX(ox, vx) {
+  return vx + (Math.round(RW / 2 + (ox - vx) * RPG_ZOOM) - RW / 2) / RPG_ZOOM;
+}
+function chunkSnapY(oy, vy) {
+  return vy + (Math.round(RH / 2 + (oy - vy) * RPG_ZOOM) - RH / 2) / RPG_ZOOM;
+}
 // Отрисовка видимых чанков вокруг центра вида (vx,vy — мировые экранные координаты центра).
 // Чанки вне кадра не строятся и не рисуются; недостающие собираются по одному с бюджетом времени.
 function drawTerrainChunks(map, vx, vy) {
   const N = MAP_CHUNK;
-  const cw = 2 * N * (TW / 2), chh = 2 * N * (TH / 2) + TH;
+  const cw = 2 * N * (TW / 2), chh = 2 * N * (TH / 2) + TH + CHUNK_PAD;
   const hw = RW / (2 * RPG_ZOOM), hh = RH / (2 * RPG_ZOOM);   // мир отдалён (RPG_ZOOM)
   // поле кадра — с запасом на полутайл ромба и кайму перехода (не тянем лишние чанки данных в окно 3x3)
   const vx0 = vx - hw - 64, vx1 = vx + hw + 64, vy0 = vy - hh - 64, vy1 = vy + hh + 64;
@@ -657,15 +667,17 @@ function drawTerrainChunks(map, vx, vy) {
   if (!map._chunkTick) map._chunkTick = 0;
   chunkVis.length = 0;
   let bestKey = 0, bestD = 1e18, bestCx = 0, bestCy = 0, hasBest = false, readyN = 0;
+  const sm0 = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = false;                 // готовый чанк ложится 1:1 в пиксели кадра — без фильтра и швов
   for (let cy = ay0; cy <= ay1; cy++) {
     for (let cx = ax0; cx <= ax1; cx++) {
       const x0 = cx * N, y0 = cy * N;
-      const ox = (x0 - y0 - N) * (TW / 2), oy = (x0 + y0) * (TH / 2);
+      const ox = (x0 - y0 - N) * (TW / 2), oy = (x0 + y0) * (TH / 2) - CHUNK_PAD;
       if (ox + cw < vx0 || ox > vx1 || oy + chh < vy0 || oy > vy1) continue;   // чанк вне кадра
       const key = cx * 1000 + cy;
       chunkVis.push((cx + 2) * 1024 + (cy + 2));
       const ch = map.chunks[key];
-      if (ch) { ch.use = ++map._chunkTick; ctx.drawImage(ch.c, ch.ox, ch.oy, ch.w, ch.h); readyN++; continue; }
+      if (ch) { ch.use = ++map._chunkTick; ctx.drawImage(ch.c, chunkSnapX(ch.ox, vx), chunkSnapY(ch.oy, vy), ch.w, ch.h); readyN++; continue; }
       const d = Math.abs(ox + cw / 2 - vx) + Math.abs(oy + chh / 2 - vy);
       if (d < bestD) { bestD = d; bestKey = key; bestCx = cx; bestCy = cy; hasBest = true; }
     }
@@ -682,9 +694,14 @@ function drawTerrainChunks(map, vx, vy) {
   if (rec) {
     const budget = readyN < 6 ? CHUNK_BUDGET_FAST_MS : CHUNK_BUDGET_MS;
     const done = map.chunks[rec.key] || (mapChunkStep(map, rec, mapNowMs() + budget) ? mapChunkDone(map, rec) : null);
-    if (done) { map._cb = null; ctx.drawImage(done.c, done.ox, done.oy, done.w, done.h); }
-    else if (rec.fc) ctx.drawImage(rec.fc, rec.ox, rec.oy, rec.cw, rec.chh);
+    if (done) { map._cb = null; ctx.drawImage(done.c, chunkSnapX(done.ox, vx), chunkSnapY(done.oy, vy), done.w, done.h); }
+    else if (rec.fc) {                               // недостроенный чанк — полноразмерная канва, её уменьшаем с фильтром
+      ctx.imageSmoothingEnabled = sm0;
+      ctx.drawImage(rec.fc, chunkSnapX(rec.ox, vx), chunkSnapY(rec.oy, vy), rec.cw, rec.chh);
+      ctx.imageSmoothingEnabled = false;
+    }
   }
+  ctx.imageSmoothingEnabled = sm0;
   // LRU: давно не видимые чанки освобождаем — память не растёт при беге по большой карте
   if ((map._chunkN || 0) > CHUNK_KEEP) {
     const keys = Object.keys(map.chunks);

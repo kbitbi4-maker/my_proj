@@ -1,14 +1,28 @@
-/* МОДЕЛЬ ЛАНДШАФТА: «БРУСЧАТКА» — площадь лагеря (проходимо) */
+/* МОДЕЛЬ ЛАНДШАФТА: «БРУСЧАТКА» — площадь лагеря (проходимо).
+   Кладка привязана к МИРУ (решётка камней 16x8 px в изометрии), а не к тайлу: камни и швы идут через стык
+   тайлов без разрыва, поэтому сетки тайлов на брусчатке не видно (рисование — по клипу ромба тайла). */
 RPGTile('cobble', {
   name: 'БРУСЧАТКА', walk: true, col: '#464650',
   draw: function (g, cx, cy, tx, ty) {
-    isoFill(g, cx, cy, '#26262e');                       // швы между камнями
-    for (let i = 0; i < 4; i++) {
-      const u = (i % 2 ? 0.55 : -0.55) + (rpgHash(tx, ty, i) - 0.5) * 0.2;
-      const v = (i < 2 ? -0.45 : 0.45) + (rpgHash(tx, ty, i + 4) - 0.5) * 0.2;
-      isoBlob(g, cx, cy, u, v, 14, 7, rpgHash(tx, ty, i + 8) > 0.5 ? '#4a4a55' : '#43434d');
-      isoBlob(g, cx, cy, u, v - 0.08, 10, 2, '#5a5a67');
+    g.save();
+    isoDiamond(g, cx, cy, 1.06); g.clip();               // ромб с запасом — шов с соседним тайлом перекрыт
+    g.fillStyle = '#2b2b33';                             // швы между камнями
+    g.fillRect(cx - TW / 2, cy - TH / 2, TW, TH);
+    const ix = 2 * (tx - ty), jy = 2 * (tx + ty) + 2;    // номер узла решётки в МИРЕ (тон камня одинаков в любом чанке)
+    for (let j = -2; j <= 2; j++) {
+      const J = jy + j, dy = j * 8, par = J & 1;         // нечётные ряды сдвинуты на полкамня (кладка)
+      for (let i = -2; i <= 2; i++) {
+        const dx = (i + par * 0.5) * 16;
+        if (Math.abs(dx) / 32 + Math.abs(dy) / 16 > 1.45) continue;  // камень целиком вне ромба тайла
+        const x = cx + dx, y = cy + dy, hs = rpgHash(ix + i, J, 3);
+        g.fillStyle = hs > 0.5 ? '#4a4a55' : '#43434d';
+        g.beginPath(); g.moveTo(x, y - 3.5); g.lineTo(x + 7, y); g.lineTo(x, y + 3.5); g.lineTo(x - 7, y);
+        g.closePath(); g.fill();
+        g.fillStyle = '#5a5a67';                         // светлая верхняя грань камня
+        g.fillRect(Math.round(x - 4), Math.round(y - 3), 9, 2);
+        if (hs > 0.93) { g.fillStyle = '#3b5a34'; g.fillRect(Math.round(x - 1), Math.round(y + 1), 4, 3); }   // трава в шве
+      }
     }
-    if (rpgHash(tx, ty, 15) > 0.8) isoBlob(g, cx, cy, 0.1, 0.05, 6, 3, '#3b5a34');   // трава в швах
+    g.restore();
   }
 });
