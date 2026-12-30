@@ -19,7 +19,7 @@
 // В входе (0x01) шлём задержку обзора (RTT + интерполяция) — по ней шард перематывает монстров при проверке
 // попадания (лаг-компенсация удара героя, kingdom.js): бьём по тому, что видели, а не по тому, что «сейчас».
 'use strict';
-const MMO_VERSION = '0.5.8';
+const MMO_VERSION = '0.5.9';
 const MMO_STEP_DT = 1 / 20;            // шаг предсказания = шаг тика шарда (K_TICK=20), один шаг на один вход
 const MMO_HERO_R = 0.3;                // радиус тела героя — как K_HERO_R шарда
 const MMO_SNAP_ERR = 1.25;             // ошибка предсказания (тайлы), после которой герой встаёт на позицию сервера
@@ -72,7 +72,7 @@ function mmoNew() {
     mouseBind: { lmb: 'basic', rmb: 'q' },                   // назначение ЛКМ/ПКМ (как в «Ролевой»: basic/q/e/r)
     touch: { on: false, mv: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, aimActive: false, atk: false, atkBtn: false,
              q: false, e: false, r: false, ptrs: {} },       // сенсорное управление (mmod/js/touch.js)
-    menu: '',                          // открытая панель: '' | char | abil | craft | quests | pause | mouse | settings
+    menu: '',                          // открытая панель: '' | char | abil | craft | quests | pause | mouse
     btns: [],                          // кнопки панелей (клик/тап — по ним)
     msg: '', msgT: 0, hurtT: 0,        // сообщение по центру и вспышка урона
     fx: [], floats: [], shots: [],     // эффекты и цифры урона (0x14) и снаряды (их полёт рисует сам клиент)

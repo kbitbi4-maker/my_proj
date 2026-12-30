@@ -1,9 +1,9 @@
 /* ===================== MMO-КЛИЕНТ: HUD, ПАНЕЛИ, КНОПКИ (mmod/js/ui.js) ===================== */
 // HUD: карточка героя (имя, класс, уровень, HP/мана/опыт), умения (ПРОБЕЛ/Q/E/R с перезарядкой), кошелёк,
 // квест, миникарта, подсказка F, счётчики мира (игроки/монстры/задержка/трафик/кадры), сообщения.
-// Панели (как в «Ролевой»): ГЕРОЙ (C), УМЕНИЯ (T), КУЗНИЦА (V), КВЕСТЫ (J), ПАУЗА (Esc), МЫШЬ (ЛКМ/ПКМ),
-// НАСТРОЙКИ (полный экран/звук). Кнопки рисуются в экранных 800×450 и складываются в mmo.btns —
-// клик/тап ищет кнопку и вызывает mmoUiAct({act, data}).
+// Панели (как в «Ролевой»): ГЕРОЙ (C), УМЕНИЯ (T), КУЗНИЦА (V), КВЕСТЫ (J), ПАУЗА (Esc; в ней — звук и полный экран),
+// МЫШЬ (ЛКМ/ПКМ). Кнопки рисуются в логическом экране RW×RH (подгоняется под окно, см. mmoFitScreen) и
+// складываются в mmo.btns — клик/тап ищет кнопку и вызывает mmoUiAct({act, data}).
 function mmoBtn(x, y, w, h, label, act, data, opts) {
   opts = opts || {};
   const m = mmo.mouse;
@@ -35,6 +35,9 @@ function mmoBackdrop(a) {
   ctx.fillStyle = 'rgba(4,7,10,' + (a === undefined ? 0.72 : a) + ')';
   ctx.fillRect(0, 0, RW, RH);
 }
+// Панель по центру логического экрана (RW×RH меняется под окно — панели всегда по центру, герой под ними)
+function mmoPanelX(w) { return Math.round((RW - w) / 2); }
+function mmoPanelY(h) { return Math.round((RH - h) / 2); }
 function mmoHpColor(r) { return r > 0.5 ? '#4fd457' : r > 0.25 ? '#e8c341' : '#e05252'; }
 
 // ---- HUD в бою: карточка героя, квест, мир, умения, кошелёк, миникарта ----
@@ -153,7 +156,7 @@ function mmoDrawHud() {
 // ---- Панель героя (C): характеристики с «+», производные, экипировка, умения ----
 function mmoDrawPanelChar() {
   mmoBackdrop(0.6);
-  const x = 56, y = 22, pw = 688, ph = 406;
+  const pw = 688, ph = 406, x = mmoPanelX(pw), y = mmoPanelY(ph);
   mmoPanelBox(x, y, pw, ph, 'ГЕРОЙ: ХАРАКТЕРИСТИКИ И ЭКИПИРОВКА');
   const h = mmo.hero;
   if (!h) return;
@@ -214,7 +217,7 @@ function mmoDrawPanelChar() {
 // ---- Панель выбора умений (T): усилить изученное или выучить новое (каждые 3 уровня) ----
 function mmoDrawPanelAbil() {
   mmoBackdrop(0.66);
-  const x = 70, y = 30, w = 660, ph = 390;
+  const w = 660, ph = 390, x = mmoPanelX(w), y = mmoPanelY(ph);
   mmoPanelBox(x, y, w, ph, 'УМЕНИЯ: ВЫБЕРИТЕ НОВОЕ ИЛИ УСИЛЬТЕ ИЗУЧЕННОЕ');
   const h = mmo.hero;
   if (!h) return;
@@ -253,7 +256,7 @@ function mmoLootCan(rec) {
 }
 function mmoDrawPanelCraft() {
   mmoBackdrop(0.6);
-  const x = 70, y = 18, w = 660, h = 414;
+  const w = 660, h = 414, x = mmoPanelX(w), y = mmoPanelY(h);
   mmoPanelBox(x, y, w, h, 'КУЗНИЦА: ДОСПЕХИ И ОРУЖИЕ (3 ТИРА)');
   const hh = mmo.hero;
   text('ЗОЛОТО: ' + mmo.loot.gold, x + 18, y + 32, 11, '#ffd24a');
@@ -295,7 +298,7 @@ function mmoDrawPanelCraft() {
 // ---- Журнал квестов (J) ----
 function mmoDrawPanelQuests() {
   mmoBackdrop(0.6);
-  const x = 130, y = 56, w = 540, h = 336;
+  const w = 540, h = 336, x = mmoPanelX(w), y = mmoPanelY(h);
   mmoPanelBox(x, y, w, h, 'ЖУРНАЛ КВЕСТОВ');
   for (let i = 0; i < QUESTS.length; i++) {
     const q = QUESTS[i], done = i < mmo.quest.idx, cur = i === mmo.quest.idx;
@@ -314,10 +317,10 @@ function mmoDrawPanelQuests() {
   mmoBtn(x + w - 140, y + h - 32, 126, 24, 'ЗАКРЫТЬ (J)', 'closeMenu', null, { size: 10 });
 }
 
-// ---- Меню (Esc): пауза, мышь (ЛКМ/ПКМ), настройки (полный экран/звук) ----
+// ---- Меню (Esc): пауза, мышь (ЛКМ/ПКМ), звук и полный экран — двумя кнопками в ряд ----
 function mmoDrawPanelPause() {
   mmoBackdrop(0.66);
-  const x = 250, y = 26, w = 300, h = 414;
+  const w = 300, h = 414, x = mmoPanelX(w), y = mmoPanelY(h);
   mmoPanelBox(x, y, w, h, 'МЕНЮ');
   mmoBtn(x + 36, y + 34, w - 72, 32, 'ПРОДОЛЖИТЬ', 'closeMenu');
   mmoBtn(x + 36, y + 70, w - 72, 26, 'ХАРАКТЕРИСТИКИ (C)', 'openChar', null, { size: 9 });
@@ -325,7 +328,9 @@ function mmoDrawPanelPause() {
   mmoBtn(x + 36, y + 130, w - 72, 26, 'КУЗНИЦА (V)', 'openCraft', null, { size: 9 });
   mmoBtn(x + 36, y + 160, w - 72, 26, 'КВЕСТЫ (J)', 'openQuests', null, { size: 9 });
   mmoBtn(x + 36, y + 190, w - 72, 26, 'МЫШЬ: ЛКМ / ПКМ', 'openMouse', null, { size: 9 });
-  mmoBtn(x + 36, y + 220, w - 72, 26, 'НАСТРОЙКИ', 'openSettings', null, { size: 9 });
+  const muted = AudioCore.isMuted(), fsOn = mmoFullscreenOn();
+  mmoBtn(x + 36, y + 220, 108, 26, muted ? 'ЗВУК: ВЫКЛ' : 'ЗВУК: ВКЛ', 'sndToggle', null, { size: 8, sel: !muted });
+  mmoBtn(x + 156, y + 220, 108, 26, fsOn ? 'ОБЫЧНЫЙ ЭКРАН' : 'НА ВЕСЬ ЭКРАН', 'fsToggle', null, { size: 8, sel: fsOn });
   // «СЕРВЕР» — серверное окно-пульт шарда (server/agent.js); «ОКНО С ШАРДА» — прямое окно без пинга (когда игра не в нём);
   // «РЕДАКТОР» — только при живом dev-API и принятом токене
   let by = 251;
@@ -344,7 +349,7 @@ function mmoDrawPanelPause() {
 // Что делают кнопки мыши в бою (как в «Ролевой»): ЛКМ и ПКМ назначаются на автоатаку или умение (Q/E/R)
 function mmoDrawPanelMouse() {
   mmoBackdrop(0.66);
-  const x = 180, y = 84, w = 440, h = 284;
+  const w = 440, h = 284, x = mmoPanelX(w), y = mmoPanelY(h);
   mmoPanelBox(x, y, w, h, 'МЫШЬ: ЛКМ И ПКМ В БОЮ');
   text('Кнопке можно назначить автоатаку или умение героя (Q/E/R).', x + w / 2, y + 32, 8, '#9fb3c8', 'center');
   text('Ходьба — WASD/стрелки или джойстик; клик по врагу — взять целью и бить его.', x + w / 2, y + 46, 8, '#9fb3c8', 'center');
@@ -367,18 +372,6 @@ function mmoDrawPanelMouse() {
   }
   mmoBtn(x + w - 150, y + h - 36, 136, 26, 'ЗАКРЫТЬ', 'closeMenu', null, { size: 10 });
 }
-function mmoDrawPanelSettings() {
-  mmoBackdrop(0.72);
-  const x = 180, y = 70, w = 440, h = 300;
-  mmoPanelBox(x, y, w, h, 'НАСТРОЙКИ');
-  const fsOn = mmoFullscreenOn();
-  mmoBtn(x + 40, y + 42, w - 80, 36, 'ПОЛНЫЙ ЭКРАН: ' + (fsOn ? 'ВКЛ' : 'ВЫКЛ'), 'fsToggle', null, { size: 12, sel: fsOn });
-  text('Нажмите, чтобы игра заняла весь экран (панели браузера скроются).', x + w / 2, y + 92, 8, '#9fb3c8', 'center');
-  const muted = AudioCore.isMuted();
-  mmoBtn(x + 40, y + 112, w - 80, 32, 'ЗВУК: ' + (muted ? 'ВЫКЛ' : 'ВКЛ'), 'sndToggle', null, { size: 11, sel: !muted });
-  text('Звук переключается и клавишей M.', x + w / 2, y + 156, 8, '#7f95ae', 'center');
-  mmoBtn(x + w - 150, y + h - 40, 136, 28, 'ЗАКРЫТЬ', 'closeMenu', null, { size: 10 });
-}
 // Отрисовка открытой панели поверх боя
 function mmoDrawMenus() {
   if (mmo.menu === 'char') mmoDrawPanelChar();
@@ -387,7 +380,6 @@ function mmoDrawMenus() {
   else if (mmo.menu === 'quests') mmoDrawPanelQuests();
   else if (mmo.menu === 'pause') mmoDrawPanelPause();
   else if (mmo.menu === 'mouse') mmoDrawPanelMouse();
-  else if (mmo.menu === 'settings') mmoDrawPanelSettings();
 }
 // Действия кнопок и горячих клавиш панелей (единая точка)
 function mmoUiAct(b) {
@@ -400,7 +392,6 @@ function mmoUiAct(b) {
   if (a === 'openCraft') { mmo.menu = 'craft'; return; }
   if (a === 'openQuests') { mmo.menu = 'quests'; return; }
   if (a === 'openMouse') { mmo.menu = 'mouse'; return; }
-  if (a === 'openSettings') { mmo.menu = 'settings'; return; }
   if (a === 'backLobby') { mmoLobbyOpen(''); return; }
   if (a === 'devEditor') { mmo.menu = ''; if (typeof mmoDevEnter === 'function') mmoDevEnter(); return; }
   if (a === 'srvWin') { if (typeof mmoSrvOpen === 'function') mmoSrvOpen(); return; }   // серверное окно-пульт шарда
@@ -418,7 +409,7 @@ function mmoUiAct(b) {
   if (a === 'sndToggle') { AudioCore.toggle(); return; }
 }
 
-// ---- Сенсорные контролы (800×450, поверх HUD; только в бою и без панелей) — как в «Ролевой» ----
+// ---- Сенсорные контролы (логический экран RW×RH, поверх HUD; только в бою и без панелей) — как в «Ролевой» ----
 function mmoDrawTouchStick(base, vec, col, label, active, labelBelow) {
   ctx.globalAlpha = 0.8;
   ctx.fillStyle = 'rgba(10,16,24,0.34)';

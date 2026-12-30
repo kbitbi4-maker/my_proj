@@ -229,9 +229,9 @@ ok(castQ && skQ && S('mmo.hero.mp') < mp0 && S('mmo.hero.cd.q') > 0 &&
 ok(S('mmoCast(1, 0)') === false, 'повторный каст в перезарядке клиент не отправляет (КД предсказан локально)');
 
 /* ---------- 5. Панели, кнопки, настройки — рендер без ошибок ---------- */
-console.log('--- 5. Панели: герой, умения, кузница, квесты, меню, мышь, настройки ---');
+console.log('--- 5. Панели: герой, умения, кузница, квесты, меню (звук и полный экран), мышь ---');
 let menuOk = true, btnsInfo = [];
-for (const mn of ['char', 'abil', 'craft', 'quests', 'pause', 'mouse', 'settings']) {
+for (const mn of ['char', 'abil', 'craft', 'quests', 'pause', 'mouse']) {
   S('mmo.menu = "' + mn + '"; mmo.btns.length = 0;');
   try { frames(1, 0); } catch (e) { menuOk = false; btnsInfo.push(mn + ': ' + e.message); }
   const nb = S('mmo.btns.length');
@@ -239,6 +239,11 @@ for (const mn of ['char', 'abil', 'craft', 'quests', 'pause', 'mouse', 'settings
   btnsInfo.push(mn + '=' + nb);
 }
 ok(menuOk, 'все панели рисуются без ошибок, кнопки есть: ' + btnsInfo.join(', '));
+S('mmo.menu = "pause"; mmo.btns.length = 0;');
+frames(1, 0);
+const pActs = S('mmo.btns.map(function (b) { return b.act; }).join(",")');
+ok(pActs.indexOf('sndToggle') >= 0 && pActs.indexOf('fsToggle') >= 0,
+  'в меню паузы — кнопки «ЗВУК: ВКЛ/ВЫКЛ» и «НА ВЕСЬ ЭКРАН» (вместо панели настроек): ' + pActs);
 S('mmo.menu = "";');
 S("mmoUiAct({ act: 'openAbil' })");
 ok(S('mmo.menu') === 'abil', 'кнопка HUD «ВЫБРАТЬ УМЕНИЕ» открывает панель умений (mmo.menu = ' + S('mmo.menu') + ')');
@@ -249,8 +254,11 @@ ok(S('mmo.mouseBind.rmb') !== bind0 && S('mmo.mouseBind.rmb') === 'e' && ls['mmo
   'назначение ПКМ циклится и сохраняется: ' + bind0 + ' → ' + S('mmo.mouseBind.rmb'));
 const mute0 = S('AudioCore.isMuted()');
 S("mmoUiAct({ act: 'sndToggle' })");
-ok(S('AudioCore.isMuted()') !== mute0, 'переключатель звука работает (M / кнопка в настройках)');
+ok(S('AudioCore.isMuted()') !== mute0, 'переключатель звука работает (M / кнопка в меню паузы)');
 S("mmoUiAct({ act: 'sndToggle' })");
+ok(S('rpgSetScreen(974, 450)') === true && S('RW') === 974 && S('RH') === 450 &&
+   S('rpgSetScreen(800, 450)') === true && S('RW') === 800 && S('RH') === 450,
+  'экран под окно: rpgSetScreen меняет логический экран (974×450 → 800×450) — канва на всю ширину устройства');
 
 /* ---------- 6. Сенсорное управление: джойстик бега двигает героя ---------- */
 console.log('--- 6. Сенсор: джойстик бега → маска ввода → движение героя ---');

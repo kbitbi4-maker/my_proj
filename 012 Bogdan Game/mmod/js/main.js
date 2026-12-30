@@ -378,6 +378,29 @@ function mmoFsToggle() {
     if (f) try { f.call(el); } catch (e) { /* нет API */ }
   }
 }
+// ---- РАЗВЁРТКА НА ВЕСЬ ЭКРАН: канва всегда занимает всё окно (вся ширина устройства), а логический
+// размер RW×RH подгоняется под его пропорции: в широком окне высота 450 и больше мира по бокам, в узком —
+// ширина 800 и больше мира сверху/снизу. Масштаб 1:1 по обеим осям (без растяжения спрайтов), камера
+// смотрит в центр (RW/2, RH/2) — герой всегда в центре экрана. Зовётся при старте, resize, повороте
+// устройства и входе/выходе из полного экрана. Dev-редакторы работают в своих 800×450.
+const MMO_SCREEN_W = 800, MMO_SCREEN_H = 450;
+function mmoFitScreen() {
+  if (typeof window === 'undefined' || !canvas) return;
+  let dw = 0, dh = 0;
+  if (canvas.getBoundingClientRect) { const r = canvas.getBoundingClientRect(); dw = r.width; dh = r.height; }
+  if (!(dw > 0) || !(dh > 0)) { dw = window.innerWidth || MMO_SCREEN_W; dh = window.innerHeight || MMO_SCREEN_H; }
+  const devOn = (typeof mmoDevActive === 'function') && mmoDevActive();
+  const ar = devOn ? (MMO_SCREEN_W / MMO_SCREEN_H) : clamp(dw / Math.max(1, dh), 0.2, 6);
+  const base = MMO_SCREEN_W / MMO_SCREEN_H;
+  const w = ar >= base ? Math.round(MMO_SCREEN_H * ar) : MMO_SCREEN_W;
+  const h = ar >= base ? MMO_SCREEN_H : Math.round(MMO_SCREEN_W / ar);
+  if (typeof rpgSetScreen === 'function') rpgSetScreen(w, h);
+  else { RW = w; RH = h; }
+  if (canvas.width !== RW) canvas.width = RW;
+  if (canvas.height !== RH) canvas.height = RH;
+  if (ctx) ctx.imageSmoothingEnabled = false;       // после смены размера канвы состояние контекста сброшено
+  if (typeof mmoTouchLayout === 'function') mmoTouchLayout(RW, RH);   // джойстики — по нижним углам экрана
+}
 function mmoMenuToggle(name) {             // открыть/закрыть панель по горячей клавише
   mmo.menu = mmo.menu === name ? '' : name;
   rsfx.ui();
@@ -549,6 +572,7 @@ function mmoFrame(ts) {
 function mmoInit() {
   canvas = mmoEl('game');
   ctx = canvas.getContext('2d');
+  mmoFitScreen();                                // канва на всё окно (вся ширина устройства), герой — в центре
   mmoBindLoad();
   mmoLobbyOpen('');
   mmoEl('mmGo').addEventListener('click', mmoGo);
@@ -585,6 +609,10 @@ function mmoInit() {
   window.addEventListener('pointerup', mmoPointerUp);
   window.addEventListener('pointercancel', mmoPointerUp);
   canvas.addEventListener('contextmenu', function (e) { if (e.preventDefault) e.preventDefault(); });
+  window.addEventListener('resize', mmoFitScreen);                    // окно/адресная строка на телефоне
+  window.addEventListener('orientationchange', mmoFitScreen);         // поворот устройства
+  document.addEventListener('fullscreenchange', mmoFitScreen);        // вход/выход из полного экрана
+  document.addEventListener('webkitfullscreenchange', mmoFitScreen);
   window.requestAnimationFrame(mmoFrame);
 }
 if (typeof document !== 'undefined') {

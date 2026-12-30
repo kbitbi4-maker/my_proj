@@ -1,5 +1,5 @@
 /* ===================== MMO-КЛИЕНТ: СЕНСОРНОЕ УПРАВЛЕНИЕ (mmod/js/touch.js) ===================== */
-// Экранные контролы в логических 800×450 (поверх боя, в панелях скрыты) — как в «Ролевой»:
+// Экранные контролы в логических RW×RH (800×450 и больше — по пропорциям окна; поверх боя, в панелях скрыты) — как в «Ролевой»:
 //   слева — джойстик БЕГА (направление; скорость ВСЕГДА максимальная),
 //   вокруг него 8 круглых кнопок: Q/E/R (умения, удержание), УД (удар = автоатака), F (действие),
 //     ГЕ (панель героя), УМ (панель умений), II (меню-пауза);
@@ -12,24 +12,32 @@ const MMO_TOUCH = {
   br: 18,
   btns: []
 };
-(function () {
-  const defs = [
-    { id: 'q', label: 'Q', ang: -90 },
-    { id: 'e', label: 'E', ang: -45 },
-    { id: 'r', label: 'R', ang: 0 },
-    { id: 'atk', label: 'УД', ang: 45 },
-    { id: 'f', label: 'F', ang: 90 },
-    { id: 'hero', label: 'ГЕ', ang: 135 },
-    { id: 't', label: 'УМ', ang: 180 },
-    { id: 'pause', label: 'II', ang: 225 }
-  ];
-  for (let i = 0; i < defs.length; i++) {
-    const d = defs[i], a = d.ang * Math.PI / 180;
+// Круглые кнопки вокруг джойстика бега: угол на круге (градусы, 0 — вправо, -90 — вверх)
+const MMO_TOUCH_BTNS = [
+  { id: 'q', label: 'Q', ang: -90 },
+  { id: 'e', label: 'E', ang: -45 },
+  { id: 'r', label: 'R', ang: 0 },
+  { id: 'atk', label: 'УД', ang: 45 },
+  { id: 'f', label: 'F', ang: 90 },
+  { id: 'hero', label: 'ГЕ', ang: 135 },
+  { id: 't', label: 'УМ', ang: 180 },
+  { id: 'pause', label: 'II', ang: 225 }
+];
+// Раскладка под текущий логический экран: джойстики — по нижним углам (бег у левого края, прицел у правого),
+// кнопки — кругом вокруг левого. Зовётся при загрузке и из mmoFitScreen (resize окна / полный экран).
+function mmoTouchLayout(w, h) {
+  const W = w || RW, H = h || RH;
+  MMO_TOUCH.mv.x = 124; MMO_TOUCH.mv.y = H - 128;
+  MMO_TOUCH.aim.x = W - 106; MMO_TOUCH.aim.y = H - 128;
+  MMO_TOUCH.btns.length = 0;
+  for (let i = 0; i < MMO_TOUCH_BTNS.length; i++) {
+    const d = MMO_TOUCH_BTNS[i], a = d.ang * Math.PI / 180;
     MMO_TOUCH.btns.push({ id: d.id, label: d.label,
       x: Math.round(MMO_TOUCH.mv.x + Math.cos(a) * MMO_TOUCH.ring),
       y: Math.round(MMO_TOUCH.mv.y + Math.sin(a) * MMO_TOUCH.ring), r: MMO_TOUCH.br });
   }
-})();
+}
+mmoTouchLayout();
 
 function mmoTouchReset() {
   const t = mmo.touch;

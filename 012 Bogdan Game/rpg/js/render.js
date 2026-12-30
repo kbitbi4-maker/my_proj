@@ -3,7 +3,17 @@
 // героем; глубина — сортировка по экранной Y (дальние рисуются раньше). Земля — кэш карты
 // (offscreen-canvas), поверх — объекты, герои, монстры, снаряды, эффекты, телеграфы, цифры урона.
 // Интерфейс — в экранных 800x450 (после ctx.restore()).
-const RW = 800, RH = 450;
+let RW = 800, RH = 450;                        // логический экран: ММО-клиент подгоняет его под окно (rpgSetScreen)
+// Размер логического экрана (ММО-клиент зовёт при старте, resize окна и входе/выходе из полного экрана):
+// камера смотрит в центр (RW/2, RH/2), поэтому герой всегда в центре, а мира видно больше по бокам
+// (широкий экран) или сверху/снизу (узкий). Виньетка пересобирается под новый размер.
+function rpgSetScreen(w, h) {
+  w = Math.max(320, Math.round(w || 800)); h = Math.max(180, Math.round(h || 450));
+  if (RW === w && RH === h) return false;
+  RW = w; RH = h;
+  rpgVig = null;
+  return true;
+}
 
 // Мир рисуется с отдалением RPG_ZOOM (герои/монстры в 2 раза крупнее — стены выглядят тоньше).
 // Экранные координаты интерфейса (800x450) <-> мировые пиксели (с учётом камеры):
@@ -286,11 +296,12 @@ function drawLeadRing(h) {
 // ---- Виньетка (тёмные края — настроение Diablo): считается один раз в offscreen-canvas, в кадре один блит ----
 let rpgVig = null;
 function drawVignette() {
-  if (!rpgVig) {
+  if (!rpgVig || rpgVig.width !== RW || rpgVig.height !== RH) {
     const c = document.createElement('canvas');
     c.width = RW; c.height = RH;
     const g = c.getContext('2d');
-    const grad = g.createRadialGradient(RW / 2, RH / 2, RH * 0.36, RW / 2, RH / 2, RH * 0.98);
+    const cr = Math.hypot(RW, RH) / 2;             // радиус до угла кадра — на любом экране края темнеют ровно
+    const grad = g.createRadialGradient(RW / 2, RH / 2, cr * 0.36, RW / 2, RH / 2, cr * 0.98);
     grad.addColorStop(0, 'rgba(0,0,0,0)');
     grad.addColorStop(1, 'rgba(0,0,0,0.62)');
     g.fillStyle = grad;

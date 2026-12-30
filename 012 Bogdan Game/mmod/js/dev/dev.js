@@ -121,6 +121,7 @@ function mmoDevEnter() {
       if (!m) { mmoDevMsg('КАРТА НЕ РАЗОБРАНА (нужен формат v3)'); return; }
       rg.map = m;
       mmodev.on = true;
+      if (typeof mmoFitScreen === 'function') mmoFitScreen();   // редакторы рисуются в своих 800×450
       mmodev.t = 0;
       mmoKeysClear();
       mmo.menu = '';
@@ -142,6 +143,7 @@ function mmoDevOpen(state) {
 }
 function mmoDevExit() {
   mmodev.on = false; mmodev.loading = false;
+  if (typeof mmoFitScreen === 'function') mmoFitScreen();     // игра снова на всё окно
   rg.state = ''; rg.map = null; rg.btns.length = 0; rg.keys = Object.create(null);
   const lb = mmoEl('lobby');
   if (lb && mmo.phase === 'lobby') lb.style.display = 'flex';

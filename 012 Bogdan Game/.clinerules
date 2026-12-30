@@ -22,18 +22,24 @@ common/               ОБЩЕЕ (имена глобальные): util.js (cla
 mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ
   index.html          лобби (имя, класс, стартовое умение #mmoSk, карта; «ШАРД» #mmUrlRow скрыта; кнопка «⚒ РЕДАКТОР (DEV)» #mmoDev — видна при живом
                       /dev/info; кнопка «⚡ ОКНО ИГРЫ ПРЯМО С ШАРДА (БЕЗ ПИНГА)» #mmDirect — видна, пока игра не в окне шарда, см. mmoDirectGo)
-                      + canvas 800x450; скрипты: common/{util,sprite,ui,audio,net-transport,mmod-bin}.js, rpg/js/core.js + модели «Ролевой»
+                      + canvas на всё окно (CSS 100%×100%, без полей 16:9; логический экран RW×RH подгоняет mmoFitScreen);
+                      скрипты: common/{util,sprite,ui,audio,net-transport,mmod-bin}.js, rpg/js/core.js + модели «Ролевой»
                       (terrain/props/hero/mon/boss), rpg/js/{data,preset,party,world,render}.js, js/{client,touch,ui,render,dev/dev,main}.js
   js/client.js        MMO_VERSION, состояние mmo, mmoChunkIn (в т.ч. ЗАМЕНА чанка при повторном 0x15), mmoModelsApply (0x19), предсказание/сверка 0x10
                       (номер входа в пакете 8-битный — сравнивается младший байт), чужие сущности — интерполяция по буферу точек шарда
                       (e.snaps + e.dly, mmoSnapPush), свои действия — по событию 0x14 CAST; снаряды/эффекты, бой по удержанию,
                       mmoNearAct/mmSpend/mmCraft/mmPickAbil
-  js/touch.js         MMO_TOUCH (mv 124/322, aim 694/322, 8 кнопок Q E R УД F ГЕ УМ II), mmoTouchDown/Move/Up, mmoTouchStick/Vec, mmoTouchBtnAct/State/Reset
-  js/ui.js            mmoDrawHud, панели mmoDrawPanelChar/Abil/Craft/Quests/Pause (кнопки «СЕРВЕР (ПУЛЬТ)», «ОКНО С ШАРДА (БЕЗ ПИНГА)» — пока игра не в
-                      прямом окне, и «РЕДАКТОР» при живом dev)/Mouse/Settings,
-                      mmoDrawMenus, mmoUiAct (~devEditor, srvWin, directWin), mmoDrawTouchUI/Stick, mmoBtn/mmoUiHot/mmoPanelBox
+  js/touch.js         MMO_TOUCH (mv 124/H-128, aim W-106/H-128, 8 кнопок Q E R УД F ГЕ УМ II), mmoTouchLayout(w,h) — раскладка к нижним углам
+                      логического экрана (зовётся при загрузке и из mmoFitScreen), mmoTouchDown/Move/Up, mmoTouchStick/Vec, mmoTouchBtnAct/State/Reset
+  js/ui.js            mmoDrawHud, панели mmoDrawPanelChar/Abil/Craft/Quests/Pause (по центру экрана: mmoPanelX/mmoPanelY; в паузе — кнопки
+                      «ЗВУК: ВКЛ/ВЫКЛ» и «НА ВЕСЬ ЭКРАН/ОБЫЧНЫЙ ЭКРАН», «СЕРВЕР (ПУЛЬТ)», «ОКНО С ШАРДА (БЕЗ ПИНГА)» — пока игра не в
+                      прямом окне, и «РЕДАКТОР» при живом dev)/Mouse,
+                      mmoDrawMenus, mmoUiAct (~devEditor, srvWin, directWin, fsToggle, sndToggle), mmoDrawTouchUI/Stick, mmoBtn/mmoUiHot/mmoPanelBox
   js/render.js        mmoRender, mmoDrawShots, mmoDrawFx, mmoDrawHud→панели→тач, mmoDrawWait, mmoDrawTitle, mmoCamUpdate, mmoLeadRing, mmoTargetRing, mmoHpBar
-  js/main.js          mmoInit/mmoFrame (кадр dev-режима вместо игры), адрес шарда (?s= → ПРЯМОЕ ПОДКЛЮЧЕНИЕ: страница с шарда
+  js/main.js          mmoInit/mmoFrame (кадр dev-режима вместо игры), mmoFitScreen (РАЗВЁРТКА: канва на всё окно, логический экран RW×RH
+                      под пропорции окна через rpgSetScreen — широкий: высота 450 и больше мира по бокам, узкий: ширина 800 и больше мира
+                      сверху/снизу, масштаб 1:1; камера в центре → герой всегда в центре экрана; зовётся при старте, resize,
+                      orientationchange, fullscreenchange; в dev-режиме форсит 800×450), адрес шарда (?s= → ПРЯМОЕ ПОДКЛЮЧЕНИЕ: страница с шарда
                       (mmoPageOriginWs) / галочка #mmLocal (localStorage mmo_local) → MMO_LOCAL_URL → MQTT-объявление → MMO_SHARD_DEF → localhost),
                       mmoLocalProbe (GET localhost:8088/status → #mmLocalSt «ответ N мс», mmoDirectSt) и ПРЯМОЕ ОКНО:
                       mmoDirectOn (страницу отдал шард по локалхосту) / mmoDirectSync (#mmDirect) / mmoDirectGo (окно
@@ -89,7 +95,8 @@ rpg/                  БИБЛИОТЕКА «РОЛЕВОЙ» (её грузят
   js/world.js         карта v3 (чанки 32×32, RLE, дельты, ленивые чанки, LRU), mapToJSON/mapFromJSON/mapFromJSON3, mapEditSnap/mapEditUndo, mapSave/load,
                       префабы mapStamp, коллизии, RPG_LEVELS, defaultMap/levelMap
   js/ai.js            снаряды, урон, смерть, heroTryCast/heroResolve, монстры, боссы (bossAI) — шард берёт отсюда только rpgHitR (бой считает сам)
-  js/render.js        отрисовка мира (drawTerrain/drawMapObjects/propGeom/drawPropGeom/rpgShadowImg/виньетка) — клиент рисует им
+  js/render.js        отрисовка мира (drawTerrain/drawMapObjects/propGeom/drawPropGeom/rpgShadowImg/виньетка) — клиент рисует им;
+                      RW/RH — let (логический экран, меняет rpgSetScreen; rpgVig пересобирается под размер, радиус = до угла кадра)
   maps/parts.js       35 префабов + хелперы; maps/arc.js buildArcMap; maps/level1..5.js; maps/war_data.js + maps/war.js (КАРТА ВОЙНЫ 512×512, 256 чанков)
   models/             terrain/tile_*.js (void — walk:false!), props/prop_*.js (98 объектов, ПОРЯДОК КЛЮЧЕЙ = индекс в пакете 0x15!), hero_*, mon_* (+ *_hd, warrior2/3), boss_*
 test/                 mmod-check.js (протокол), server-check.js (шард, 10 ботов), server-load.js (150), server-ai.js (ИИ), server-fight.js (бой/прокачка),
@@ -160,8 +167,8 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
   мягкое сглаживание `MMO_ENT_SMOOTH`; `mmo.entDly` (задержка сущностей рядом) уходит в `flags` входа; свои удар/снаряд — по событию 0x14 CAST
   (`mmoCast` только отправляет 0x05 и ставит КД/ману как заявку; снаряды `mmo.shots`, `mmoShotAdd/Fan/Skill`, `mmoCastFx`, `mmoOtherCastFx`, `mmoMonShot`);
   `mmoSyncSelf` (rewind + replay неподтверждённых шагов от позиции шарда; сверка по младшему байту `seq`).
-- `js/ui.js`: HUD (герой+HP/мана/опыт, умения, кошелёк, квест, счётчики мира, задержка, живая версия шарда; у прямого адреса — пометка «· ПРЯМО»), панели C/T/V/J/Esc/мышь/настройки; в паузе — «ОКНО С ШАРДА (БЕЗ ПИНГА)» (пока игра не в прямом окне) и «РЕДАКТОР (DEV)» при `mmodev.avail && tokenOk`.
-- `js/main.js`: `mmoInit/mmoFrame`; адрес шарда `?s=` → ПРЯМОЕ ПОДКЛЮЧЕНИЕ (`mmoPageOriginWs` — страница отдана шардом; галочка `#mmLocal` → `MMO_LOCAL_URL`) → `MMO_SHARD_DEF` → MQTT `mmo3/shard/bogdanmmo` → `MMO_LOCAL_URL`; `mmoLocalProbe` (`GET localhost:8088/status` → `#mmLocalSt` «ответ N мс», `mmoDirectSt`); **ПРЯМОЕ ОКНО (0 мс)**: `mmoDirectOn` (`mmoPageOriginWs` локалхост — страницу отдал шард), `mmoDirectSync` (кнопка `#mmDirect` в лобби видна, пока не в окне шарда), `mmoDirectGo` — открывает окно `http://localhost:8088/mmod/index.html` (та же страница игры от шарда, ws на `ws://localhost:8088/ws` по петле: без роутеров/туннеля; мир и герой те же, т.к. шард — тот же процесс), окно открывается синхронно (`about:blank`), адрес — после проверки `/status`; шард не запущен, а пульт жив → `POST /agent/start {mode:'local', dev:1}` и ожидание `/status` до 8 с, не дождались — окно закрывается с сообщением; окно заблокировано браузером → переход в текущем; лобби, ввод, тач; dev-хуки (`mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe`);
+- `js/ui.js`: HUD (герой+HP/мана/опыт, умения, кошелёк, квест, счётчики мира, задержка, живая версия шарда; у прямого адреса — пометка «· ПРЯМО»), панели C/T/V/J/Esc/мышь (панели — по центру логического экрана через `mmoPanelX/mmoPanelY`); в паузе — две кнопки в ряд «ЗВУК: ВКЛ/ВЫКЛ» (`sndToggle`) и «НА ВЕСЬ ЭКРАН/ОБЫЧНЫЙ ЭКРАН» (`fsToggle`), «ОКНО С ШАРДА (БЕЗ ПИНГА)» (пока игра не в прямом окне) и «РЕДАКТОР (DEV)» при `mmodev.avail && tokenOk`; отдельной панели «НАСТРОЙКИ» нет.
+- `js/main.js`: `mmoInit/mmoFrame`; **РАЗВЁРТКА НА ВЕСЬ ЭКРАН**: `mmoFitScreen` — канва всегда на всё окно (CSS 100%×100%), логический экран RW×RH под пропорции окна (`rpgSetScreen`: широкий — высота 450 и больше мира по бокам, узкий — ширина 800 и больше мира сверху/снизу, масштаб 1:1 без растяжения спрайтов; камера в центре → герой всегда в центре экрана), зовётся при старте, `resize`, `orientationchange`, `fullscreenchange`, в dev-режиме форсит 800×450; адрес шарда `?s=` → ПРЯМОЕ ПОДКЛЮЧЕНИЕ (`mmoPageOriginWs` — страница отдана шардом; галочка `#mmLocal` → `MMO_LOCAL_URL`) → `MMO_SHARD_DEF` → MQTT `mmo3/shard/bogdanmmo` → `MMO_LOCAL_URL`; `mmoLocalProbe` (`GET localhost:8088/status` → `#mmLocalSt` «ответ N мс», `mmoDirectSt`); **ПРЯМОЕ ОКНО (0 мс)**: `mmoDirectOn` (`mmoPageOriginWs` локалхост — страницу отдал шард), `mmoDirectSync` (кнопка `#mmDirect` в лобби видна, пока не в окне шарда), `mmoDirectGo` — открывает окно `http://localhost:8088/mmod/index.html` (та же страница игры от шарда, ws на `ws://localhost:8088/ws` по петле: без роутеров/туннеля; мир и герой те же, т.к. шард — тот же процесс), окно открывается синхронно (`about:blank`), адрес — после проверки `/status`; шард не запущен, а пульт жив → `POST /agent/start {mode:'local', dev:1}` и ожидание `/status` до 8 с, не дождались — окно закрывается с сообщением; окно заблокировано браузером → переход в текущем; лобби, ввод, тач; dev-хуки (`mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe`);
   ОБРЫВ СВЯЗИ: `mmoShardRescue` (обрыв в бою → панель лобби «переподключение…» + `mmoShardGo` через 2,5 с) вызывается и из `mmoFrame`, и сторожем
   `setInterval` (1 с, при `document.hidden`) — в скрытой вкладке `requestAnimationFrame` стоит, а шард перезапускают как раз из окна пульта.
 - ВЕРСИЯ ШАРДА В КЛИЕНТЕ: шапка лобби (`#mmoVer`), `mmoDrawTitle` и HUD показывают ЖИВУЮ версию (`mmo.srvVer` из 0x17, localStorage `mmo_srv`), плашки «ШАРД СТАРОГО КОДА» (4 с без приветствия) и «ШАРД x ≠ КЛИЕНТ y».
@@ -175,7 +182,8 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
   `tuneRefresh` (скорость классов, HP/скорость живых монстров с сохранением доли HP, `heroRecalc` + сброс `sentH`/`sentL`), `broadcastModels` (0x19). `devModelSet` — один персонаж.
   Файлы: `server/data/maps/<карта>.json` и `server/data/tune.json` (перед записью `.bak`), при старте шард берёт их (`KM_MAP_FILE`, `KM_TUNE`).
 - Клиент: проба `/dev/info` при открытии лобби; кнопка «РЕДАКТОР» (лобби `#mmoDev`, пауза) видна при живом dev; вход — `mmoDevEnter` (спросить токен, если не принят, `GET /dev/map`, ленивая загрузка `js/dev/*`);
-  свой `rg`-объект (map/keys/mouse/btns/t), экраны `devmenu | editor | build | charedit`, «ПРИМЕНИТЬ НА ШАРД» → `POST /dev/map|tune`, Esc — назад/выход; выход возвращает игру (обычный кадр).
+  свой `rg`-объект (map/keys/mouse/btns/t), экраны `devmenu | editor | build | charedit`, «ПРИМЕНИТЬ НА ШАРД» → `POST /dev/map|tune`, Esc — назад/выход; выход возвращает игру (обычный кадр);
+  редакторы рисуются в своих 800×450 (`mmoFitScreen` в `mmoDevEnter`/`mmoDevExit` форсит логический экран 800×450, пока `mmodev.on`).
 
 ### Серверное окно (пульт шарда) — управление шардом из браузера
 - Браузер сам процессы не запускает → между ним и шардом локальный агент `server/agent.js`: `node server/agent.js` (порт 8090, `KM_AGENT_PORT`).
@@ -214,6 +222,9 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
   (`[k,x,y,h?,lay?,f?]`); ленивая карта (`chunked`, `map.cd`, `map.deltas`, `mapEnsureChunk/mapEnsureAround/mapChunkPrune`, LRU `MAP_CHUNK_KEEP=25`), `mapToJSON/mapJSONChunked`, `mapFromJSON/mapFromJSON3`,
   `mapEditSnap/mapEditUndo` (дельта-отмена), `mapSet/mapTileSet` (гасят канвы задетых чанков). Рендер: `drawTerrain(map,vx,vy)` (кэш чанков 16×16 в половинном разрешении), `drawMapObjects(map,t,vx,vy)`
   (пространственный индекс `mapObjGrid/mapQueryObjs`, общий буфер `rpgDrawBuf`), `propGeom/drawPropGeom`, `propModelId(map,o)` (вариант/высота/eave/far), `rpgShadowImg`, виньетка `rpgVig`.
+  БЕЗ ШВОВ (стык тайлов/чанков не виден): `isoFill` заливает ромб чуть БОЛЬШЕ тайла (`ISO_FILL_K=1.055` → ~0,8 px по нормали к грани, перекрывает щели сглаживания); канва чанка — `CHUNK_PAD=48` запаса сверху (в него уходят пики гор `drawRockPeak`),
+  блит чанка в кадр — `chunkSnapX/chunkSnapY` (к целым пикселям кадра: камера дробная → без фильтра и тёмных кромок) + `imageSmoothingEnabled=false` (недостроенный чанк — сглаженно, он в полном разрешении);
+  узор, который нельзя резать по тайлу (`cobble` — решётка камней 16×8, `stone` — плиты 40×18), рисуется в МИРОВЫХ координатах по клипу ромба (`isoDiamond(g,cx,cy,1.06).clip()`, индексы/хэш — от `tx,ty`, не от `cx,cy`).
 - Правила стройки (dev-редактор зданий работает по ним же): `RPG_WALL_MIN=3`, `RPG_BUILD_MIN=5`, `RPG_BUILD_MIN_W=7`; высота стен ×1..×5 (`o.h`, `RPG_WALL_H=[44,58,72,88,180]` → 88..360 px);
   двускатная крыша (`propGeom`: `lift`, `roofSlope`, `roofThk`, `ridge/peak/eave/far`); комнаты `bdRoom` (дверь 2 тайла в ближней стене, окна каждые 3), `bdRoofRect`, `hall` — колонны + ковёр.
 - Персонажи: `HERO_CLASSES` (4), `MONSTERS` (13 в `MON_ORDER`: 11 монстров + `warSword`/`warArcher`), `BOSSES` (4), `ITEMS` (18), `RECIPES` (18), `QUESTS` (kill 12/45/90 → босс), `MATERIALS` (5);
