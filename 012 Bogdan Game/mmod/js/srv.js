@@ -20,7 +20,8 @@ const MMO_START_CMD = 'node server/server.js';     // команда запус�
 let mmohost = { on: false, why: '' };
 function mmoHostOn() { return mmohost.on; }
 function mmoHostMark(why) {                        // подтверждено локальной пробой/страницей шарда — запоминаем
-  if (!mmohost.on) { mmohost.on = true; mmohost.why = why || ''; }
+  if (mmohost.on) return;
+  mmohost.on = true; mmohost.why = why || '';
   mmoStoreSet(MMO_HOST_KEY, '1');
   mmoHostSync();
 }
