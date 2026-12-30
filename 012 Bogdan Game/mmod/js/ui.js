@@ -320,7 +320,8 @@ function mmoDrawPanelQuests() {
 // ---- Меню (Esc): пауза, мышь (ЛКМ/ПКМ), звук и полный экран — двумя кнопками в ряд ----
 function mmoDrawPanelPause() {
   mmoBackdrop(0.66);
-  const w = 300, h = 414, x = mmoPanelX(w), y = mmoPanelY(h);
+  const host = (typeof mmoHostOn === 'function') && mmoHostOn();   // ПК, где развёрнут шард: пульт, команда запуска, редактор
+  const w = 300, h = host ? 444 : 414, x = mmoPanelX(w), y = mmoPanelY(h);
   mmoPanelBox(x, y, w, h, 'МЕНЮ');
   mmoBtn(x + 36, y + 34, w - 72, 32, 'ПРОДОЛЖИТЬ', 'closeMenu');
   mmoBtn(x + 36, y + 70, w - 72, 26, 'ХАРАКТЕРИСТИКИ (C)', 'openChar', null, { size: 9 });
@@ -331,16 +332,20 @@ function mmoDrawPanelPause() {
   const muted = AudioCore.isMuted(), fsOn = mmoFullscreenOn();
   mmoBtn(x + 36, y + 220, 108, 26, muted ? 'ЗВУК: ВЫКЛ' : 'ЗВУК: ВКЛ', 'sndToggle', null, { size: 8, sel: !muted });
   mmoBtn(x + 156, y + 220, 108, 26, fsOn ? 'ОБЫЧНЫЙ ЭКРАН' : 'НА ВЕСЬ ЭКРАН', 'fsToggle', null, { size: 8, sel: fsOn });
-  // «СЕРВЕР» — серверное окно-пульт шарда (server/agent.js); «ОКНО С ШАРДА» — прямое окно без пинга (когда игра не в нём);
-  // «РЕДАКТОР» — только при живом dev-API и принятом токене
+  // Серверные кнопки — ТОЛЬКО на ПК-хосте: «СЕРВЕР» (серверное окно-пульт, server/agent.js), «КОПИРОВАТЬ КОМАНДУ ЗАПУСКА»
+  // (node server/server.js в буфер), «ОКНО С ШАРДА» (прямое окно без пинга, когда игра не в нём), «РЕДАКТОР» (при живом dev-API)
   let by = 251;
-  mmoBtn(x + 36, y + by, w - 72, 26, '🖥 СЕРВЕР (ПУЛЬТ)', 'srvWin', null, { size: 9 });
-  by += 30;
-  if (!(typeof mmoDirectOn === 'function' && mmoDirectOn())) {
-    mmoBtn(x + 36, y + by, w - 72, 26, '⚡ ОКНО С ШАРДА (БЕЗ ПИНГА)', 'directWin', null, { size: 9 });
+  if (host) {
+    mmoBtn(x + 36, y + by, w - 72, 26, '🖥 СЕРВЕР (ПУЛЬТ)', 'srvWin', null, { size: 9 });
     by += 30;
+    mmoBtn(x + 36, y + by, w - 72, 26, '⧉ КОПИРОВАТЬ КОМАНДУ ЗАПУСКА', 'copyStart', null, { size: 8 });
+    by += 30;
+    if (!(typeof mmoDirectOn === 'function' && mmoDirectOn())) {
+      mmoBtn(x + 36, y + by, w - 72, 26, '⚡ ОКНО С ШАРДА (БЕЗ ПИНГА)', 'directWin', null, { size: 9 });
+      by += 30;
+    }
   }
-  const devOk = (typeof mmodev !== 'undefined') && mmodev.avail && mmodev.tokenOk;
+  const devOk = host && (typeof mmodev !== 'undefined') && mmodev.avail && mmodev.tokenOk;
   if (devOk) { mmoBtn(x + 36, y + by, w - 72, 26, '⚒ РЕДАКТОР (DEV)', 'devEditor', null, { size: 9 }); by += 30; }
   mmoBtn(x + 36, y + by, w - 72, 26, 'К ВЫБОРУ ГЕРОЯ (выход)', 'backLobby', null, { size: 9 });
   text('Онлайн-мир не встаёт на паузу — стоит только ваш герой', x + w / 2, y + h - 40, 7, '#7f95ae', 'center');
@@ -380,6 +385,12 @@ function mmoDrawMenus() {
   else if (mmo.menu === 'quests') mmoDrawPanelQuests();
   else if (mmo.menu === 'pause') mmoDrawPanelPause();
   else if (mmo.menu === 'mouse') mmoDrawPanelMouse();
+  if (mmo.msgT > 0 && mmo.msg) {                 // сообщение поверх панели (например «команда скопирована»)
+    ctx.fillStyle = 'rgba(8,14,22,0.82)';
+    const tw = Math.min(RW - 80, mmo.msg.length * 7 + 24);
+    ctx.fillRect(RW / 2 - tw / 2, 4, tw, 18);
+    text(mmo.msg, RW / 2, 7, 10, '#ffe66a', 'center');
+  }
 }
 // Действия кнопок и горячих клавиш панелей (единая точка)
 function mmoUiAct(b) {
@@ -393,9 +404,13 @@ function mmoUiAct(b) {
   if (a === 'openQuests') { mmo.menu = 'quests'; return; }
   if (a === 'openMouse') { mmo.menu = 'mouse'; return; }
   if (a === 'backLobby') { mmoLobbyOpen(''); return; }
-  if (a === 'devEditor') { mmo.menu = ''; if (typeof mmoDevEnter === 'function') mmoDevEnter(); return; }
-  if (a === 'srvWin') { if (typeof mmoSrvOpen === 'function') mmoSrvOpen(); return; }   // серверное окно-пульт шарда
-  if (a === 'directWin') { mmo.menu = ''; if (typeof mmoDirectGo === 'function') mmoDirectGo(); return; }   // окно игры прямо с шарда (0 мс)
+  if (a === 'devEditor') { mmo.menu = ''; if (typeof mmoDevEnter === 'function') mmoDevEnter(); return; }   // только ПК-хост (гейт в mmoDevEnter)
+  if (a === 'srvWin') { if (typeof mmoHostOn === 'function' && !mmoHostOn()) return; if (typeof mmoSrvOpen === 'function') mmoSrvOpen(); return; }   // серверное окно-пульт шарда
+  if (a === 'copyStart') {                              // команда запуска шарда в буфер обмена (только ПК-хост)
+    if (typeof mmoSrvCopy === 'function' && mmoSrvCopy() && typeof mmoSay === 'function') mmoSay('команда скопирована: ' + MMO_START_CMD, 2.4);
+    return;
+  }
+  if (a === 'directWin') { if (typeof mmoHostOn === 'function' && !mmoHostOn()) return; mmo.menu = ''; if (typeof mmoDirectGo === 'function') mmoDirectGo(); return; }   // окно игры прямо с шарда (0 мс)
   if (a === 'spend') {                                   // очко характеристики (номер в RPG_STATS)
     let ix = -1;
     for (let i = 0; i < RPG_STATS.length; i++) if (RPG_STATS[i].id === d) ix = i;

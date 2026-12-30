@@ -45,9 +45,10 @@ function mmoDirectOn() {
   const ws = mmoPageOriginWs();
   return !!ws && mmoUrlLocal(ws);
 }
-function mmoDirectSync() {               // кнопка «⚡ ОКНО ИГРЫ ПРЯМО С ШАРДА» в лобби: видна, пока игра идёт не в окне шарда
+function mmoDirectSync() {               // кнопка «⚡ ОКНО ИГРЫ ПРЯМО С ШАРДА» в лобби: только на ПК-хосте и пока игра идёт не в окне шарда
   const b = mmoEl('mmDirect');
-  if (b) b.style.display = mmoDirectOn() ? 'none' : 'block';
+  const host = (typeof mmoHostOn === 'function') && mmoHostOn();
+  if (b) b.style.display = (host && !mmoDirectOn()) ? 'block' : 'none';
 }
 // Проба локального шарда (GET /status: CORS *): строка #mmLocalSt в лобби, кнопка прямого окна и её состояние
 function mmoLocalProbe() {
@@ -61,6 +62,7 @@ function mmoLocalProbe() {
   fetch(mmoLocalStatusUrl(), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
     if (!j || !j.ver) throw new Error('не шард');
     mmoDirectSt = { ok: true, ver: j.ver, port: j.port || 8088, rtt: Math.round(mmoNowMs() - t0), at: mmoNowMs() };
+    if (typeof mmoHostMark === 'function') mmoHostMark('shard');   // шард на этом ПК — значит это ПК-хост (пульт, редактор)
     el.className = 'on';
     el.textContent = 'ЛОКАЛЬНЫЙ ШАРД РАБОТАЕТ: v' + j.ver + ', pid ' + (j.pid || '?') + ', игроков ' + (j.players | 0) +
       ', ответ ' + mmoDirectSt.rtt + ' мс' + (j.ver === MMOD_VER ? '' : ' (клиент ждёт ' + MMOD_VER + ')');
@@ -335,6 +337,7 @@ function mmoLobbyOpen(msg) {
   mmoEl('lobby').style.display = 'flex';
   mmoEl('mmMsg').textContent = msg || '';
   mmoTouchReset();
+  if (typeof mmoHostInit === 'function') { mmoHostInit(); mmoHostSync(); }   // ПК-хост? (пульт, редактор и команда запуска — только там)
   if (typeof mmoDevProbe === 'function') mmoDevProbe();   // dev-API шарда рядом? (кнопка «РЕДАКТОР»)
   mmoLocalProbe();                                        // шард на этом же ПК? (строка и ссылка в лобби)
   if (typeof mmoSrvProbe === 'function') { mmoSrvProbe(); mmoSrvPoll(true); }   // пульт рядом? (строка «СЕРВЕР» в лобби)
@@ -589,11 +592,13 @@ function mmoInit() {
     mmoLocalProbe();
     if (typeof rsfx === 'object' && rsfx.ui) rsfx.ui();
   });
-  const srvIds = ['mmSrvBtn', 'mmSrvRow'];       // кнопки «СЕРВЕР» (лобби и строка «ШАРД») — серверное окно-пульт шарда
+  const srvIds = ['mmSrvBtn', 'mmSrvRow'];       // кнопки «СЕРВЕР» (лобби и строка «ШАРД») — серверное окно-пульт шарда (только ПК-хост)
   for (let i = 0; i < srvIds.length; i++) {
     const sb = mmoEl(srvIds[i]);
-    if (sb) sb.addEventListener('click', function () { if (typeof mmoSrvOpen === 'function') mmoSrvOpen(); });
+    if (sb) sb.addEventListener('click', function () { if (mmoHostOn() && typeof mmoSrvOpen === 'function') mmoSrvOpen(); });
   }
+  const cpBtn = mmoEl('mmSrvCopy');              // «⧉ КОПИРОВАТЬ КОМАНДУ ЗАПУСКА» — node server/server.js в буфер обмена
+  if (cpBtn) cpBtn.addEventListener('click', function () { if (typeof mmoSrvCopy === 'function') mmoSrvCopy(); });
   canvas.addEventListener('wheel', function (e) {
     if (typeof mmoDevWheel === 'function' && mmoDevWheel(e.deltaY || 0)) { if (e.preventDefault) e.preventDefault(); }
   }, { passive: false });

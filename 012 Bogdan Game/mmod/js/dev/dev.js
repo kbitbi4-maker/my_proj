@@ -52,6 +52,7 @@ function mmoDevProbe(cb) {
   return mmoDevHttp('/dev/info' + q).then(function (j) {
     mmodev.probed = true;
     mmodev.avail = !!(j && j.dev === 1);
+    if (mmodev.avail && typeof mmoHostMark === 'function') mmoHostMark('dev');   // dev-API отвечает только локалхосту — это ПК с шардом
     mmodev.tokenOk = !!(j && j.ok === 1);
     if (j && j.map) mmodev.mapName = j.map;
     if (j && j.ver) mmodev.ver = j.ver;
@@ -61,11 +62,12 @@ function mmoDevProbe(cb) {
     return j;
   });
 }
-// Кнопка лобби «РЕДАКТОР»: видна только при живом /dev/info (нет шарда рядом — скрыта)
+// Кнопка лобби «РЕДАКТОР»: видна только на ПК-хосте и при живом /dev/info (нет шарда рядом — скрыта)
 function mmoDevVerSync() {
   const b = (typeof mmoEl === 'function') ? mmoEl('mmoDev') : null;
   if (!b) return;
-  b.style.display = mmodev.avail ? '' : 'none';
+  const host = (typeof mmoHostOn === 'function') && mmoHostOn();
+  b.style.display = (host && mmodev.avail) ? '' : 'none';
   b.textContent = mmodev.tokenOk ? '⚒ РЕДАКТОР (DEV)' : '⚒ РЕДАКТОР (НУЖЕН ТОКЕН)';
   b.title = mmodev.avail ? ('dev-API шарда ' + mmodev.ver + ' · карта ' + mmodev.mapName) : (mmodev.err || 'dev-режим недоступен');
 }
@@ -101,6 +103,7 @@ function mmoDevLoadScripts(cb) {
 // Вход в dev-режим: токен (если ещё не принят) → полная карта шарда (GET /dev/map) → редактор уровней
 function mmoDevEnter() {
   if (mmodev.on || mmodev.loading) return;
+  if (typeof mmoHostOn === 'function' && !mmoHostOn()) { mmoDevMsg('РЕДАКТОР ТОЛЬКО НА ПК, ГДЕ РАЗВЁРНУТ ШАРД'); return; }
   if (!mmodev.avail) { mmoDevProbe(function () { if (mmodev.avail) mmoDevEnter(); }); return; }
   if (!mmodev.tokenOk) {
     let t = '';

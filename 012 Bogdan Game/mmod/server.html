@@ -45,6 +45,9 @@
     line-height: 15px; color: #c8d4e2; white-space: pre-wrap; word-break: break-word; user-select: text; }
   .hint { margin-top: 10px; font-size: 10px; line-height: 15px; color: #5f7890; }
   .hint b { color: #9fb3c8; }
+  #noHost { display: none; border: 3px solid #22303f; background: #0d141e; padding: 12px 14px; box-shadow: 0 0 0 3px #070a10;
+    font-size: 12px; line-height: 18px; color: #c9a24a; }
+  #noHost b { color: #dfe9f2; }
 </style>
 </head>
 <body>
@@ -52,6 +55,9 @@
   <div id="title">🖥 ПУЛЬТ ШАРДА</div>
   <div id="ver">проверка пульта…</div>
 </div>
+<div id="noHost">🖥 ПУЛЬТ ТОЛЬКО НА ПК, ГДЕ РАЗВЁРНУТ ШАРД<br>
+  Эта страница открыта не на ПК-хосте (и локальный агент <b>server/agent.js</b> не отвечает): пульт, редактор и команда запуска
+  сервера доступны только в клиенте на том компьютере, где поднят шард. Там откройте клиент игры и нажмите «🖥 СЕРВЕР (ПУЛЬТ)».</div>
 <div id="box">
   <div class="big wait" id="stBig">ПРОВЕРКА ПУЛЬТА…</div>
   <div class="sub" id="stSub"></div>
@@ -71,6 +77,7 @@
     <button id="bPub" title="node server/pub.js: шард + туннель serveo, адрес объявляется в мини-MQTT">🌐 ЗАПУСТИТЬ + ТУННЕЛЬ</button>
     <button id="bStop" class="stop" title="остановить шард (свой процесс или чужой на порту — по pid из /status)">■ ОСТАНОВИТЬ</button>
     <button id="bRest" title="остановить и запустить снова в том же режиме">⟳ ПЕРЕЗАПУСК</button>
+    <button id="bCmdCopy" class="mini" title="скопировать в буфер обмена команду запуска локального шарда: node server/server.js">⧉ КОПИРОВАТЬ КОМАНДУ ЗАПУСКА</button>
     <a id="bStatus" class="btn" href="http://localhost:8088/status" target="_blank" rel="noopener">/status</a>
   </div>
   <div id="pubRow"></div>
@@ -85,7 +92,7 @@
   </div>
   <pre id="log"></pre>
 </div>
-<div class="hint">Пульт — локальный агент <b>server/agent.js</b> (порт 8090): браузер сам процессы не запускает, он просит агента.
+<div class="hint" id="hint">Пульт — локальный агент <b>server/agent.js</b> (порт 8090): браузер сам процессы не запускает, он просит агента.
   Агент поднимается сам вместе с шардом (<b>node server/server.js</b> / <b>pub.js</b> на порту 8088), а чтобы он был всегда —
   автозагрузка Windows: <b>node server/agent.js --install</b> (снять: <b>--uninstall</b>). Агент отвечает только локалхосту и страницам своего проекта,
   POST требует заголовка <b>x-agent: 1</b>. Окно открывается кнопкой «СЕРВЕР» в лобби и в паузе игры; другой адрес пульта —

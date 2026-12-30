@@ -7,9 +7,19 @@
 'use strict';
 const SRV_POLL = 1000;                    // мс между опросами пульта
 const SRV_LOG_MAX = 400;                  // строк лога в окне
-let srv = { base: '', on: false, j: null, seq: 0, logN: 0, paused: false, tok: '', tokAt: 0, mode: 'local', busy: false };
+const SRV_START_CMD = 'node server/server.js';   // команда запуска локального шарда (кнопка «КОПИРОВАТЬ КОМАНДУ ЗАПУСКА»)
+let srv = { base: '', on: false, j: null, seq: 0, logN: 0, paused: false, tok: '', tokAt: 0, mode: 'local', busy: false, host: false };
 
 function srvEl(id) { return document.getElementById(id); }
+// Пульт — только на ПК, где развёрнут шард: файл с диска проекта, локалхост-страница или запомненный mmo_host (ставит клиент,
+// когда локальный шард/пульт ответил). На других ПК окно показывает одну строку «ПУЛЬТ ТОЛЬКО НА ПК…» без кнопок и команд.
+function srvHost() {
+  if (typeof location === 'undefined') return true;
+  const proto = location.protocol || '', host = String(location.hostname || '');
+  if (proto === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') return true;
+  try { if (localStorage.getItem('mmo_host') === '1') return true; } catch (e) { /* приватный режим */ }
+  return false;
+}
 function srvBase() {
   let p = '';
   try { p = (new URLSearchParams(location.search).get('agent') || '').trim(); } catch (e) { p = ''; }
@@ -43,6 +53,13 @@ function srvTime(t) {                     // метка времени стро�
 function srvRender(j) {
   srv.on = !!(j && j.agent === 1);
   srv.j = srv.on ? j : null;
+  if (srv.on) { try { localStorage.setItem('mmo_host', '1'); } catch (e) { /* приватный режим */ } }
+  srv.host = srvHost() || srv.on;                   // панель пульта — только на ПК с шардом (или если агент ответил)
+  const nh = srvEl('noHost'), bx = srvEl('box'), lg = srvEl('logBox'), hn = srvEl('hint');
+  if (nh) nh.style.display = srv.host ? 'none' : 'block';
+  if (bx) bx.style.display = srv.host ? '' : 'none';
+  if (lg) lg.style.display = srv.host ? '' : 'none';
+  if (hn) hn.style.display = srv.host ? '' : 'none';
   const big = srvEl('stBig');
   if (!srv.on) {
     if (big) { big.textContent = 'АГЕНТ (ПУЛЬТ) НЕ ЗАПУЩЕН'; big.className = 'big off'; }
@@ -152,12 +169,18 @@ function srvPoll() {
 }
 function srvInit() {
   srv.base = srvBase();
+  srv.host = srvHost();
   const on = function (id, ev, fn) { const el = srvEl(id); if (el) el.addEventListener(ev, fn); };
   on('bLocal', 'click', function () { srvAct('/agent/start', { mode: 'local', dev: 1 }, 'ЗАПУСК (локально, DEV)'); });
   on('bPub', 'click', function () { srvAct('/agent/start', { mode: 'pub' }, 'ЗАПУСК + ТУННЕЛЬ'); });
   on('bStop', 'click', function () { srvAct('/agent/stop', {}, 'ОСТАНОВКА'); });
   on('bRest', 'click', function () { srvAct('/agent/restart', { mode: srv.mode || 'local' }, 'ПЕРЕЗАПУСК'); });
   on('bLogClr', 'click', function () { srvLogClear(); srvMsg('окно лога очищено (на пульте лог остался)'); });
+  on('bCmdCopy', 'click', function () {           // команда запуска шарда в буфер обмена (только ПК-хост — кнопка в #btns)
+    if (!srv.host) return;
+    copyText(SRV_START_CMD);
+    srvMsg('команда запуска скопирована: ' + SRV_START_CMD);
+  });
   on('bTokCopy', 'click', function () {
     if (!srv.tok) { srvMsg('ТОКЕНА ЕЩЁ НЕТ — его создаёт шард при первом старте в DEV'); return; }
     copyText(srv.tok);

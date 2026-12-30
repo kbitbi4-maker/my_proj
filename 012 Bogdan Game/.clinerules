@@ -20,8 +20,10 @@ common/               ОБЩЕЕ (имена глобальные): util.js (cla
                       mmInput/Act/Self/Delta/Spawn/Despawn/Event/Chunk/Stats/Chat/Squad/Models Pack/Unpack, mmPosEnc/Dec, mmAngEnc/Dec, mmHpPct/Nib;
                       общий буфер mmW/mmR; в Node — module.exports)
 mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ
-  index.html          лобби (имя, класс, стартовое умение #mmoSk, карта; «ШАРД» #mmUrlRow скрыта; кнопка «⚒ РЕДАКТОР (DEV)» #mmoDev — видна при живом
-                      /dev/info; кнопка «⚡ ОКНО ИГРЫ ПРЯМО С ШАРДА (БЕЗ ПИНГА)» #mmDirect — видна, пока игра не в окне шарда, см. mmoDirectGo)
+  index.html          лобби (имя, класс, стартовое умение #mmoSk, карта; «ШАРД» #mmUrlRow скрыта; блоки ПК-хоста скрыты в разметке и
+                      показываются mmoHostSync: #mmoSrvBox (строка #mmoSrvSt, «🖥 СЕРВЕРНОЕ ОКНО (ПУЛЬТ)» #mmSrvBtn и «⧉ КОПИРОВАТЬ КОМАНДУ
+                      ЗАПУСКА» #mmSrvCopy), #mmSrvRow, #mmLocalRow, #mmHintHost; кнопка «⚒ РЕДАКТОР (DEV)» #mmoDev — видна на ПК-хосте при
+                      живом /dev/info; кнопка «⚡ ОКНО ИГРЫ ПРЯМО С ШАРДА (БЕЗ ПИНГА)» #mmDirect — на ПК-хосте, пока игра не в окне шарда)
                       + canvas на всё окно (CSS 100%×100%, без полей 16:9; логический экран RW×RH подгоняет mmoFitScreen);
                       скрипты: common/{util,sprite,ui,audio,net-transport,mmod-bin}.js, rpg/js/core.js + модели «Ролевой»
                       (terrain/props/hero/mon/boss), rpg/js/{data,preset,party,world,render}.js, js/{client,touch,ui,render,dev/dev,main}.js
@@ -32,23 +34,26 @@ mmod/                 БРАУЗЕРНЫЙ MMO-КЛИЕНТ
   js/touch.js         MMO_TOUCH (mv 124/H-128, aim W-106/H-128, 8 кнопок Q E R УД F ГЕ УМ II), mmoTouchLayout(w,h) — раскладка к нижним углам
                       логического экрана (зовётся при загрузке и из mmoFitScreen), mmoTouchDown/Move/Up, mmoTouchStick/Vec, mmoTouchBtnAct/State/Reset
   js/ui.js            mmoDrawHud, панели mmoDrawPanelChar/Abil/Craft/Quests/Pause (по центру экрана: mmoPanelX/mmoPanelY; в паузе — кнопки
-                      «ЗВУК: ВКЛ/ВЫКЛ» и «НА ВЕСЬ ЭКРАН/ОБЫЧНЫЙ ЭКРАН», «СЕРВЕР (ПУЛЬТ)», «ОКНО С ШАРДА (БЕЗ ПИНГА)» — пока игра не в
-                      прямом окне, и «РЕДАКТОР» при живом dev)/Mouse,
-                      mmoDrawMenus, mmoUiAct (~devEditor, srvWin, directWin, fsToggle, sndToggle), mmoDrawTouchUI/Stick, mmoBtn/mmoUiHot/mmoPanelBox
+                      «ЗВУК: ВКЛ/ВЫКЛ» и «НА ВЕСЬ ЭКРАН/ОБЫЧНЫЙ ЭКРАН», а на ПК-хосте ещё «СЕРВЕР (ПУЛЬТ)», «КОПИРОВАТЬ КОМАНДУ
+                      ЗАПУСКА», «ОКНО С ШАРДА (БЕЗ ПИНГА)» — пока игра не в прямом окне, и «РЕДАКТОР» при живом dev; панель хоста выше
+                      на 30 px)/Mouse,
+                      mmoDrawMenus (сообщение mmo.msg поверх панели), mmoUiAct (~devEditor, srvWin, copyStart, directWin, fsToggle, sndToggle),
+                      mmoDrawTouchUI/Stick, mmoBtn/mmoUiHot/mmoPanelBox
   js/render.js        mmoRender, mmoDrawShots, mmoDrawFx, mmoDrawHud→панели→тач, mmoDrawWait, mmoDrawTitle, mmoCamUpdate, mmoLeadRing, mmoTargetRing, mmoHpBar
   js/main.js          mmoInit/mmoFrame (кадр dev-режима вместо игры), mmoFitScreen (РАЗВЁРТКА: канва на всё окно, логический экран RW×RH
                       под пропорции окна через rpgSetScreen — широкий: высота 450 и больше мира по бокам, узкий: ширина 800 и больше мира
                       сверху/снизу, масштаб 1:1; камера в центре → герой всегда в центре экрана; зовётся при старте, resize,
                       orientationchange, fullscreenchange; в dev-режиме форсит 800×450), адрес шарда (?s= → ПРЯМОЕ ПОДКЛЮЧЕНИЕ: страница с шарда
                       (mmoPageOriginWs) / галочка #mmLocal (localStorage mmo_local) → MMO_LOCAL_URL → MQTT-объявление → MMO_SHARD_DEF → localhost),
-                      mmoLocalProbe (GET localhost:8088/status → #mmLocalSt «ответ N мс», mmoDirectSt) и ПРЯМОЕ ОКНО:
-                      mmoDirectOn (страницу отдал шард по локалхосту) / mmoDirectSync (#mmDirect) / mmoDirectGo (окно
+                      mmoLocalProbe (GET localhost:8088/status → #mmLocalSt «ответ N мс», mmoDirectSt; успех → mmoHostMark) и ПРЯМОЕ ОКНО:
+                      mmoDirectOn (страницу отдал шард по локалхосту) / mmoDirectSync (#mmDirect, только ПК-хост) / mmoDirectGo (окно
                       http://localhost:8088/mmod/index.html; шард не запущен, а пульт жив → POST /agent/start + ожидание
                       /status до 8 с; окно заблокировано → переход в текущем), лобби, ввод,
                       тач, колесо (кисть); хуки mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe
-  server.html/js      СЕРВЕРНОЕ ОКНО-ПУЛЬТ: mmod/server.html (состояние пульта/шарда, кнопки ЗАПУСТИТЬ(DEV)/+ТУННЕЛЬ/СТОП/ПЕРЕЗАПУСК, лог консоли,
-                      токен) + js/server.js (опрос /agent/status и /agent/log раз в 1 с, POST /agent/*) + js/srv.js (проба /agent/info → строка
-                      #mmoSrvSt в лобби, mmoSrvOpen → window.open('server.html?agent=…'), кнопки #mmSrvBtn/#mmSrvRow и пауза «СЕРВЕР»)
+  server.html/js      СЕРВЕРНОЕ ОКНО-ПУЛЬТ: mmod/server.html (состояние пульта/шарда, кнопки ЗАПУСТИТЬ(DEV)/+ТУННЕЛЬ/СТОП/ПЕРЕЗАПУСК, «⧉ КОПИРОВАТЬ
+                      КОМАНДУ ЗАПУСКА», лог консоли, токен; блок #noHost для не-хоста) + js/server.js (опрос /agent/status и /agent/log раз
+                      в 1 с, POST /agent/*, srvHost) + js/srv.js (ХОСТ-РЕЖИМ mmoHostOn/mmoHostInit/mmoHostSync/mmoHostMark, mmoSrvCopy; проба
+                      /agent/info → строка #mmoSrvSt в лобби, mmoSrvOpen → window.open('server.html?agent=…'), кнопки #mmSrvBtn/#mmSrvRow)
   js/dev/dev.js       DEV-РЕЖИМ: проба /dev/info, токен (localStorage mmo_devtok), ЛЕНИВАЯ загрузка js/dev/{editor,builder,charedit}.js, свой rg-совместимый
                       объект (map/keys/mouse/btns/t), меню (devmenu), «ПРИМЕНИТЬ» → POST /dev/map|tune, ввод (mmoDevKey/mmoDevPtr/mmoDevWheel), mmoDevExit
   js/dev/editor.js    dev-копия редактора уровней (кисти/палитры/штампы/слой/undo; «ПРИМЕНИТЬ НА ШАРД» → mmoDevApplyMap; edApply/edStartCam)
@@ -167,7 +172,8 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
   мягкое сглаживание `MMO_ENT_SMOOTH`; `mmo.entDly` (задержка сущностей рядом) уходит в `flags` входа; свои удар/снаряд — по событию 0x14 CAST
   (`mmoCast` только отправляет 0x05 и ставит КД/ману как заявку; снаряды `mmo.shots`, `mmoShotAdd/Fan/Skill`, `mmoCastFx`, `mmoOtherCastFx`, `mmoMonShot`);
   `mmoSyncSelf` (rewind + replay неподтверждённых шагов от позиции шарда; сверка по младшему байту `seq`).
-- `js/ui.js`: HUD (герой+HP/мана/опыт, умения, кошелёк, квест, счётчики мира, задержка, живая версия шарда; у прямого адреса — пометка «· ПРЯМО»), панели C/T/V/J/Esc/мышь (панели — по центру логического экрана через `mmoPanelX/mmoPanelY`); в паузе — две кнопки в ряд «ЗВУК: ВКЛ/ВЫКЛ» (`sndToggle`) и «НА ВЕСЬ ЭКРАН/ОБЫЧНЫЙ ЭКРАН» (`fsToggle`), «ОКНО С ШАРДА (БЕЗ ПИНГА)» (пока игра не в прямом окне) и «РЕДАКТОР (DEV)» при `mmodev.avail && tokenOk`; отдельной панели «НАСТРОЙКИ» нет.
+- `js/ui.js`: HUD (герой+HP/мана/опыт, умения, кошелёк, квест, счётчики мира, задержка, живая версия шарда; у прямого адреса — пометка «· ПРЯМО»), панели C/T/V/J/Esc/мышь (панели — по центру логического экрана через `mmoPanelX/mmoPanelY`); в паузе — две кнопки в ряд «ЗВУК: ВКЛ/ВЫКЛ» (`sndToggle`) и «НА ВЕСЬ ЭКРАН/ОБЫЧНЫЙ ЭКРАН» (`fsToggle`); серверные кнопки — только при `mmoHostOn()`: «СЕРВЕР (ПУЛЬТ)» (`srvWin`), «КОПИРОВАТЬ КОМАНДУ ЗАПУСКА» (`copyStart` → `mmoSrvCopy`), «ОКНО С ШАРДА (БЕЗ ПИНГА)» (пока игра не в прямом окне) и «РЕДАКТОР (DEV)» при `mmodev.avail && tokenOk`; отдельной панели «НАСТРОЙКИ» нет.
+- **ПК-ХОСТ (редактор, пульт и команда запуска — только на ПК, где развёрнут шард)**: `mmoHostOn()/mmoHostInit()/mmoHostSync()/mmoHostMark(why)` в `js/srv.js`, ключ localStorage `mmo_host`. Хост = нет `location` (тесты) · `?host=1` · запомненный `mmo_host=1` · `location.hostname` localhost/127.0.0.1 · страница с диска (`file:`) · успешная локальная проба (`/status` → `mmoHostMark('shard')`, `/agent/info` → `'agent'`, `/dev/info dev:1` → `'dev'`; провал проб хост не снимает). `mmoHostInit` зовётся в `mmoLobbyOpen`; `mmoHostSync` показывает/скрывает `#mmoSrvBox`, `#mmSrvRow`, `#mmLocalRow`, `#mmHintHost`, кнопку `#mmDirect` и вызывает `mmoDevVerSync`. Вне хоста (консоли, чужие ПК): нет редактора, пульта, строки «СЕРВЕР», кнопки копирования команды и прямого окна; `mmoSrvOpen`/`mmoDevEnter`/`mmoUiAct` (srvWin, directWin) отказывают, `mmod/server.js` (`srvHost()`) вместо панели показывает `#noHost` («ПУЛЬТ ТОЛЬКО НА ПК, ГДЕ РАЗВЁРНУТ ШАРД»). Кнопка «⧉ КОПИРОВАТЬ КОМАНДУ ЗАПУСКА» (`MMO_START_CMD`/`SRV_START_CMD`) кладёт в буфер `node server/server.js`.
 - `js/main.js`: `mmoInit/mmoFrame`; **РАЗВЁРТКА НА ВЕСЬ ЭКРАН**: `mmoFitScreen` — канва всегда на всё окно (CSS 100%×100%), логический экран RW×RH под пропорции окна (`rpgSetScreen`: широкий — высота 450 и больше мира по бокам, узкий — ширина 800 и больше мира сверху/снизу, масштаб 1:1 без растяжения спрайтов; камера в центре → герой всегда в центре экрана), зовётся при старте, `resize`, `orientationchange`, `fullscreenchange`, в dev-режиме форсит 800×450; адрес шарда `?s=` → ПРЯМОЕ ПОДКЛЮЧЕНИЕ (`mmoPageOriginWs` — страница отдана шардом; галочка `#mmLocal` → `MMO_LOCAL_URL`) → `MMO_SHARD_DEF` → MQTT `mmo3/shard/bogdanmmo` → `MMO_LOCAL_URL`; `mmoLocalProbe` (`GET localhost:8088/status` → `#mmLocalSt` «ответ N мс», `mmoDirectSt`); **ПРЯМОЕ ОКНО (0 мс)**: `mmoDirectOn` (`mmoPageOriginWs` локалхост — страницу отдал шард), `mmoDirectSync` (кнопка `#mmDirect` в лобби видна, пока не в окне шарда), `mmoDirectGo` — открывает окно `http://localhost:8088/mmod/index.html` (та же страница игры от шарда, ws на `ws://localhost:8088/ws` по петле: без роутеров/туннеля; мир и герой те же, т.к. шард — тот же процесс), окно открывается синхронно (`about:blank`), адрес — после проверки `/status`; шард не запущен, а пульт жив → `POST /agent/start {mode:'local', dev:1}` и ожидание `/status` до 8 с, не дождались — окно закрывается с сообщением; окно заблокировано браузером → переход в текущем; лобби, ввод, тач; dev-хуки (`mmoDevKey/mmoDevPtr/mmoDevFrame/mmoDevProbe`);
   ОБРЫВ СВЯЗИ: `mmoShardRescue` (обрыв в бою → панель лобби «переподключение…» + `mmoShardGo` через 2,5 с) вызывается и из `mmoFrame`, и сторожем
   `setInterval` (1 с, при `document.hidden`) — в скрытой вкладке `requestAnimationFrame` стоит, а шард перезапускают как раз из окна пульта.
@@ -181,7 +187,7 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
   старые монстры уходят 0x13, новые 0x12; герой в стене не телепортируется. `devTuneApply` — мутирует таблицы песочницы (числа через `tuneSetVal`, model/body напрямую, size → `modelSizes`),
   `tuneRefresh` (скорость классов, HP/скорость живых монстров с сохранением доли HP, `heroRecalc` + сброс `sentH`/`sentL`), `broadcastModels` (0x19). `devModelSet` — один персонаж.
   Файлы: `server/data/maps/<карта>.json` и `server/data/tune.json` (перед записью `.bak`), при старте шард берёт их (`KM_MAP_FILE`, `KM_TUNE`).
-- Клиент: проба `/dev/info` при открытии лобби; кнопка «РЕДАКТОР» (лобби `#mmoDev`, пауза) видна при живом dev; вход — `mmoDevEnter` (спросить токен, если не принят, `GET /dev/map`, ленивая загрузка `js/dev/*`);
+- Клиент: проба `/dev/info` при открытии лобби; кнопка «РЕДАКТОР» (лобби `#mmoDev`, пауза) видна только на ПК-хосте (`mmoHostOn()`) при живом dev; вход — `mmoDevEnter` (вне хоста отказ; спросить токен, если не принят, `GET /dev/map`, ленивая загрузка `js/dev/*`);
   свой `rg`-объект (map/keys/mouse/btns/t), экраны `devmenu | editor | build | charedit`, «ПРИМЕНИТЬ НА ШАРД» → `POST /dev/map|tune`, Esc — назад/выход; выход возвращает игру (обычный кадр);
   редакторы рисуются в своих 800×450 (`mmoFitScreen` в `mmoDevEnter`/`mmoDevExit` форсит логический экран 800×450, пока `mmodev.on`).
 
@@ -198,11 +204,12 @@ MMO_PLAN.md           план ММО-масштабирования (цифры
   `Origin` (file://, локалхост, github.io проекта), POST — заголовок `x-agent: 1`; CORS + `Access-Control-Allow-Private-Network` для локальной сети.
 - Окно `mmod/server.html` (+ `js/server.js`): «ШАРД РАБОТАЕТ / НЕ ЗАПУЩЕН», агент (ver, pid, uptime), шард (pid, uptime, режим, dev), порт/карта,
   игроки, сущности (монстры active/sim/dorm), тик avg/p95, трафик, память, хранилище, адрес туннеля `wss://…` из лога `pub.js`, кнопки
-  ЗАПУСТИТЬ (локально, DEV) / ЗАПУСТИТЬ + ТУННЕЛЬ / ОСТАНОВИТЬ / ПЕРЕЗАПУСК, живой лог (прокрутка/пауза/очистка окна), токен с «КОПИРОВАТЬ».
+  ЗАПУСТИТЬ (локально, DEV) / ЗАПУСТИТЬ + ТУННЕЛЬ / ОСТАНОВИТЬ / ПЕРЕЗАПУСК, «⧉ КОПИРОВАТЬ КОМАНДУ ЗАПУСКА» (`#bCmdCopy` → `node server/server.js`),
+  живой лог (прокрутка/пауза/очистка окна), токен с «КОПИРОВАТЬ». Вне ПК-хоста без агента (`srvHost()` ложь) — только `#noHost`.
   Без агента окно пишет «АГЕНТ (ПУЛЬТ) НЕ ЗАПУЩЕН» и команду запуска; адрес пульта — `?agent=<url>` или localStorage `mmo_agent`.
-- Клиент `js/srv.js`: `mmoAgentBase()`/`mmoAgentHttp`, `mmoSrvProbe` (раз в 4 с в лобби → строка `#mmoSrvSt`: пульт/шард/версия/pid/порт),
-  `mmoSrvOpen` → `window.open('server.html?agent=…', 'mmoSrvWin')`; кнопки: лобби `#mmSrvBtn` (в блоке `#mmoSrvBox`), строка «ШАРД» `#mmSrvRow`,
-  пауза — «🖥 СЕРВЕР (ПУЛЬТ)» (`srvWin` в `mmoUiAct`).
+- Клиент `js/srv.js`: `mmoAgentBase()`/`mmoAgentHttp`, `mmoSrvProbe` (раз в 4 с в лобби → строка `#mmoSrvSt`: пульт/шард/версия/pid/порт;
+  успех → `mmoHostMark('agent')`), `mmoSrvCopy` (команда запуска в буфер), `mmoSrvOpen` → `window.open('server.html?agent=…', 'mmoSrvWin')` (вне хоста — null);
+  кнопки: лобби `#mmSrvBtn` + `#mmSrvCopy` (в блоке `#mmoSrvBox`), строка «ШАРД» `#mmSrvRow`, пауза — «🖥 СЕРВЕР (ПУЛЬТ)» (`srvWin` в `mmoUiAct`).
 
 ### Внешний доступ, запуск, вехи
 - `server/pub.js` — шард (`KM_DEV=0`) + ssh-туннель serveo (`KM_SUB=bogdanmmo`, ключ `server/data/serveo_key`, `KM_SSH_KEY`, `KM_TUNNEL_HOST`, `KM_PORT`, `KM_MAP`, `KM_DATA`, `KM_TOPIC`), объявление адреса в MQTT
